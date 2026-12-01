@@ -37,6 +37,7 @@ import type { DemolitionTarget, EnemySapperTeam, EnemyDemolitionCharge, PatrolAr
 
 export const KEYS = {
   prefs: 'lastline/prefs/v1',
+  deployed: 'lastline/deployed/v1',
   best: 'lastline/best/v1',
   save: 'lastline/save/v1',
 } as const;
@@ -1127,6 +1128,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   const wavePhases: readonly string[] = ['prep', 'spawning', 'active', 'advance', 'crossing'];
   if (typeof phase !== 'string' || !wavePhases.includes(phase)) return fail('Corrupt wave phase.');
   if (!boundedNumber(sched.prepTicksLeft, 0, 1e6)) return fail('Corrupt prep timer.');
+  const deploymentCell = sched.deploymentCell;
+  if (deploymentCell !== undefined && (!Number.isInteger(deploymentCell) || !boundedNumber(deploymentCell, 0, cells - 1))) return fail('Invalid deployment position.');
   if (!Array.isArray(sched.spawnQueue)) return fail('Corrupt spawn queue.');
   if (sched.spawnQueue.length > 1000) return fail('Spawn queue too long.');
   for (const a of sched.spawnQueue) {
@@ -1226,6 +1229,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     scheduler: {
       waveIndex: sched.waveIndex as number,
       phase: phase as WavePhase,
+      ...(deploymentCell !== undefined && phase === 'prep' && mapNumber === 1 && sched.waveIndex === 0 ? { deploymentCell: deploymentCell as number } : {}),
       prepTicksLeft: sched.prepTicksLeft as number,
       spawnQueue: (sched.spawnQueue as EnemyArchetype[]).slice(),
       spawnTimer: sched.spawnTimer as number,

@@ -47,9 +47,18 @@ html, body {
   border: 1px solid var(--panel-edge);
   border-radius: 6px;
   margin: 0.4rem 0.5rem 0.3rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
+.hud-objective { flex: 0 0 auto; }
+#hud-objective { display: block; color: #f1d99d; font-size: 1rem; }
+.objective-progress { display: flex; flex-wrap: wrap; gap: .25em; font-size: .8rem; color: var(--ink); }
+#hud-wave:not([hidden]) + #hud-phase:not(:empty)::before { content: '· '; }
+#hud-secondary { display: contents; }
+#hud-top { flex-wrap: wrap; }
+.hud-tools { display: flex; gap: .4rem; }
+#btn-hud-details { display: none; }
 .hud-stat {
   display: flex;
   flex-direction: column;
@@ -92,6 +101,8 @@ html, body {
 }
 
 .battlefield-stat { min-width: 8rem; }
+.hud-stat.battlefield-stat { flex: 1; min-width: 0; }
+#hud-setting { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .battlefield-stat .stat-value { font-size: 0.9rem; }
 
 .stat-label {
@@ -107,10 +118,10 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
-#hud-points .stat-value { color: var(--accent); }
-#hud-integrity .stat-value.low { color: var(--danger); }
+#hud-points { color: var(--accent); }
+#hud-integrity.low { color: var(--danger); }
 
-.hud-spacer { flex: 1; }
+
 
 .paused-badge {
   color: var(--paused);
@@ -172,6 +183,32 @@ html, body {
   aspect-ratio: 960 / 720;
 }
 
+#deployment { padding: .65rem; margin-bottom: .5rem; border: 1px solid #a68b50; border-radius: 4px; }
+#deployment p { margin: .35rem 0 .6rem; font-size: .85rem; line-height: 1.35; }
+#deployment button { width: 100%; }
+.field-markers { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.friendly-marker, .deployment-marker { position: absolute; box-sizing: border-box; }
+.friendly-marker {
+  width: 7px; height: 7px; border: 1.5px solid #17251c; background: #cdeab5;
+  transform: translate(-50%, calc(-100% - 5px)) rotate(45deg);
+}
+.friendly-marker.selected, .friendly-marker.located {
+  width: 20px; height: 20px; border: 2px solid #ffe588; background: transparent;
+  border-radius: 50%; box-shadow: 0 0 0 2px #252815, inset 0 0 0 1px #252815;
+  transform: translate(-50%, -50%); z-index: 1;
+}
+.friendly-marker.selected::before, .friendly-marker.located::before {
+  content: ''; position: absolute; top: -9px; left: 50%; width: 7px; height: 7px;
+  background: #ffe588; border: 1px solid #252815; transform: translateX(-50%) rotate(45deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .friendly-marker.selected, .friendly-marker.located { animation: locate-soldier .55s ease-out; }
+  @keyframes locate-soldier { from { scale: 1.65; } to { scale: 1; } }
+}
+.deployment-marker {
+  width: 24px; height: 24px; transform: translate(-50%, -50%); border-radius: 50%;
+  border: 2px dashed #fff3bd; box-shadow: 0 0 0 2px #39392a; background: #35392066;
+}
 #game canvas { display: block; }
 
 #game canvas.pan-active { cursor: grabbing; }
@@ -861,3 +898,44 @@ button:focus-visible, input:focus-visible {
 .mine-queue-list progress { width: calc(100% - 4.5rem); height: .45rem; vertical-align: middle; accent-color: #aab77b; }
 .mine-queue-list button { margin-left: .4rem; padding: .15rem .35rem; font: inherit; color: var(--ink); background: #343c27; border: 1px solid var(--panel-edge); border-radius: 3px; cursor: pointer; }
 .mine-queue-list button:focus-visible { outline: 1px solid var(--accent); }
+
+@media (max-width: 1080px) {
+  #hud-top { flex-wrap: wrap; gap: .5rem; }
+  .hud-objective { flex: 1; }
+  #btn-hud-details { display: block; }
+  #btn-hud-details[aria-expanded="false"] + #hud-secondary { display: none; }
+  #hud-top #hud-secondary .hud-stat { display: flex; }
+  #hud-secondary { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; flex: 1 0 100%; border-top: 1px solid var(--panel-edge); padding-top: .45rem; }
+  #hud-setting { white-space: normal; }
+
+  /* Put the selected name and its existing order buttons above the roster. */
+  #panel-squad:has(.roster-soldier[aria-pressed="true"]) #selection-panel,
+  #panel-squad:has(.roster-soldier[aria-pressed="true"]) #sel-details:not([hidden]) { display: contents; }
+  #panel-squad:has(.roster-soldier[aria-pressed="true"]) .selected-heading { display: none; }
+  #sel-name, #sel-multi:not([hidden]) { order: -3; }
+  .unit-command-buttons:has(button:not([hidden])) { order: -2; }
+  #ambush-arc:not([hidden]) { order: -1; }
+  .squad-roster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .unit-command-buttons .icon-action { min-height: 2.75rem; }
+}
+@media (max-width: 600px) {
+  #hud-top {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: .2rem .4rem; padding: .35rem .5rem; margin: 0 0 .25rem;
+  }
+  .hud-objective { grid-row: span 2; }
+  #hud-top > .hud-stat { min-width: 0; flex-direction: row; align-items: baseline; gap: .25rem; justify-content: center; }
+  #hud-top > .hud-stat .stat-value { font-size: .9rem; }
+  #hud-top .hud-button { min-height: 2.25rem; padding: .25rem .55rem; }
+  #hud-paused-badge:not([hidden]) { grid-column: 1 / -1; }
+  #hud-secondary { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr; gap: .4rem .9rem; }
+  #hud-secondary .battle-pace, #hud-secondary .battlefield-stat, .hud-tools { grid-column: 1 / -1; }
+  #stage { padding: 0 .25rem; gap: .25rem; }
+  #game { width: calc(100vw - .5rem - 2px); }
+  #hud-side { width: 100%; max-height: none; padding: .4rem; }
+  #hud-phase { font-size: inherit; }
+  #deployment { display: grid; grid-template-columns: 1fr auto; gap: .15rem .5rem; padding: .45rem; margin: 0; }
+  #deployment strong { font-size: .85rem; }
+  #deployment p { grid-column: 1; margin: 0; font-size: .78rem; }
+  #deployment button { grid-column: 2; grid-row: 1 / 3; align-self: center; margin: 0; padding: .45rem; }
+}

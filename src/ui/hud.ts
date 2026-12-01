@@ -6,6 +6,7 @@ import { supportsAmbush } from '../simulation/ambush';
 import { CONFIG } from '../content/config';
 import type { PreviewInfo } from '../game/render-contract';
 
+import { cellCenter } from '../simulation/terrain';
 import { campfireError } from '../simulation/campfires';
 
 import { satchelError } from '../simulation/satchels';
@@ -62,11 +63,11 @@ function crossedCountOf(state: SimState): number {
 
 
 
-/** Soldiers still available on this map: alive, and not walking off the edge. */
+/** Include living soldiers still taking their last step across the line. */
 
 function onMapCountOf(state: SimState): number {
 
-  return state.units.filter((unit) => unit.team === 'friendly' && !unit.dead && unit.health > 0 && unit.crossed !== true).length;
+  return state.units.filter((unit) => unit.team === 'friendly' && !unit.dead && unit.health > 0).length;
 
 }
 
@@ -154,6 +155,8 @@ export interface HudCallbacks {
   onCallWave(): void;
   onToggleBattleSpeed(): void;
 
+  onStartWave(): void;
+  onRosterHover(id: number | null): void;
   onPauseToggle(): void;
 
   onHelp(): void;
@@ -521,6 +524,11 @@ export class Hud {
 
   private chatterTimer: number | undefined;
 
+  private readonly objective = required('hud-objective');
+  private readonly mapNumber = required('hud-map-number');
+  private readonly detailsButton = required('btn-hud-details');
+  private readonly deployment = required('deployment');
+  private readonly deploymentHint = required('deployment-hint');
   private rosterRows = new Map<number, HTMLButtonElement>();
   private rosterGrouping!: SquadRoleGrouping;
 
@@ -558,7 +566,7 @@ export class Hud {
   constructor(cb: HudCallbacks) {
 
     this.cb = cb;
-    this.battlePace = new BattlePaceHud(required('hud-top'), () => this.cb.onCallWave(), () => this.cb.onToggleBattleSpeed());
+    this.battlePace = new BattlePaceHud(required('hud-secondary'), () => this.cb.onCallWave(), () => this.cb.onToggleBattleSpeed());
 
     this.el = {
 
@@ -809,6 +817,11 @@ export class Hud {
 
     }
 
+    this.detailsButton.addEventListener('click', () => {
+      const expanded = this.detailsButton.getAttribute('aria-expanded') === 'true';
+      this.detailsButton.setAttribute('aria-expanded', String(!expanded));
+    });
+    required('start-wave').addEventListener('click', () => this.cb.onStartWave());
     this.el.btnPause.addEventListener('click', () => this.cb.onPauseToggle());
 
     this.el.btnHelp.addEventListener('click', () => this.cb.onHelp());
@@ -1166,6 +1179,7 @@ export class Hud {
 
     this.closeSoldierMenu();
 
+    this.detailsButton.setAttribute('aria-expanded', 'false');
     this.el.top.hidden = true;
 
     this.el.side.hidden = true;
@@ -1540,62 +1554,52 @@ export class Hud {
 
     }
 
+    const deploying = state.scheduler.phase === 'prep' && state.scheduler.deploymentCell !== undefined;
+    this.deployment.hidden = !deploying;
+    if (deploying) {
+      const rifleman = state.units.find(unit => unit.team === 'friendly' && unit.role === 'rifleman' && !unit.dead);
+      const cell = state.scheduler.deploymentCell!;
+      const destination = cellCenter(state.terrain, cell % state.terrain.cols, Math.floor(cell / state.terrain.cols));
+      const placed = selection.find(unit => Math.hypot(unit.pos.x - destination.x, unit.pos.y - destination.y) < 8);
+      let hint = 'Select ' + (rifleman ? nameOf(state, rifleman.id) : 'a soldier') + ' from the squad. Take your time.';
+      if (placed) hint = nameOf(state, placed.id) + ' is in position. Start the wave whenever you’re ready.';
+      else if (selection.length) hint = 'Right-click the dashed circle to move, or start the wave when ready.';
+      if (this.deploymentHint.textContent !== hint) this.deploymentHint.textContent = hint;
+    }
     this.updateRoster(state, selection);
 
     this.el.points.textContent = String(state.points);
-    const objective = document.getElementById('operation-objective');
-    if (objective) { objective.hidden = (state.runMode !== 'operation' && state.runMode !== 'assault') || state.endless; objective.textContent = operationOrders(state); }
+    const orders = document.getElementById('operation-objective');
+    if (orders) { orders.hidden = (state.runMode !== 'operation' && state.runMode !== 'assault') || state.endless; orders.textContent = operationOrders(state); }
 
-    this.el.map.textContent = state.endless
+    const scheduler = state.scheduler;
+    const rally = scheduler.phase === 'crossing' || state.sectorCaptured;
+    const waves = sectorWaves(state);
+    this.el.map.textContent = state.endless ? String(state.mapsCleared) : `${state.mapsCleared}/${campaignGoal(state)}`;
+    this.mapNumber.textContent = `Map ${state.mapNumber}`;
 
-      ? `Endless · map ${state.mapNumber}`
+    let objective = 'Hold the line';
+    if (state.phase !== 'running') objective = state.phase === 'victory' ? 'Victory' : 'Defeat';
+    else if (state.sectorSupplyPending) objective = 'Choose sector supplies';
+    else if (rally) objective = 'Rally at the north exit';
+    else if (scheduler.phase === 'advance') objective = 'Secure the marked position';
+    else if (state.runMode === 'assault') objective = 'Take the fortified position';
+    else if (deploying) objective = 'Deploy your squad';
+    if (this.objective.textContent !== objective) this.objective.textContent = objective;
 
-      : `Map ${state.mapNumber} · ${state.mapsCleared}/${campaignGoal(state)}`;
-
-    const auth = sectorWaves(state);
-
-    this.el.wave.textContent = state.endless
-
-      ? `Endless ${state.scheduler.endlessWavesCleared + 1}`
-
-      : state.scheduler.phase === 'crossing'
-
-        ? `Crossing · ${crossedCountOf(state)}/${crossedCountOf(state) + onMapCountOf(state)}`
-
-        : `${Math.min(state.scheduler.waveIndex + 1, auth)}/${auth}`;
-
-    if (state.phase !== 'running') {
-
-      this.el.phase.textContent = state.phase === 'victory' ? 'Victory' : 'Defeat';
-
-    } else if (state.scheduler.phase === 'prep') {
-
-      this.el.phase.textContent = `Prep ${Math.ceil(state.scheduler.prepTicksLeft / CONFIG.tickRate)}s`;
-
-    } else if (state.scheduler.phase === 'spawning') {
-
-      this.el.phase.textContent = 'Incoming';
-
-    } else if (state.scheduler.phase === 'crossing') {
-
-      const onMap = onMapCountOf(state);
-
+    this.el.wave.hidden = rally || state.phase !== 'running';
+    this.el.wave.textContent = state.endless ? `Endless wave ${scheduler.endlessWavesCleared + 1}`
+      : `Wave ${Math.min(scheduler.waveIndex + 1, waves)} of ${waves}`;
+    if (state.phase !== 'running') this.el.phase.textContent = '';
+    else if (rally) {
       const across = crossedCountOf(state);
-
-      this.el.phase.textContent = onMap > 0
-
-        ? `Marching north · ${onMap} on the map`
-
-        : `${across} soldier${across === 1 ? '' : 's'} across`;
-
-    } else if (state.scheduler.phase === 'advance') {
-
-      this.el.phase.textContent = state.sectorCaptured ? 'March north' : 'Secure objective';
-
+      this.el.phase.textContent = scheduler.phase === 'crossing'
+        ? `${across} of ${across + onMapCountOf(state)} across`
+        : 'Sector secured';
+    } else if (scheduler.phase === 'prep') {
+      this.el.phase.textContent = deploying ? 'Untimed' : `Prep ${Math.ceil(scheduler.prepTicksLeft / CONFIG.tickRate)}s`;
     } else {
-
-      this.el.phase.textContent = 'Combat';
-
+      this.el.phase.textContent = scheduler.phase === 'advance' ? 'Occupy objective' : scheduler.phase === 'spawning' ? 'Incoming' : 'Combat';
     }
 
     this.el.integrity.textContent = String(state.integrity);
@@ -2446,6 +2450,8 @@ export class Hud {
 
         row.addEventListener('click', (event) => this.cb.onSoldierSelect(soldier.id, event.shiftKey));
 
+        row.addEventListener('pointerenter', () => this.cb.onRosterHover(soldier.id));
+        row.addEventListener('pointerleave', () => this.cb.onRosterHover(null));
         row.setAttribute('aria-haspopup', 'menu');
 
         row.addEventListener('contextmenu', (event) => {

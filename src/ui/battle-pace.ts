@@ -81,7 +81,7 @@ export class BattlePaceHud {
       : !prep && !sched.calledEarly ? 'Call next wave early to earn a streak'
       : `${prep ? 'Early + clean' : 'Clean defense'} ${streak ? `×${streak} · ` : ''}+${Math.min(3, streak + 1)} pts`;
     this.streak.classList.toggle('broken', broken);
-    this.call.hidden = !prep;
+    this.call.hidden = !prep || sched.deploymentCell !== undefined;
     this.call.disabled = paused || sched.prepTicksLeft <= 0;
     const reward = earlyWaveReward(sched.prepTicksLeft);
     this.call.textContent = `Call wave now · +${reward} pts`;

@@ -96,6 +96,11 @@ export class BattleRenderer3D implements RendererPort {
   private readonly effectGroup = new THREE.Group();
   private readonly pendingTracers: RenderShot[] = [];
   private readonly firingAims = new Map<number, { direction: THREE.Vector3; bodyFacing: number; expiresAt: number; secondary: boolean }>();
+  hoveredSoldier: number | null = null;
+  private readonly markerLayer = document.createElement('div');
+  private readonly deploymentMarker = document.createElement('i');
+  private readonly friendlyMarkers = new Map<number, HTMLElement>();
+  private readonly markerPoint = new THREE.Vector3();
   private readonly unitViews = new Map<number, THREE.Group>();
   private readonly buildingViews = new Map<number, THREE.Group>();
   private readonly unitHitTargets: THREE.Object3D[] = [];
@@ -132,6 +137,12 @@ export class BattleRenderer3D implements RendererPort {
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+    this.markerLayer.className = 'field-markers';
+    this.markerLayer.setAttribute('aria-hidden', 'true');
+    this.deploymentMarker.className = 'deployment-marker';
+    this.deploymentMarker.hidden = true;
+    this.markerLayer.append(this.deploymentMarker);
+    canvas.after(this.markerLayer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
@@ -394,6 +405,9 @@ export class BattleRenderer3D implements RendererPort {
     this.materialCache.clear();
     this.basicMaterialCache.clear();
     this.unitViews.clear();
+    this.hoveredSoldier = null;
+    this.friendlyMarkers.clear();
+    this.markerLayer.replaceChildren(this.deploymentMarker);
     this.buildingViews.clear();
     this.unitHitTargets.length = 0;
     this.riverFlowLines = null;
@@ -2118,6 +2132,46 @@ export class BattleRenderer3D implements RendererPort {
     this.movementEffects.update(state, this.unitViews, this.camera, dt, this.prefs.particles && !this.prefs.reducedMotion,
       this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
     this.renderer.render(this.scene, this.camera);
+    this.updateFieldMarkers(state, selection);
+  }
+
+  private placeMarker(marker: HTMLElement): void {
+    const point = this.markerPoint.project(this.camera);
+    marker.style.left = String((point.x + 1) * 50) + '%';
+    marker.style.top = String((1 - point.y) * 50) + '%';
+  }
+
+  private updateFieldMarkers(state: SimState, selection: readonly number[]): void {
+    for (const unit of state.units) {
+      const root = this.unitViews.get(unit.id);
+      if (unit.team !== 'friendly' || !root) continue;
+      let marker = this.friendlyMarkers.get(unit.id);
+      if (!marker) {
+        marker = document.createElement('i');
+        marker.className = 'friendly-marker';
+        marker.dataset.unitId = String(unit.id);
+        this.markerLayer.append(marker);
+        this.friendlyMarkers.set(unit.id, marker);
+      }
+      marker.classList.toggle('selected', selection.includes(unit.id));
+      marker.classList.toggle('located', this.hoveredSoldier === unit.id);
+      root.getWorldPosition(this.markerPoint);
+      this.placeMarker(marker);
+    }
+    for (const [id, marker] of this.friendlyMarkers) {
+      if (this.unitViews.has(id)) continue;
+      marker.remove();
+      this.friendlyMarkers.delete(id);
+    }
+    const cell = state.scheduler.deploymentCell;
+    this.deploymentMarker.hidden = cell === undefined || state.scheduler.phase !== 'prep';
+    if (cell !== undefined && !this.deploymentMarker.hidden) {
+      const { cols, cell: size } = state.terrain;
+      const x = (cell % cols + .5) * size;
+      const y = (Math.floor(cell / cols) + .5) * size;
+      this.markerPoint.set(...this.groundWorld(x, y));
+      this.placeMarker(this.deploymentMarker);
+    }
   }
 
   shake(magnitude: number, duration: number): void { if (this.prefs.reducedMotion || !this.prefs.screenShake) return; this.shakeMag = Math.max(this.shakeMag, magnitude); this.shakeTime = Math.max(this.shakeTime, duration); }
@@ -2125,6 +2179,7 @@ export class BattleRenderer3D implements RendererPort {
   destroy(): void {
     this.field.remove(this.movementEffects.mesh);
     this.movementEffects.dispose();
+    this.markerLayer.remove();
     this.unitBatches.clear();
     this.retainedFxViews.clear();
     this.retainedFxLive.clear();

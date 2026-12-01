@@ -597,6 +597,8 @@ export interface WaveScheduler {
   phase: WavePhase;
   /** Ticks left in the current preparation period (prep phase only). */
   prepTicksLeft: number;
+  /** Suggested destination during untimed first-run deployment. */
+  deploymentCell?: number;
   /** Archetypes still to spawn this wave, in order. */
   spawnQueue: EnemyArchetype[];
   /** Ticks until the next scheduled spawn (spawning phase only). */

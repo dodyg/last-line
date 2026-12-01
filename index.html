@@ -20,33 +20,26 @@
 
       <header id="hud-top" hidden>
 
-        <div class="hud-stat" title="Tactical points - spend on recruits, fortifications and artillery"><span class="stat-label">Points</span><span id="hud-points" class="stat-value">0</span></div>
-
-        <div class="hud-stat" title="Current map and sectors secured. March every soldier to the northern edge to move on; waves on the new map start again at 1"><span class="stat-label">Map</span><span id="hud-map" class="stat-value">-</span></div>
-
-        <div class="hud-stat" title="Current wave and phase"><span class="stat-label">Wave</span><span id="hud-wave" class="stat-value">-</span></div>
-
-        <div class="hud-stat" title="Preparation time left / wave state"><span class="stat-label">Status</span><span id="hud-phase" class="stat-value">-</span></div>
-
-        <div class="hud-stat" title="Line integrity - defeat at zero"><span class="stat-label">Line</span><span id="hud-integrity" class="stat-value">-</span></div>
-
-        <div class="hud-stat" title="Current score"><span class="stat-label">Score</span><span id="hud-score" class="stat-value">0</span></div>
-
-        <div class="hud-stat battlefield-stat" title="Current randomized battlefield"><span class="stat-label">Setting</span><span id="hud-setting" class="stat-value">-</span></div>
-
-        <div class="hud-spacer"></div>
-        <button id="btn-toggle-commands" class="hud-button" aria-expanded="true" aria-controls="hud-side" title="Toggle command panel">Commands</button>
-
-        <span id="hud-paused-badge" class="paused-badge" hidden>PAUSED</span>
-
+        <div class="hud-objective">
+          <strong id="hud-objective" aria-live="polite">Deploy your squad</strong>
+          <span class="objective-progress"><span id="hud-wave"></span><span id="hud-phase"></span></span>
+        </div>
+        <div class="hud-stat"><span class="stat-label">Points</span><span id="hud-points" class="stat-value">0</span></div>
+        <div class="hud-stat" title="Defeat at zero integrity"><span class="stat-label">Line</span><span id="hud-integrity" class="stat-value">0</span></div>
+        <span id="hud-paused-badge" class="paused-badge" hidden>Paused</span>
         <button id="btn-pause" class="hud-button" title="Pause / resume (Space)">Pause</button>
-
-        <button id="btn-help" class="hud-button" title="Help and controls">Help</button>
-
-        <button id="btn-settings" class="hud-button" title="Settings">Settings</button>
-
-        <button id="btn-menu" class="hud-button" title="Quit to main menu">Menu</button>
-
+        <button id="btn-hud-details" class="hud-button" aria-expanded="false" aria-controls="hud-secondary">Details</button>
+        <div id="hud-secondary">
+          <div class="hud-stat"><span class="stat-label">Sectors secured</span><span id="hud-map" class="stat-value">–</span></div>
+          <div class="hud-stat"><span class="stat-label">Score</span><span id="hud-score" class="stat-value">0</span></div>
+          <div class="hud-stat battlefield-stat"><span id="hud-map-number" class="stat-label">Map 1</span><span id="hud-setting" class="stat-value">–</span></div>
+          <div class="hud-tools">
+            <button id="btn-toggle-commands" class="hud-button" aria-expanded="true" aria-controls="hud-side">Commands</button>
+            <button id="btn-help" class="hud-button">Help</button>
+            <button id="btn-settings" class="hud-button">Settings</button>
+            <button id="btn-menu" class="hud-button" title="Quit to main menu">Menu</button>
+          </div>
+        </div>
       </header>
 
 
@@ -69,6 +62,12 @@
 
 
           <aside id="hud-side" hidden>
+
+            <section id="deployment" hidden>
+              <strong>Before wave one</strong>
+              <p id="deployment-hint"></p>
+              <button id="start-wave" type="button" class="menu-button primary">Start wave 1</button>
+            </section>
 
             <div class="hud-tabs" role="tablist" aria-label="Command panel">
 
@@ -93,7 +92,7 @@
 
               <div id="squad-roster" class="squad-roster" role="group" aria-label="Squad roster"></div>
 
-              <h2 class="panel-title">Selected unit</h2>
+              <h2 class="panel-title selected-heading">Selected unit</h2>
 
               <div id="selection-panel">
 

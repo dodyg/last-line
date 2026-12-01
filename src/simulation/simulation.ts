@@ -3294,6 +3294,7 @@ export class Simulation {
     // abandoned map neither pays a clear reward nor counts toward the campaign.
     if (sched.phase === 'crossing' || sched.phase === 'advance') return;
     if (sched.phase === 'prep') {
+      if (sched.deploymentCell !== undefined) return;
       sched.prepTicksLeft--;
       if (sched.prepTicksLeft <= 0) {
         this.startWave();

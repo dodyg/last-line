@@ -264,6 +264,122 @@ test.describe('Last Line smoke', () => {
     expect(errors).toEqual([]);
   });
 
+  test('compact HUD keeps the current objective and selected orders visible', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    test.setTimeout(120_000);
+    await page.addInitScript(() => {
+      localStorage.setItem('lastline/prefs/v1', JSON.stringify({ graphics: 'low', shadows: false, particles: false, renderScale: .6 }));
+    });
+    await page.goto(URL);
+    await page.locator('#btn-new').click();
+    await page.locator('#btn-campaign-start').click();
+    await page.locator('#btn-resume').click();
+    const objective = page.locator('#hud-objective');
+    const details = page.locator('#btn-hud-details');
+    await expect(objective).toHaveText('Deploy your squad');
+    await expect(page.locator('#hud-wave')).toHaveText('Wave 1 of 15');
+    await expect(page.locator('#hud-secondary')).toBeHidden();
+    expect((await page.locator('#hud-top').boundingBox())!.height).toBeLessThan(85);
+    await page.locator('.roster-soldier').first().click();
+    await expect(page.locator('#btn-stance')).toBeInViewport();
+    await page.locator('#btn-stance').click();
+    await expect(page.locator('#btn-stance')).toHaveAttribute('aria-label', /crouch/i);
+    await page.locator('#start-wave').click();
+    await expect(objective).toHaveText('Hold the line');
+    await expect(page.locator('#hud-phase')).toHaveText(/Incoming|Combat/);
+    await expect(page.locator('#game canvas')).toBeInViewport({ ratio: .99 });
+    await page.screenshot({ path: testInfo.outputPath('phone-hold-line.png') });
+    await details.click();
+    await expect(page.locator('#hud-map')).toHaveText('0/100');
+    await expect(page.locator('#hud-setting')).toBeVisible();
+    await details.click();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await expect(page.locator('#btn-menu')).toBeVisible();
+    const pause = (await page.locator('#btn-pause').boundingBox())!;
+    const menu = (await page.locator('#btn-menu').boundingBox())!;
+    expect(Math.abs(menu.y - pause.y)).toBeLessThan(3);
+    await expect(details).toBeHidden();
+
+    // Resume at the end of the final wave and let the scheduler secure the sector.
+    const snapshot = (await getState(page))!;
+    snapshot.scheduler.waveIndex = CONFIG.crossing.captureAfterWaves - 1;
+    snapshot.scheduler.phase = 'active';
+    snapshot.scheduler.spawnQueue = [];
+    snapshot.scheduler.rewardGranted = false;
+    snapshot.units = snapshot.units.filter(unit => unit.team === 'friendly');
+    await page.locator('#btn-pause').click();
+    await page.evaluate(s => localStorage.setItem('lastline/save/v1', JSON.stringify(s)), snapshot);
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.reload();
+    await page.locator('#btn-continue').click();
+    await page.locator('#btn-resume').click();
+    await expect(objective).toHaveText('Rally at the north exit');
+    await expect(page.locator('#hud-phase')).toHaveText('Sector secured');
+    await page.locator('.roster-soldier').first().click();
+    await expect(page.locator('#btn-stance')).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await page.screenshot({ path: testInfo.outputPath('phone-north-exit.png') });
+    await call<void>(page, 'rallyAtNorthEdge');
+    await expect(page.locator('#overlay-sector-supply')).toBeVisible();
+    await page.locator('#btn-sector-points').click();
+    await expect(objective).toHaveText('Hold the line');
+    await details.click();
+    await expect(page.locator('#hud-map')).toHaveText('1/100');
+    await expect(page.locator('#hud-map-number')).toHaveText('Map 2');
+  });
+
+  test('first deployment lets a player locate and place a rifleman before wave one', async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    await page.addInitScript(() => {
+      localStorage.setItem('lastline/prefs/v1', JSON.stringify({ graphics: 'low', shadows: false, particles: false, renderScale: .6 }));
+    });
+    await page.goto(URL);
+    await page.locator('#btn-new').click();
+    await page.locator('#btn-campaign-start').click();
+    await page.locator('#btn-resume').click();
+    const before = (await getState(page))!;
+    await call<void>(page, 'step', before.scheduler.prepTicksLeft + 60);
+    const waiting = (await getState(page))!;
+    expect(waiting.scheduler.prepTicksLeft).toBe(before.scheduler.prepTicksLeft);
+    expect(waiting.units.every(unit => unit.team === 'friendly')).toBe(true);
+    await page.locator('#btn-pause').click();
+    await page.reload();
+    await page.locator('#btn-continue').click();
+    await page.locator('#btn-resume').click();
+    await expect(page.locator('#hud-objective')).toHaveText('Deploy your squad');
+
+    const rifleman = before.units[0]!;
+    const row = page.locator(`.roster-soldier[data-unit-id="${rifleman.id}"]`);
+    const marker = page.locator(`.friendly-marker[data-unit-id="${rifleman.id}"]`);
+    await row.hover();
+    await expect(marker).toHaveClass(/located/);
+    await row.click();
+    await expect(marker).toHaveClass(/selected/);
+    const destination = (await page.locator('.deployment-marker').boundingBox())!;
+    const x = destination.x + destination.width / 2;
+    const y = destination.y + destination.height / 2;
+    await page.mouse.click(x, y, { button: 'right' });
+    await expect.poll(async () => {
+      const box = (await marker.boundingBox())!;
+      return Math.hypot(box.x + box.width / 2 - x, box.y + box.height / 2 - y);
+    }, { timeout: 20000 }).toBeLessThan(5);
+    const placed = (await getState(page))!;
+    expect(Math.hypot(placed.units[0]!.pos.x - rifleman.pos.x, placed.units[0]!.pos.y - rifleman.pos.y)).toBeGreaterThan(8);
+    expect(placed.scheduler.phase).toBe('prep');
+    await expect(page.locator('#deployment-hint')).toContainText('is in position');
+    await page.screenshot({ path: testInfo.outputPath('rifleman-deployed.png') });
+    await page.locator('#start-wave').click();
+    await expect(page.locator('#deployment')).toBeHidden();
+    await expect(page.locator('.deployment-marker')).toBeHidden();
+    await expect(marker).toHaveClass(/selected/);
+    await expect.poll(async () => (await getState(page))!.units.some(unit => unit.team === 'enemy')).toBe(true);
+    await page.locator('#btn-pause').click();
+    await page.locator('#btn-restart').click();
+    await page.getByRole('dialog', { name: 'Restart this run?' }).getByRole('button', { name: 'Restart Run', exact: true }).click();
+    await page.locator('#btn-resume').click();
+    await expect(page.locator('#hud-phase')).toHaveText(/Prep/);
+  });
+
   test('ambush orders prepare a selected squad, hold fire outside the arc, and survive Continue', async ({ page }, testInfo) => {
     const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message));
     await startRun(page, 2026); await call<void>(page, 'pause');
@@ -2333,8 +2449,8 @@ test.describe('Last Line smoke', () => {
     expect(state!.units.filter((u) => u.team === 'friendly')).toHaveLength(4);
     await expect(page.locator('#hud-top')).toBeVisible();
     await expect(page.locator('#hud-points')).toHaveText('12');
-    await expect(page.locator('#hud-map')).toHaveText(`Map 1 · 0/${CONFIG.crossing.campaignMaps}`);
-    await expect(page.locator('#hud-wave')).toHaveText('1/15');
+    await expect(page.locator('#hud-map')).toHaveText(`0/${CONFIG.crossing.campaignMaps}`);
+    await expect(page.locator('#hud-wave')).toHaveText('Wave 1 of 15');
     await expect(page.locator('#game canvas')).toBeVisible();
   });
 
@@ -2393,8 +2509,8 @@ test.describe('Last Line smoke', () => {
     expect(after.units.filter((u) => u.team === 'enemy' && before.units.some((b) => b.id === u.id))).toEqual([]);
 
     // The HUD reports the campaign position and the reset wave counter.
-    await expect(page.locator('#hud-map')).toHaveText(`Map 2 · 1/${CONFIG.crossing.campaignMaps}`);
-    await expect(page.locator('#hud-wave')).toHaveText('1/15');
+    await expect(page.locator('#hud-map')).toHaveText(`1/${CONFIG.crossing.campaignMaps}`);
+    await expect(page.locator('#hud-wave')).toHaveText('Wave 1 of 15');
     await expect(page.locator('#squad-count')).toHaveText('4/14');
     await expect(page.locator('#notices')).toContainText('Forward positions are lost');
   });

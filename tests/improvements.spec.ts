@@ -27,6 +27,7 @@ test('wave scouting and early calls give the player control of battle pace', asy
   await expect(page.locator('#btn-battle-speed')).toHaveText('1× speed');
   await page.screenshot({ path: testInfo.outputPath('early-wave-combat.png') });
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#btn-hud-details').click();
   await expect(page.locator('#battle-pace')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('battle-pace-mobile.png') });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -48,7 +49,7 @@ test('operation selection, readable markers, right-click movement, and restart p
   await expect(page.locator('#overlay-pause')).toContainText('Bridgehead: repel 3 waves');
   await page.locator('#btn-resume').click();
   await expect(page.locator('#operation-objective')).toContainText('Bridgehead');
-  await expect(page.locator('#hud-wave')).toHaveText('1/3');
+  await expect(page.locator('#hud-wave')).toHaveText('Wave 1 of 3');
   const markers = page.locator('.unit-marker');
   await expect(markers).toHaveCount(4);
   await expect(markers.first()).toBeEmpty();

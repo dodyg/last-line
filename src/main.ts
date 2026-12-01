@@ -17,7 +17,7 @@ audio.setPrefs(prefs);
 
 let controller!: GameController;
 const menus = new Menus({
-  onNewGame: (country, runMode) => controller.newRun(undefined, country, runMode),
+  onNewGame: (country, runMode) => controller.newRun(undefined, country, runMode, true),
   onContinue: () => controller.continueRun(),
   onResume: () => controller.resumeRun(),
   onRestart: () => controller.restartRun(),
@@ -74,6 +74,8 @@ const hud = new Hud({
   onCancelMode: () => controller.cancelMode(),
   onCallWave: () => controller.callNextWave(),
   onToggleBattleSpeed: () => controller.toggleBattleSpeed(),
+  onStartWave: () => controller.startFirstWave(),
+  onRosterHover: (id) => { if (runtime) runtime.renderer.hoveredSoldier = id; },
   onPauseToggle: () => controller.togglePause(),
   onHelp: () => menus.showHelp(),
   onSettings: () => controller.openSettings(),

@@ -1,6 +1,8 @@
 import { battlePressure } from './soundscape';
 import { landmarkHint, localShelter } from '../simulation/environment';
 import { ambushShape, supportsAmbush } from '../simulation/ambush';
+import { findPath } from '../simulation/navigation';
+import { cellCenter, isCellBlocked, posToCol, posToRow } from '../simulation/terrain';
 import { wireContains } from '../simulation/barbed-wire';
 import { operationOrders, sectorWaves, type RunMode } from '../content/operations';
 import { CONFIG } from '../content/config';
@@ -16,6 +18,7 @@ import { bridgeContains } from '../simulation/bridges';
 import { BATTLEFIELD_SETTINGS, TERRAIN_KIND, generateTerrain, isBridgeAt, isRapidsAt, isRiverAt, isMudAt, isRoadAt, isFoliageKind, type TerrainData } from '../simulation/terrain';
 import { FIRE_ORDERS, fireOrdersForRole, type BuildingKind, type FriendlyRole, type MineKind, type SimEvent, type SimState, type Specialization, type TerrainEffects, type Unit, type WeaponUpgradeType, type WeatherKind } from '../simulation/types';
 import {
+  KEYS,
   clearSnapshot,
   loadBest,
   loadSnapshot,
@@ -379,7 +382,7 @@ export class GameController {
     return { available: true, message: null };
   }
 
-  newRun(seed?: number, country?: CampaignCountry, runMode: RunMode = 'campaign'): void {
+  newRun(seed?: number, country?: CampaignCountry, runMode: RunMode = 'campaign', offerDeployment = false): void {
     const runSeed = seed ?? (Math.random() * 0xffffffff) >>> 0;
     // Generate the battlefield once and hand it to the simulation, which would
     // otherwise generate an identical copy for itself.
@@ -388,8 +391,25 @@ export class GameController {
     this.sim.state.runMode = runMode;
     if (runMode === 'assault') this.sim.setupAssault();
     this.terrainData = terrainData;
+    if (offerDeployment && runMode === 'campaign' && !this.storage.get(KEYS.deployed) && !this.best.bestScore) {
+      const { terrain, units, scheduler } = this.sim.state;
+      const start = units[0]!.pos;
+      const col = posToCol(terrain, start.x);
+      const row = posToRow(terrain, start.y);
+      // Prefer an open position a short walk ahead of the starting rifleman.
+      const offsets = [[0, -2], [1, -2], [-1, -2], [1, 0], [-1, 0], [0, 0]] as const;
+      scheduler.deploymentCell = row * terrain.cols + col;
+      for (const [dx, dy] of offsets) {
+        const goal = cellCenter(terrain, col + dx, row + dy);
+        if (!isCellBlocked(terrain, col + dx, row + dy) && findPath(terrain, start, goal).reachable) {
+          scheduler.deploymentCell = (row + dy) * terrain.cols + col + dx;
+          break;
+        }
+      }
+    }
     this.afterRunSetup();
-    this.hud.notice(runMode === 'assault' ? operationOrders(this.sim.state) : `${country === undefined ? '' : CAMPAIGNS[country].name + ' campaign · '}Map 1 - wave 1 approaching. Deploy your defenses.`, 'info');
+    if (this.sim.state.scheduler.deploymentCell === undefined)
+      this.hud.notice(runMode === 'assault' ? operationOrders(this.sim.state) : `${country === undefined ? '' : CAMPAIGNS[country].name + ' campaign · '}Map 1 - wave 1 approaching. Deploy your defenses.`, 'info');
     const telegraph = waveTelegraph(0);
     if (telegraph && runMode !== 'assault') this.hud.notice(telegraph, 'warn');
     if (country !== undefined) {
@@ -397,6 +417,15 @@ export class GameController {
       this.updateCampaignDispatch('deployment');
       this.menus.showDeploymentBriefing();
     }
+  }
+
+  startFirstWave(): void {
+    const sim = this.sim;
+    if (!sim || sim.paused || sim.state.scheduler.phase !== 'prep' || sim.state.scheduler.deploymentCell === undefined) return;
+    delete sim.state.scheduler.deploymentCell;
+    sim.state.scheduler.prepTicksLeft = 1;
+    this.storage.set(KEYS.deployed, '1');
+    this.saveRun();
   }
 
   continueRun(): void {
@@ -627,7 +656,7 @@ export class GameController {
 
   restartRun(): void {
     if (this.sim === null) return;
-    this.newRun(this.sim.state.baseTerrainSeed, this.sim.state.campaignCountry, this.sim.state.runMode);
+    this.newRun(this.sim.state.baseTerrainSeed, this.sim.state.campaignCountry, this.sim.state.runMode, this.sim.state.scheduler.deploymentCell !== undefined);
     this.audio.play('ui');
   }
 
