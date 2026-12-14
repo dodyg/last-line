@@ -697,6 +697,25 @@ describe('tracer frame animation', () => {
     } finally { renderer.destroy(); }
   });
 
+  it('suppresses storm illumination with reduced motion or weather effects disabled', () => {
+    const sim = new Simulation(2026);
+    sim.state.weather = 'heavyRain';
+    sim.state.ticks = CONFIG.tickRate * 4;
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      const sky = renderer.scene.getObjectByName('Sky fill') as THREE.HemisphereLight;
+      const intensity = (weatherEffects: boolean, reducedMotion: boolean) => {
+        renderer.setPreferences({ ...DEFAULT_PREFS, weatherEffects, reducedMotion });
+        renderer.frame(sim.state, 0, null, [], 0);
+        return sky.intensity;
+      };
+      const baseline = intensity(false, false);
+      expect(intensity(true, false)).toBeGreaterThan(baseline);
+      expect(intensity(true, true)).toBe(baseline);
+      expect(intensity(false, false)).toBe(baseline);
+    } finally { renderer.destroy(); }
+  });
+
   it('renders ground-level campfire flames and a warm light, then removes them when the fire expires', () => {
     const sim = new Simulation(2026);
     const fire = { id: 999, unitId: sim.state.units[0]!.id, pos: { x: 480, y: 600 }, radius: 70, ticksRemaining: 1800 };

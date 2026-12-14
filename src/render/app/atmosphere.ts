@@ -22,18 +22,79 @@ export function puddleMaterial(rain: THREE.Vector2): THREE.MeshStandardMaterial 
   return material;
 }
 
-/** Slow cloud cover sampled on the terrain grid, interpolated by the existing ground draw. */
-export function applyCloudShade(material: THREE.MeshStandardMaterial, drift: THREE.Vector2): void {
+const lightLimit = 12;
+
+/** Ground lights share the terrain draw. Positive power is amber, negative is flare light. */
+export class GroundLights {
+  readonly sources = Array.from({ length: lightLimit }, () => new THREE.Vector4());
+  readonly count = { value: 0 };
+  readonly mist = { value: 0 };
+  private readonly flashes = Array.from({ length: 6 }, () => new THREE.Vector4());
+  private cursor = 0;
+  private budget = lightLimit;
+
+  flash(x: number, z: number, radius: number): void {
+    this.flashes[this.cursor++ % this.flashes.length]!.set(x, z, radius, 1);
+  }
+
+  reset(): void {
+    this.count.value = this.cursor = 0;
+    for (const flash of this.flashes) flash.w = 0;
+  }
+
+  begin(budget: number): void {
+    this.budget = Math.ceil(lightLimit * budget);
+    this.count.value = 0;
+  }
+
+  add(x: number, z: number, radius: number, power: number): void {
+    if (this.count.value >= this.budget || radius <= 0 || !power) return;
+    this.sources[this.count.value++]!.set(x, z, 1 / (radius * radius), power);
+  }
+
+  animate(dt: number, enabled: boolean): void {
+    for (const flash of this.flashes) {
+      if (!flash.w) continue;
+      if (enabled) this.add(flash.x, flash.y, flash.z, flash.w ** 2 * 1.5);
+      flash.w = enabled ? Math.max(0, flash.w - dt * 2.4) : 0;
+    }
+  }
+}
+
+/** Sample light falloff, low mist and cloud cover on the terrain grid. */
+export function applyGroundLighting(material: THREE.MeshStandardMaterial, drift: THREE.Vector2, lights: GroundLights): void {
   material.onBeforeCompile = shader => {
     shader.uniforms.cloudDrift = { value: drift };
-    shader.vertexShader = 'uniform vec2 cloudDrift;\n' + shader.vertexShader;
+    shader.uniforms.groundSources = { value: lights.sources };
+    shader.uniforms.groundCount = lights.count;
+    shader.uniforms.dawnMist = lights.mist;
+    shader.vertexShader = `uniform vec2 cloudDrift;
+      uniform vec4 groundSources[${lightLimit}];
+      uniform int groundCount;
+      uniform float dawnMist;
+      varying vec3 groundGlow;
+    ` + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
       vec2 p = position.xz + vec2(cloudDrift.x, -0.23 * cloudDrift.x);
       float cover = sin(p.x * .42 + sin(p.y * .53)) + cos(p.y * .64 + p.x * .25)
                   + .45 * sin(p.x * .82 - p.y * .93);
-      vColor.rgb *= 1.0 - cloudDrift.y * smoothstep(.2, 1.85, cover) * vec3(1., .87, .64);`);
+      vColor.rgb *= 1.0 - cloudDrift.y * smoothstep(.2, 1.85, cover) * vec3(1., .87, .64);
+      float valley = 1.0 - smoothstep(-0.2, 0.65, position.y);
+      groundGlow = vec3(0., 0., dawnMist * valley * smoothstep(-1.3, 1.4, cover));
+      for (int i = 0; i < ${lightLimit}; i++) {
+        if (i >= groundCount) break;
+        vec4 source = groundSources[i];
+        vec2 delta = position.xz - source.xy;
+        float falloff = max(0., 1. - dot(delta, delta) * source.z);
+        groundGlow.xy += vec2(max(source.w, 0.), max(-source.w, 0.)) * falloff * falloff;
+      }`);
+    shader.fragmentShader = 'varying vec3 groundGlow;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
+      vec3 glow = vec3(1., .36, .075) * groundGlow.x + vec3(1., .79, .46) * groundGlow.y;
+      outgoingLight += (diffuseColor.rgb + .045) * min(glow, vec3(1.8));
+      outgoingLight = mix(outgoingLight, vec3(.53, .58, .65), groundGlow.z);
+      #include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => 'terrain-cloud-shade-v1';
+  material.customProgramCacheKey = () => 'terrain-lighting-v2';
 }
 
 // Feathered edges and a brighter crown without a texture or a postprocessing pass.

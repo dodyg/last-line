@@ -1,12 +1,56 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { CONFIG } from '../src/content/config';
-import { BattleLighting, celestialAtTick } from '../src/render/app/lighting';
+import { BattleLighting, celestialAtTick, stormFlash } from '../src/render/app/lighting';
+import { GroundLights } from '../src/render/app/atmosphere';
+import { headlightMaterial } from '../src/render/app/headlights';
 import { simulationToWorld } from '../src/render/app/coordinates';
 
 const cycle = CONFIG.dayNight.cycleSeconds * CONFIG.tickRate;
 
 describe('sun and moon lighting', () => {
+  it('limits valley mist to dawn and restores the same storm pulse at a saved tick', () => {
+    expect(celestialAtTick(.75 * cycle, 0).dawnMist).toBeGreaterThan(.9);
+    for (const fraction of [0, .25, .5, 1]) expect(celestialAtTick(fraction * cycle, 0).dawnMist).toBe(0);
+    const peak = CONFIG.tickRate * 4;
+    expect(stormFlash(peak)).toBe(1);
+    expect(stormFlash(peak + CONFIG.tickRate)).toBe(0);
+    expect(stormFlash(peak + 31 * CONFIG.tickRate)).toBe(stormFlash(peak));
+  });
+
+  it('caps ground lighting, expires flashes and clears them when motion is disabled', () => {
+    const lights = new GroundLights();
+    const first = lights.sources[0]!;
+    lights.begin(.5);
+    lights.add(2, 3, 4, -.7);
+    for (let i = 0; i < 50; i++) lights.flash(i, 0, 2);
+    lights.animate(.5, true);
+    expect(lights.count.value).toBe(6);
+    expect(first.toArray()).toEqual([2, 3, 1 / 16, -.7]);
+    lights.begin(1);
+    lights.animate(.1, true);
+    expect(lights.count.value).toBe(0);
+    lights.flash(1, 2, 3);
+    lights.animate(0, false);
+    lights.animate(.1, true);
+    expect(lights.count.value).toBe(0);
+    lights.add(1, 1, 4, 1);
+    expect(lights.sources[0]).toBe(first);
+    lights.reset();
+    expect(lights.count.value).toBe(0);
+  });
+
+  it('feathers both the sides and the far end of each beam', () => {
+    const material = headlightMaterial();
+    const { data, width, height } = material.map!.image as { data: Uint8Array; width: number; height: number };
+    const opacity = (x: number, y: number) => data[(y * width + x) * 4 + 3]!;
+    expect(opacity(width / 2, 12)).toBeGreaterThan(opacity(width / 2, height / 2));
+    expect(opacity(0, height / 2)).toBe(0);
+    expect(opacity(width / 2, height - 1)).toBe(0);
+    material.map!.dispose();
+    material.dispose();
+  });
+
   it('resizes existing shadow targets under pressure and restores their full resolution', () => {
     const lights = new BattleLighting(new THREE.Scene());
     lights.sun.shadow.map = new THREE.WebGLRenderTarget(2048, 2048);

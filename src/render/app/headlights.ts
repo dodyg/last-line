@@ -9,14 +9,18 @@ export function headlightMaterial(): THREE.MeshBasicMaterial {
   for (let row = 0; row < height; row++) {
     // DataTexture's bottom row maps to the near end of the ground plane.
     const distance = row / (height - 1);
-    const halfWidth = .07 + distance * .8;
-    const reach = Math.min(1, distance / .06) * (1 - distance) ** 1.5;
+    const halfWidth = .12 + distance * .83;
+    const reach = THREE.MathUtils.smoothstep(distance, 0, .045) * (1 - distance) ** 1.25;
     for (let col = 0; col < width; col++) {
       const across = (col / (width - 1) - .5) * HEADLIGHT_BEAM.width;
-      const edge = Math.max(0, 1 - (across / halfWidth) ** 2) ** 2;
+      const radial = (across / halfWidth) ** 2;
+      const spill = Math.max(0, 1 - radial) ** 2;
+      const core = Math.exp(-radial * 9);
       const index = (row * width + col) * 4;
-      pixels[index] = 255; pixels[index + 1] = 255; pixels[index + 2] = 255;
-      pixels[index + 3] = Math.round(255 * reach * edge);
+      pixels[index] = 255;
+      pixels[index + 1] = 218 + 37 * core;
+      pixels[index + 2] = 156 + 99 * core;
+      pixels[index + 3] = Math.round(255 * reach * (.65 * spill + .35 * core));
     }
   }
   const texture = new THREE.DataTexture(pixels, width, height);

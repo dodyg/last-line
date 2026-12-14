@@ -15,6 +15,7 @@ export interface CelestialState extends DayNightState {
   moon: CelestialBody;
   daylight: number;
   twilight: number;
+  dawnMist: number;
 }
 
 const smoothstep = (low: number, high: number, value: number): number => {
@@ -33,7 +34,7 @@ export function celestialAtTick(tick: number, startTick: number | null): Celesti
   const body = (sign: number, strength: number): CelestialBody => {
     const elevation = y * sign;
     return {
-      position: [x * sign * 80, y * sign * 80, z * sign * 80],
+      position: [x * sign * 80, elevation * (sign > 0 ? 60 + 20 * smoothstep(.28, .8, elevation) : 80), z * sign * 80],
       elevation,
       intensity: strength * smoothstep(0, .14, elevation) * (.5 + .5 * Math.max(0, elevation)),
     };
@@ -43,21 +44,29 @@ export function celestialAtTick(tick: number, startTick: number | null): Celesti
     sun: body(1, 2.65), moon: body(-1, .75),
     daylight: smoothstep(-.12, .45, y),
     twilight: 1 - smoothstep(0, .38, Math.abs(y)),
+    dawnMist: x > 0 ? 1 - smoothstep(.04, .43, Math.abs(y - .06)) : 0,
   };
+}
+
+/** Two isolated, soft pulses per 31 seconds, stable across pauses and reloads. */
+export function stormFlash(tick: number): number {
+  const seconds = tick / CONFIG.tickRate % 31;
+  return 1 - smoothstep(0, .38, Math.min(Math.abs(seconds - 4), Math.abs(seconds - 21)));
 }
 
 /** Two moving light sources with full-field shadows and a readable ambient floor. */
 export class BattleLighting {
   readonly sun = new THREE.DirectionalLight();
-  readonly moon = new THREE.DirectionalLight(0x9eb7e4);
+  readonly moon = new THREE.DirectionalLight(0x91baff);
   readonly ambient = new THREE.HemisphereLight();
   private readonly daySky = new THREE.Color(0xcaddeb);
-  private readonly nightSky = new THREE.Color(0x9cabca);
-  private readonly warmSky = new THREE.Color(0xd9a77b);
+  private readonly nightSky = new THREE.Color(0x819aca);
+  private readonly warmSky = new THREE.Color(0xffac80);
+  private readonly stormSky = new THREE.Color(0xd5e5ff);
   private readonly dayGround = new THREE.Color(0x484b36);
   private readonly nightGround = new THREE.Color(0x30394b);
   private readonly highSun = new THREE.Color(0xffe9c6);
-  private readonly lowSun = new THREE.Color(0xffaa64);
+  private readonly lowSun = new THREE.Color(0xff9044);
 
   constructor(private readonly scene: THREE.Scene) {
     this.sun.name = 'Sun'; this.moon.name = 'Moon'; this.ambient.name = 'Sky fill';
@@ -79,7 +88,7 @@ export class BattleLighting {
     this.update(celestialAtTick(0, null), 'clear');
   }
 
-  update(sky: CelestialState, weather: WeatherKind): void {
+  update(sky: CelestialState, weather: WeatherKind, flash = 0): void {
     const conditions = CONFIG.weather[weather];
     const cloud = Math.min(.85, conditions.fogIntensity * .55 + conditions.rainIntensity * .45 + (conditions.snowIntensity ?? 0) * .5);
     for (const [light, body] of [[this.sun, sky.sun], [this.moon, sky.moon]] as const) {
@@ -90,10 +99,14 @@ export class BattleLighting {
       // direction or throwing infinitely long shadows across the whole map.
       light.shadow.intensity = smoothstep(.025, .16, body.elevation) * (1 - cloud * .6);
     }
-    this.sun.color.copy(this.lowSun).lerp(this.highSun, smoothstep(.04, .65, sky.sun.elevation));
-    this.ambient.color.copy(this.nightSky).lerp(this.daySky, sky.daylight).lerp(this.warmSky, sky.twilight * .35);
+    const gold = 1 - smoothstep(.08, .72, Math.abs(sky.sun.elevation));
+    this.sun.color.copy(this.lowSun).lerp(this.highSun, 1 - gold);
+    this.sun.intensity *= 1 + gold * .42;
+    this.ambient.color.copy(this.nightSky).lerp(this.daySky, sky.daylight)
+      .lerp(this.warmSky, (.42 * sky.twilight + .26 * gold * sky.daylight) * (1 - cloud))
+      .lerp(this.stormSky, .48 * flash);
     this.ambient.groundColor.copy(this.nightGround).lerp(this.dayGround, sky.daylight);
-    this.ambient.intensity = 1.05 + sky.daylight * .75 + cloud * .12;
+    this.ambient.intensity = 1.05 + sky.daylight * .75 + cloud * .12 + flash * .75;
   }
 
   setResolutionScale(scale: number): void {

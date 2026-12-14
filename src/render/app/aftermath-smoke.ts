@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import type { GroundLights } from './atmosphere';
 
 const sources = 6, puffs = 5, flecks = 6, edges = 10;
-const capacity = sources * (puffs + flecks) * (edges + 1);
+const capacity = sources * (puffs + flecks + 1) * (edges + 1);
 
 /** Short-lived, cosmetic wisps. One transparent draw even after a mass collapse. */
 export class AftermathSmoke {
@@ -14,7 +15,7 @@ export class AftermathSmoke {
 
   constructor() {
     const indices: number[] = [];
-    for (let i = 0; i < sources * (puffs + flecks); i++) {
+    for (let i = 0; i < capacity / (edges + 1); i++) {
       const base = i * (edges + 1);
       for (let j = 0; j < edges; j++) {
         indices.push(base, base + 1 + j, base + 1 + (j + 1) % edges);
@@ -37,7 +38,7 @@ export class AftermathSmoke {
 
   reset(): void { this.plumes.length = 0; this.mesh.visible = false; }
 
-  update(dt: number, enabled: boolean, budget = 1): void {
+  update(dt: number, enabled: boolean, budget = 1, lights?: GroundLights): void {
     if (!enabled) { this.reset(); return; }
     let count = 0;
     for (let i = this.plumes.length - 1; i >= 0; i--) {
@@ -57,6 +58,19 @@ export class AftermathSmoke {
         for (let k = 0; k < edges; k++) {
           const angle = k * Math.PI * 2 / edges;
           this.points.setXYZ(base + 1 + k, x + radius * Math.cos(angle), y, z + radius * Math.sin(angle));
+        }
+      }
+      // A hot center dies away before the last smoke clears.
+      if (age < 12) {
+        const base = count++ * (edges + 1);
+        const heat = (.85 + .1 * Math.sin(age * 9 + origin.x) + .05 * Math.sin(age * 16)) * (1 - age / 12);
+        lights?.add(origin.x, origin.z, 2.4, heat);
+        this.points.setXYZ(base, origin.x, origin.y + .64, origin.z);
+        this.colors.setXYZW(base, 2.2, .48, .025, heat);
+        for (let k = 0; k < edges; k++) {
+          const angle = k * Math.PI * 2 / edges;
+          const radius = (.25 + heat * .32) * (1 + .2 * Math.sin(k * 4 + age * 6));
+          this.points.setXYZ(base + 1 + k, origin.x + radius * Math.cos(angle), origin.y + .35, origin.z + radius * Math.sin(angle));
         }
       }
       // Reuse the same feathered fans for sparks cooling into drifting ash.

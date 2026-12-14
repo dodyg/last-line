@@ -5,7 +5,7 @@ import { battlefieldDetails, hippedRoofGeometry, riverDressing } from './app/env
 import { foliageDepthMaterial, FoliageWind } from './app/foliage-wind';
 import { MovementEffects } from './app/movement-effects';
 import { AftermathSmoke } from './app/aftermath-smoke';
-import { applyCloudShade, BlastClouds, Precipitation, puddleMaterial, puffGeometry, SmokeCloud } from './app/atmosphere';
+import { applyGroundLighting, BlastClouds, GroundLights, Precipitation, puddleMaterial, puffGeometry, SmokeCloud } from './app/atmosphere';
 import * as THREE from 'three';
 import { crewTuning } from '../simulation/specialists';
 import { DEFAULT_PREFS, type Preferences } from '../persistence';
@@ -35,7 +35,7 @@ import { damagedTreeGeometry, treeDamageStage } from './app/damaged-trees';
 import { treeCellPosition } from '../simulation/tree-damage';
 import { seasonGroundColor, seasonPalette } from './app/season-palette';
 import { terrainSurfaceCanvas } from './app/terrain-surface';
-import { BattleLighting, celestialAtTick, type CelestialState } from './app/lighting';
+import { BattleLighting, celestialAtTick, stormFlash, type CelestialState } from './app/lighting';
 import { fenceSegments } from './app/fences';
 import { fieldFortificationGeometry, type FieldFortification } from './app/field-fortifications';
 import { groundImpactGeometry, GROUND_IMPACT_LOOK } from './app/ground-impacts';
@@ -136,6 +136,7 @@ export class BattleRenderer3D implements RendererPort {
   private readonly lighting: BattleLighting;
   private readonly weatherColor = new THREE.Color();
   private readonly cloudDrift = new THREE.Vector2();
+  private readonly groundLights = new GroundLights();
   private readonly weatherFog = new THREE.FogExp2(0x242932);
   private terrain: Terrain | null = null;
   private groundMesh: THREE.Mesh | null = null;
@@ -248,7 +249,7 @@ export class BattleRenderer3D implements RendererPort {
     const mesh = new THREE.Mesh(this.geometry(heightfieldGeometry(data?.terrain)), this.fieldMaterial);
     mesh.name = 'battlefield-ground';
     this.fieldMaterial.vertexColors = true;
-    if (data?.terrain.elevation) applyCloudShade(this.fieldMaterial, this.cloudDrift);
+    if (data?.terrain.elevation) applyGroundLighting(this.fieldMaterial, this.cloudDrift, this.groundLights);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.groundMesh = mesh;
@@ -390,6 +391,8 @@ export class BattleRenderer3D implements RendererPort {
 
   rebuildStatic(state: SimState, data: TerrainData): void {
     this.movementEffects.reset();
+    this.groundLights.reset();
+    this.headlightBeamMaterial = null;
     this.foliageWind.advance(0, false);
     this.aftermath.reset();
     this.unitBatches.clear();
@@ -981,14 +984,17 @@ export class BattleRenderer3D implements RendererPort {
         this.headlightBeamMaterial = headlightMaterial();
         this.sharedMaterials.push(this.headlightBeamMaterial);
       }
-      const beams = new THREE.Group(); beams.userData.headlightBeam = true; beams.visible = false;
-      const beamGeometry = this.cachedGeometry('headlight-ground', () => new THREE.PlaneGeometry(HEADLIGHT_BEAM.width, HEADLIGHT_BEAM.length));
-      for (const side of [-1, 1]) {
-        const beam = new THREE.Mesh(beamGeometry, this.headlightBeamMaterial);
-        beam.rotation.x = -Math.PI / 2;
-        beam.position.set(side * .26, .025, lampZ - HEADLIGHT_BEAM.length / 2);
-        beams.add(beam);
-      }
+      const beamGeometry = this.cachedGeometry('headlight-ground', () => {
+        const planes = [-1, 1].map(side => new THREE.PlaneGeometry(HEADLIGHT_BEAM.width, HEADLIGHT_BEAM.length)
+          .translate(side * .26, 0, 0));
+        const pair = mergeGeometries(planes)!;
+        planes.forEach(plane => plane.dispose());
+        return pair.rotateX(-Math.PI / 2);
+      });
+      const beams = new THREE.Mesh(beamGeometry, this.headlightBeamMaterial);
+      beams.position.set(0, .025, lampZ - HEADLIGHT_BEAM.length / 2);
+      beams.userData.headlightBeam = true;
+      beams.visible = false;
       root.add(beams);
       root.userData.selected = false;
       return root;
@@ -1429,10 +1435,12 @@ export class BattleRenderer3D implements RendererPort {
     this.zoneKey = `${state.scheduler.phase}:${state.sectorCaptured}`;
   }
 
-  private updateWeather(weather: WeatherKind, time: CelestialState, dt: number): void {
+  private updateWeather(weather: WeatherKind, time: CelestialState, dt: number, tick: number): void {
     const { darkness, night } = time;
     this.isNight = night;
-    this.lighting.update(time, weather);
+    const weatherMotion = this.prefs.weatherEffects && !this.prefs.reducedMotion;
+    const flash = weatherMotion && weather === 'heavyRain' ? stormFlash(tick) : 0;
+    this.lighting.update(time, weather, flash);
     const palette = seasonPalette(this.season);
     (this.scene.background as THREE.Color).set(0x151b24).lerp(this.weatherColor.set(palette.sky), time.daylight);
     // Continuous tint avoids a visible color jump as either body crosses the horizon.
@@ -1448,8 +1456,11 @@ export class BattleRenderer3D implements RendererPort {
       this.puddleRain.set(this.effectTime, this.prefs.reducedMotion || !this.prefs.particles ? 0 : 1);
     }
     this.scene.fog = this.prefs.weatherEffects ? this.weatherFog : null;
-    const weatherMotion = this.prefs.weatherEffects && !this.prefs.reducedMotion;
-    this.cloudDrift.set(this.effectTime * .31, weatherMotion ? .18 * time.daylight * (1 - weatherDef.fogIntensity) : 0);
+    this.cloudDrift.set(weatherMotion ? this.effectTime * .31 : 0, weatherMotion ? .18 * time.daylight * (1 - weatherDef.fogIntensity) : 0);
+    this.groundLights.mist.value = this.prefs.weatherEffects ? time.dawnMist * .05 * (1 - weatherDef.rainIntensity) : 0;
+    if (this.headlightBeamMaterial) {
+      this.headlightBeamMaterial.opacity = (.24 + .28 * darkness) * (1 - .34 * weatherDef.fogIntensity);
+    }
     const budget = this.prefs.graphics === 'auto' ? this.resolution.scale : this.prefs.graphics === 'low' ? .5 : 1;
     this.precipitation?.update(this.effectTime, weatherMotion ? weatherDef.rainIntensity : 0,
       weatherMotion ? weatherDef.snowIntensity ?? 0 : 0, budget);
@@ -1613,6 +1624,7 @@ export class BattleRenderer3D implements RendererPort {
     const outer = Math.max(.2, radius * WORLD_UNITS_PER_PIXEL);
     if (!this.prefs.reducedMotion) {
       this.blastClouds?.start(x, y, z, outer);
+      this.groundLights.flash(x, z, outer * 2 + .65);
       this.foliageWind.blast.set(x, z, outer + .7, 1);
     }
     // Feather a hot core into a thin dust front instead of an opaque disc.
@@ -1936,7 +1948,7 @@ export class BattleRenderer3D implements RendererPort {
         const light = new THREE.PointLight(0xffa34b, 4, fire.radius * WORLD_UNITS_PER_PIXEL * 2, 2);
         light.position.y = .55; group.add(light);
       });
-      const flicker = .9 + .1 * Math.sin(state.ticks * .8 + fire.id);
+      const flicker = this.prefs.reducedMotion ? 1 : .9 + .1 * Math.sin(state.ticks * .8 + fire.id);
       group.children[2]!.scale.y = flicker;
       group.children[3]!.scale.y = flicker;
       (group.children[4] as THREE.PointLight).intensity = 4 * flicker;
@@ -1946,7 +1958,7 @@ export class BattleRenderer3D implements RendererPort {
       this.retainedFx(`flare:${flare.id}`, `${flare.pos.x}:${flare.pos.y}:${flare.radius}:${pending}`, (group) => {
         const [x, , z] = this.groundWorld(flare.pos.x, flare.pos.y);
         const glowRadius = pending ? .11 : .19;
-        const glow = new THREE.Mesh(this.cachedGeometry(`flare:${glowRadius}`, () => new THREE.SphereGeometry(glowRadius, 9, 6)), this.material(pending ? 0xd9b77c : 0xffdb83, .4));
+        const glow = new THREE.Mesh(this.cachedGeometry(`flare:${glowRadius}`, () => new THREE.SphereGeometry(glowRadius, 9, 6)), pending ? this.material(0xd9b77c, .4) : this.basicMaterial(0xffedba));
         this.placeOnGround(glow, x, pending ? 1.4 : 4.2, z); group.add(glow);
         if (!pending) { const light = new THREE.PointLight(0xffcf79, 9, flare.radius * WORLD_UNITS_PER_PIXEL * 2.5, 2); light.position.copy(glow.position); group.add(light); }
       });
@@ -2093,12 +2105,13 @@ export class BattleRenderer3D implements RendererPort {
     this.effectGroup.visible = this.prefs.particles;
     this.updateGroundImpacts(state);
     this.updateVehicleTracks(state);
+    const sky = celestialAtTick(state.ticks + alpha, state.dayNightStartTick);
+    this.updateWeather(state.weather, sky, dt, state.ticks + alpha);
     this.updateUnits(state, alpha, selection, dt);
     this.updateAnimals(state);
     this.updateDamagedTrees(state);
     this.flushTracers();
     this.updateStateFx(state);
-    this.updateWeather(state.weather, celestialAtTick(state.ticks + alpha, state.dayNightStartTick), dt);
     const n = this.effectGroup.children.length;
     for (let i = n - 1; i >= 0; i--) {
       const object = this.effectGroup.children[i]!;
@@ -2251,7 +2264,18 @@ export class BattleRenderer3D implements RendererPort {
     const quality = this.prefs.graphics === 'auto' ? this.resolution.scale : this.prefs.graphics === 'low' ? .5 : 1;
     const budget = quality * Math.min(1, .65 + .2 * this.camera.zoom);
     this.foliageWind.advance(dt, particles);
-    this.aftermath.update(dt, particles, budget);
+    this.groundLights.begin(budget);
+    for (const flare of state.flares) {
+      if ((flare.pendingTicksRemaining ?? 0) > 0) continue;
+      const [x, , z] = simulationToWorld(flare.pos.x, flare.pos.y);
+      this.groundLights.add(x, z, flare.radius * WORLD_UNITS_PER_PIXEL, -(.08 + .7 * sky.darkness));
+    }
+    for (const fire of state.campfires) {
+      const [x, , z] = simulationToWorld(fire.pos.x, fire.pos.y);
+      this.groundLights.add(x, z, fire.radius * WORLD_UNITS_PER_PIXEL, .12 + .5 * sky.darkness);
+    }
+    this.groundLights.animate(dt, particles);
+    this.aftermath.update(dt, particles, budget, this.groundLights);
     this.blastClouds?.update(dt, particles);
     this.movementEffects.update(state, this.unitViews, this.camera, dt, particles, budget, this.foliageWind);
     this.renderer.render(this.scene, this.camera);
