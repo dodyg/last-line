@@ -4,11 +4,13 @@ import { nearestRoadPoint } from '../../simulation/landscape-details';
 import { deriveRng, rngRange } from '../../simulation/rng';
 import { CONFIG } from '../../content/config';
 import { seasonPalette } from './season-palette';
+import { fenceSegments } from './fences';
 
 /** Map-owned wear and soft contact shading cost no additional runtime passes. */
 export function drawGroundTransitions(ctx: CanvasRenderingContext2D, data: TerrainData): void {
   const rng = deriveRng(data.seed, 0x534f494c), { cell, cols } = data.terrain;
   ctx.save();
+  const fences = new Path2D();
   const shade = (x: number, y: number, rx: number, ry: number, opacity: number) => {
     ctx.save(); ctx.translate(x, y); ctx.scale(rx, ry);
     const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
@@ -20,23 +22,38 @@ export function drawGroundTransitions(ctx: CanvasRenderingContext2D, data: Terra
     if (isRiverAt(data.zones, data.seed, x, y)) continue;
     if (isFoliageKind(kind)) {
       const low = kind === TERRAIN_KIND.tallGrass || kind === TERRAIN_KIND.shrub;
-      shade(x, y, low ? 8 : 16, low ? 6 : 12, low ? .10 : .23);
+      shade(x, y, low ? 8 : 19, low ? 6 : 15, low ? .13 : .32);
       if (low) continue;
+      shade(x, y, 7, 6, .38);
       for (let n = 0; n < 14; n++) {
         const px = x + rngRange(rng, -12, 12), py = y + rngRange(rng, -10, 10);
         if (isRiverAt(data.zones, data.seed, px, py)) continue;
         ctx.fillStyle = data.season === 'winter' ? 'rgba(83,75,57,.12)' : data.season === 'autumn' ? 'rgba(153,98,39,.32)' : 'rgba(92,78,44,.23)';
         ctx.fillRect(px, py, rngRange(rng, .7, 2), .7);
       }
-    } else if (kind === TERRAIN_KIND.stoneFence || kind === TERRAIN_KIND.woodFence || kind === TERRAIN_KIND.rocks || kind === TERRAIN_KIND.obstacle) {
+    } else if (kind === TERRAIN_KIND.stoneFence || kind === TERRAIN_KIND.woodFence) {
+      for (const { from, to } of fenceSegments(data.terrain, data.kinds, i % cols, Math.floor(i / cols))) {
+        fences.moveTo(from.x, from.y); fences.lineTo(to.x, to.y);
+      }
+    } else if (kind === TERRAIN_KIND.rocks || kind === TERRAIN_KIND.obstacle) {
       shade(x, y, 9, 7, .22);
     }
   }
+  // Stroke all runs together to keep corners even and gate openings clear.
+  ctx.save();
+  ctx.lineCap = 'butt';
+  for (const width of [8, 5, 2]) {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = width === 2 ? 'rgba(30,26,18,.24)' : 'rgba(71,53,29,.11)';
+    ctx.stroke(fences);
+  }
+  ctx.restore();
   for (const building of data.buildings) {
     const x = building.col * cell, y = building.row * cell, w = building.cols * cell, h = building.rows * cell;
     // A soft narrow perimeter anchors walls without painting a directional shadow.
-    ctx.save(); ctx.shadowBlur = 6; ctx.shadowColor = 'rgba(27,25,20,.38)';
-    ctx.strokeStyle = 'rgba(47,39,25,.24)'; ctx.lineWidth = 4; ctx.strokeRect(x, y, w, h); ctx.restore();
+    ctx.save(); ctx.shadowBlur = 12; ctx.shadowColor = 'rgba(27,25,20,.62)';
+    ctx.fillStyle = 'rgba(47,39,25,.68)'; ctx.fillRect(x, y, w, h); ctx.restore();
+    ctx.strokeStyle = 'rgba(47,39,25,.22)'; ctx.lineWidth = 3; ctx.strokeRect(x, y, w, h);
     for (let n = 0; n < 18; n++) {
       const px = x + rngRange(rng, -7, w + 7), py = y + rngRange(rng, -7, h + 7);
       if (!isRiverAt(data.zones, data.seed, px, py)) shade(px, py, 4, 2, .07);
@@ -65,7 +82,7 @@ export function drawMeadows(ctx: CanvasRenderingContext2D, data: TerrainData): v
   for (let patch = 0; patch < 150; patch++) {
     const x = rngRange(rng, 0, CONFIG.field.width), y = rngRange(rng, 0, CONFIG.field.height);
     const radius = rngRange(rng, 9, 48);
-    ctx.fillStyle = winter ? 'rgba(140,145,128,.035)' : patch % 3 === 0 ? 'rgba(155,143,91,.055)' : 'rgba(65,83,42,.045)';
+    ctx.fillStyle = winter ? 'rgba(140,145,128,.06)' : patch % 3 === 0 ? 'rgba(179,153,89,.14)' : 'rgba(40,65,38,.12)';
     ctx.beginPath();
     for (let i = 0; i < 14; i++) {
       const angle = i / 14 * Math.PI * 2, r = radius * rngRange(rng, .65, 1.1);

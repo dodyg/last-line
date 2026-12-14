@@ -1,6 +1,6 @@
 import { drawGroundTransitions, drawHabitation, drawMeadows, drawRiverMargins } from './environment-surface';
 import { CONFIG } from '../../content/config';
-import { deriveRng, rngRange } from '../../simulation/rng';
+import { deriveRng, rngRange, type RngState } from '../../simulation/rng';
 import { isDeciduousKind, isRapidsAt, isRiverAt, mudPatchDistance, riverHalfWidthAtPoint, riverPathPoints, TERRAIN_KIND, type TerrainData, type TerrainZone } from '../../simulation/terrain';
 import { seasonPalette } from './season-palette';
 import { roadBasePasses } from '../../game/road-drawing';
@@ -51,6 +51,24 @@ function polyline(points: readonly Vec2[]): Path2D {
   return path;
 }
 
+// Keep the corners surveyed, with small deviations along the cultivated edge.
+function fieldBoundary(x: number, y: number, w: number, h: number, rng: RngState): Path2D {
+  const path = new Path2D();
+  path.moveTo(x + 4, y);
+  const edge = (sx: number, sy: number, dx: number, dy: number) => {
+    const length = Math.hypot(dx, dy);
+    for (let d = 8; d < length - 5; d += 6) {
+      const drift = rngRange(rng, -2.5, 2.5);
+      path.lineTo(sx + (dx * d - dy * drift) / length, sy + (dy * d + dx * drift) / length);
+    }
+    path.lineTo(sx + dx * (1 - 4 / length), sy + dy * (1 - 4 / length));
+  };
+  edge(x, y, w, 0); edge(x + w, y, 0, h);
+  edge(x + w, y + h, -w, 0); edge(x, y + h, 0, -h);
+  path.closePath();
+  return path;
+}
+
 /** Bake a detailed surface once per map; dynamic effects and units remain 3D. */
 export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | null {
   const canvas = document.createElement('canvas');
@@ -93,18 +111,22 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
   drawMeadows(ctx, data);
 
   // Agricultural parcels stay orderly, with fine crop rows and softened edges.
+  const fieldRng = deriveRng(data.seed, 0x4649454c);
   for (const field of data.layout?.fields ?? []) {
     const x = field.col * data.terrain.cell, y = field.row * data.terrain.cell;
     const w = field.cols * data.terrain.cell, h = field.rows * data.terrain.cell;
-    const shape = new Path2D(); shape.roundRect(x, y, w, h, 5);
+    const shape = fieldBoundary(x, y, w, h, fieldRng);
     ctx.save();
     ctx.fillStyle = field.crop === 'ploughed' ? palette.ploughed : field.crop === 'wheat' ? palette.wheat : field.crop === 'orchard' ? palette.orchard : palette.pasture;
     ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 5 * scale;
     ctx.fill(shape); ctx.shadowBlur = 0;
     ctx.clip(shape);
+    ctx.strokeStyle = 'rgba(201,171,104,.17)';
+    ctx.lineWidth = 9; ctx.stroke(shape);
     ctx.strokeStyle = field.crop === 'ploughed' ? 'rgba(40,32,24,.24)' : 'rgba(49,57,29,.16)';
     ctx.lineWidth = .8;
     for (let row = 4; row < (field.vertical ? w : h); row += field.crop === 'orchard' ? 18 : 5) {
+      ctx.globalAlpha = rngRange(fieldRng, .72, 1);
       ctx.beginPath();
       if (field.vertical) { ctx.moveTo(x + row, y); ctx.lineTo(x + row, y + h); }
       else { ctx.moveTo(x, y + row); ctx.lineTo(x + w, y + row); }
@@ -139,6 +161,22 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
     ctx.restore();
   }
 
+  // Reuse the grass scratch canvas for two scales of mottling across fields
+  // and soil. Roads, snow and water are painted over it.
+  const soil = deriveRng(data.seed, 0x47524149);
+  for (const size of [128, 512]) {
+    grass.width = size; grass.height = size * .75;
+    const pixels = grassCtx.createImageData(grass.width, grass.height);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      const value = rngRange(soil, -1, 1);
+      pixels.data[i] = value > 0 ? 218 : 31;
+      pixels.data[i + 1] = value > 0 ? 190 : 35;
+      pixels.data[i + 2] = value > 0 ? 130 : 23;
+      pixels.data[i + 3] = Math.abs(value) * 20;
+    }
+    grassCtx.putImageData(pixels, 0, 0);
+    ctx.drawImage(grass, 0, 0, width, height);
+  }
   const roads = data.layout?.roads ?? data.zones.roads ?? [];
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const pass of roadBasePasses(roads)) {
@@ -148,14 +186,34 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
     if (pass.layer === 'shoulder') { ctx.shadowColor = palette.shoulder; ctx.shadowBlur = 3 * scale; }
     ctx.stroke(polyline(pass.road.points)); ctx.restore();
   }
-  // Keep tire wear narrow and understated; intersections remain one surface.
+  const roadRng = deriveRng(data.seed, 0x52555453);
+  // One path for both wheel ruts so junctions don't accumulate opacity.
+  const ruts = new Path2D();
   for (const road of roads) {
     const path = polyline(road.points);
     ctx.save();
     ctx.strokeStyle = road.surface === 'cobble' ? 'rgba(59,57,48,.1)' : 'rgba(191,174,134,.15)';
     ctx.lineWidth = road.halfWidth * .85;
     ctx.stroke(path); ctx.restore();
+    for (let i = 1; i < road.points.length; i++) {
+      const a = road.points[i - 1]!, b = road.points[i]!;
+      const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
+      if (length < 1) continue;
+      for (const side of [-1, 1]) {
+        const offset = side * road.halfWidth * .42 / length;
+        if (road.surface === 'dirt') {
+          ruts.moveTo(a.x - dy * offset, a.y + dx * offset);
+          ruts.lineTo(b.x - dy * offset, b.y + dx * offset);
+        }
+        for (let d = 0; d < length; d += rngRange(roadRng, 1, 4)) {
+          const margin = side * (road.halfWidth + rngRange(roadRng, -3, 2));
+          ctx.fillStyle = margin * side > road.halfWidth ? 'rgba(117,91,59,.35)' : 'rgba(230,205,157,.32)';
+          ctx.fillRect(a.x + (dx * d - dy * margin) / length, a.y + (dy * d + dx * margin) / length, 1.6, 1);
+        }
+      }
+    }
   }
+  ctx.strokeStyle = 'rgba(67,46,28,.23)'; ctx.lineWidth = 1.6; ctx.stroke(ruts);
 
   drawHabitation(ctx, data);
 
@@ -262,10 +320,5 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
     }
   }
   drawGroundTransitions(ctx, data);
-  // High-frequency grain gives soil, banks, and grass detail at tactical zoom.
-  for (let dot = 0; dot < 55_000; dot++) {
-    ctx.fillStyle = dot % 2 ? 'rgba(235,224,176,.045)' : 'rgba(22,30,21,.055)';
-    ctx.fillRect(rngRange(rng, 0, width), rngRange(rng, 0, height), rngRange(rng, .3, 1.1), .45);
-  }
   return canvas;
 }

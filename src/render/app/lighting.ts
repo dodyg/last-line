@@ -51,12 +51,12 @@ export class BattleLighting {
   readonly sun = new THREE.DirectionalLight();
   readonly moon = new THREE.DirectionalLight(0x9eb7e4);
   readonly ambient = new THREE.HemisphereLight();
-  private readonly daySky = new THREE.Color(0xd7dfd0);
+  private readonly daySky = new THREE.Color(0xcaddeb);
   private readonly nightSky = new THREE.Color(0x9cabca);
   private readonly warmSky = new THREE.Color(0xd9a77b);
   private readonly dayGround = new THREE.Color(0x484b36);
   private readonly nightGround = new THREE.Color(0x30394b);
-  private readonly highSun = new THREE.Color(0xffedcf);
+  private readonly highSun = new THREE.Color(0xffe9c6);
   private readonly lowSun = new THREE.Color(0xffaa64);
 
   constructor(private readonly scene: THREE.Scene) {
