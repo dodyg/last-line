@@ -2,10 +2,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingAtlas, finishBuildingPart } from './app/building-surface';
 import { DETAILED_IMPACTS, ScarGeometry, scorchGeometry, VehicleTrackGeometry } from './app/battle-wear';
 import { battlefieldDetails, hippedRoofGeometry, riverDressing } from './app/environment-dressing';
-import { foliageDepthMaterial } from './app/foliage-wind';
+import { foliageDepthMaterial, FoliageWind } from './app/foliage-wind';
 import { MovementEffects } from './app/movement-effects';
 import { AftermathSmoke } from './app/aftermath-smoke';
-import { applyCloudShade, BlastClouds, Precipitation, puffGeometry, SmokeCloud } from './app/atmosphere';
+import { applyCloudShade, BlastClouds, Precipitation, puddleMaterial, puffGeometry, SmokeCloud } from './app/atmosphere';
 import * as THREE from 'three';
 import { crewTuning } from '../simulation/specialists';
 import { DEFAULT_PREFS, type Preferences } from '../persistence';
@@ -63,7 +63,8 @@ export class BattleRenderer3D implements RendererPort {
   private wetRoads: THREE.InstancedMesh | null = null;
   private readonly tacticalPoints = Array.from({ length: 14 }, () => new THREE.Vector3());
   private readonly tacticalCount = { value: 0 };
-  private readonly foliageWind = { time: { value: 0 }, strength: { value: 0 } };
+  private readonly foliageWind = new FoliageWind();
+  private readonly puddleRain = new THREE.Vector2();
   private readonly movementEffects = new MovementEffects();
   private readonly aftermath = new AftermathSmoke();
   private readonly fadedMaterials = new Map<THREE.Material, THREE.Material>();
@@ -389,6 +390,7 @@ export class BattleRenderer3D implements RendererPort {
 
   rebuildStatic(state: SimState, data: TerrainData): void {
     this.movementEffects.reset();
+    this.foliageWind.advance(0, false);
     this.aftermath.reset();
     this.unitBatches.clear();
     this.overlayKey = '';
@@ -667,7 +669,7 @@ export class BattleRenderer3D implements RendererPort {
       }
     }
     if (!points.length) return;
-    const material = new THREE.MeshStandardMaterial({ color: 0x859c9b, roughness: .18, metalness: .15, transparent: true, opacity: .2, depthWrite: false });
+    const material = puddleMaterial(this.puddleRain);
     this.sharedMaterials.push(material);
     const mesh = new THREE.InstancedMesh(this.geometry(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2)), material, points.length);
     const transform = new THREE.Object3D(), rng = deriveRng(data.seed, 0x574554);
@@ -1442,7 +1444,8 @@ export class BattleRenderer3D implements RendererPort {
     this.fieldMaterial.roughness = .98 - weatherDef.rainIntensity * .48;
     if (this.wetRoads) {
       this.wetRoads.visible = weatherDef.rainIntensity > .1 && this.prefs.weatherEffects;
-      (this.wetRoads.material as THREE.MeshStandardMaterial).opacity = weatherDef.rainIntensity * .28;
+      (this.wetRoads.material as THREE.MeshStandardMaterial).opacity = weatherDef.rainIntensity * .52;
+      this.puddleRain.set(this.effectTime, this.prefs.reducedMotion || !this.prefs.particles ? 0 : 1);
     }
     this.scene.fog = this.prefs.weatherEffects ? this.weatherFog : null;
     const weatherMotion = this.prefs.weatherEffects && !this.prefs.reducedMotion;
@@ -1608,7 +1611,10 @@ export class BattleRenderer3D implements RendererPort {
     if (!this.prefs.particles) return;
     const [x, y, z] = this.groundWorld(pos.x, pos.y);
     const outer = Math.max(.2, radius * WORLD_UNITS_PER_PIXEL);
-    if (!this.prefs.reducedMotion) this.blastClouds?.start(x, y, z, outer);
+    if (!this.prefs.reducedMotion) {
+      this.blastClouds?.start(x, y, z, outer);
+      this.foliageWind.blast.set(x, z, outer + .7, 1);
+    }
     // Feather a hot core into a thin dust front instead of an opaque disc.
     const geometry = new THREE.RingGeometry(.01, outer, 40, 8);
     geometry.rotateX(-Math.PI / 2);
@@ -1781,7 +1787,8 @@ export class BattleRenderer3D implements RendererPort {
       return;
     }
     if (!this.vehicleTracksView) {
-      this.vehicleTracksView = new THREE.Mesh(new VehicleTrackGeometry(), this.basicMaterial(0x382d21, .34));
+      const treads = this.season === 'winter' ? this.basicMaterial(0x4a6177, .49) : this.basicMaterial(0x382d21, .34);
+      this.vehicleTracksView = new THREE.Mesh(new VehicleTrackGeometry(), treads);
       this.vehicleTracksView.frustumCulled = false;
       this.vehicleTracksView.name = 'persistent-vehicle-tracks'; (this.vehicleTracksView.material as THREE.Material).side = THREE.DoubleSide;
       this.groundImpactGroup.add(this.vehicleTracksView);
@@ -2240,10 +2247,13 @@ export class BattleRenderer3D implements RendererPort {
       : (.023 + Math.max(weather.rainIntensity, weather.snowIntensity ?? 0) * .044) * gust
         * (this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
     this.camera.updateMatrixWorld();
-    this.aftermath.update(dt, this.prefs.particles && !this.prefs.reducedMotion);
-    this.blastClouds?.update(dt, this.prefs.particles && !this.prefs.reducedMotion);
-    this.movementEffects.update(state, this.unitViews, this.camera, dt, this.prefs.particles && !this.prefs.reducedMotion,
-      this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
+    const particles = this.prefs.particles && !this.prefs.reducedMotion;
+    const quality = this.prefs.graphics === 'auto' ? this.resolution.scale : this.prefs.graphics === 'low' ? .5 : 1;
+    const budget = quality * Math.min(1, .65 + .2 * this.camera.zoom);
+    this.foliageWind.advance(dt, particles);
+    this.aftermath.update(dt, particles, budget);
+    this.blastClouds?.update(dt, particles);
+    this.movementEffects.update(state, this.unitViews, this.camera, dt, particles, budget, this.foliageWind);
     this.renderer.render(this.scene, this.camera);
     this.updateFieldMarkers(state, selection);
   }

@@ -1,19 +1,20 @@
 import * as THREE from 'three';
 
-const sources = 6, puffs = 5, edges = 10;
+const sources = 6, puffs = 5, flecks = 6, edges = 10;
+const capacity = sources * (puffs + flecks) * (edges + 1);
 
 /** Short-lived, cosmetic wisps. One transparent draw even after a mass collapse. */
 export class AftermathSmoke {
   private readonly plumes: { origin: THREE.Vector3; age: number }[] = [];
-  private readonly points = new THREE.BufferAttribute(new Float32Array(sources * puffs * (edges + 1) * 3), 3);
-  private readonly colors = new THREE.BufferAttribute(new Float32Array(sources * puffs * (edges + 1) * 4), 4);
+  private readonly points = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3);
+  private readonly colors = new THREE.BufferAttribute(new Float32Array(capacity * 4), 4);
   readonly mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
     vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   }));
 
   constructor() {
     const indices: number[] = [];
-    for (let i = 0; i < sources * puffs; i++) {
+    for (let i = 0; i < sources * (puffs + flecks); i++) {
       const base = i * (edges + 1);
       for (let j = 0; j < edges; j++) {
         indices.push(base, base + 1 + j, base + 1 + (j + 1) % edges);
@@ -36,7 +37,7 @@ export class AftermathSmoke {
 
   reset(): void { this.plumes.length = 0; this.mesh.visible = false; }
 
-  update(dt: number, enabled: boolean): void {
+  update(dt: number, enabled: boolean, budget = 1): void {
     if (!enabled) { this.reset(); return; }
     let count = 0;
     for (let i = this.plumes.length - 1; i >= 0; i--) {
@@ -56,6 +57,23 @@ export class AftermathSmoke {
         for (let k = 0; k < edges; k++) {
           const angle = k * Math.PI * 2 / edges;
           this.points.setXYZ(base + 1 + k, x + radius * Math.cos(angle), y, z + radius * Math.sin(angle));
+        }
+      }
+      // Reuse the same feathered fans for sparks cooling into drifting ash.
+      for (let j = 0; j < Math.floor(flecks * budget); j++) {
+        const t = (age * (.44 + .035 * j) + j * .618) % 1;
+        const base = count++ * (edges + 1), phase = j * 2.4 + origin.x;
+        const x = origin.x + .39 * Math.cos(phase) + t * 1.12;
+        const y = origin.y + .4 + 1.7 * t;
+        const z = origin.z + .42 * Math.sin(phase + t * 3.2);
+        const heat = Math.max(0, 1 - t * 1.6 - age / 12);
+        const size = .045 + .045 * heat;
+        this.points.setXYZ(base, x, y, z);
+        this.colors.setXYZW(base, .32 + 2.6 * heat, .29 + .49 * heat, .26 * (1 - heat),
+          Math.sin(Math.PI * t) * Math.min(1, (18 - age) / 5));
+        for (let k = 0; k < edges; k++) {
+          const angle = k * Math.PI * 2 / edges;
+          this.points.setXYZ(base + 1 + k, x + size * Math.cos(angle), y, z + size * Math.sin(angle));
         }
       }
     }

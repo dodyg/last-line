@@ -1,6 +1,27 @@
 import * as THREE from 'three';
 import { deriveRng, rngRange } from '../../simulation/rng';
 
+/** Sky glints and expanding raindrop rings in the existing road puddle draw. */
+export function puddleMaterial(rain: THREE.Vector2): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x859c9b, roughness: .18, metalness: .15, transparent: true, depthWrite: false,
+  });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.puddleRain = { value: rain };
+    shader.vertexShader = 'varying vec3 puddle;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      puddle = vec3(position.xz, dot(instanceMatrix[3].xz, vec2(0.73, 2.37)));`);
+    shader.fragmentShader = 'varying vec3 puddle; uniform vec2 puddleRain;\n' +
+      shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        float phase = fract(puddleRain.x * 1.65 + puddle.z);
+        float r = length(puddle.xy);
+        float ring = (1.0 - smoothstep(0.025, 0.15, abs(r - phase))) * (1.0 - phase);
+        float sky = smoothstep(-0.75, 0.55, puddle.y + 0.18 * sin(puddle.x * 7.0 + puddle.z));
+        diffuseColor.rgb += vec3(0.52, 0.66, 0.82) * (sky + ring * 2.5 * puddleRain.y);
+        diffuseColor.a *= 1.0 - smoothstep(0.72, 1.0, r);`);
+  };
+  return material;
+}
+
 /** Slow cloud cover sampled on the terrain grid, interpolated by the existing ground draw. */
 export function applyCloudShade(material: THREE.MeshStandardMaterial, drift: THREE.Vector2): void {
   material.onBeforeCompile = shader => {

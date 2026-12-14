@@ -2,16 +2,31 @@ import * as THREE from 'three';
 import { CONFIG } from '../../content/config';
 import { TERRAIN_KIND } from '../../simulation/terrain';
 import type { SimState } from '../../simulation/types';
+import type { FoliageWind } from './foliage-wind';
 
 export const MOVEMENT_PARTICLE_CAP = 96;
 const EMITTER_CAP = 12;
+enum Kind { Dust, Spray, Trail, Soil, Snow }
+const durations = [.55, .45, .9, 1.6, 7];
+const tints = [0xcbac7e, 0xd2e5e8, 0xb99b71, 0x634931, 0x627991];
+
+function particleGeometry() {
+  const geometry = new THREE.CircleGeometry(1, 8).rotateX(-Math.PI / 2);
+  const colors = new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 4), 4);
+  for (let i = 0; i < colors.count; i++) colors.setXYZW(i, 1, 1, 1, i ? 0 : .85);
+  return geometry.setAttribute('color', colors);
+}
 
 /** A single reusable batch for dust and splashes; no per-emission GPU allocations. */
 export class MovementEffects {
-  readonly mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshBasicMaterial({ vertexColors: false }), MOVEMENT_PARTICLE_CAP);
+  readonly mesh = new THREE.InstancedMesh(particleGeometry(), new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, depthWrite: false,
+  }), MOVEMENT_PARTICLE_CAP);
   private readonly life = new Float32Array(MOVEMENT_PARTICLE_CAP);
   private readonly positions = new Float32Array(MOVEMENT_PARTICLE_CAP * 3);
-  private readonly wet = new Uint8Array(MOVEMENT_PARTICLE_CAP);
+  private readonly kinds = new Uint8Array(MOVEMENT_PARTICLE_CAP);
+  private readonly angle = new Float32Array(MOVEMENT_PARTICLE_CAP);
+  private steps = new WeakMap<THREE.Group, { x: number; z: number; side: number }>();
   private readonly transform = new THREE.Object3D();
   private readonly projected = new THREE.Vector3();
   private readonly color = new THREE.Color();
@@ -26,9 +41,23 @@ export class MovementEffects {
     this.reset();
   }
 
-  reset(): void { this.life.fill(0); this.mesh.count = 0; this.mesh.visible = false; this.lastTick = -1; this.elapsed = 0; }
+  reset(): void {
+    if (this.lastTick !== -1) this.steps = new WeakMap();
+    this.life.fill(0); this.mesh.count = 0; this.mesh.visible = false;
+    this.cursor = this.scan = this.elapsed = 0; this.lastTick = -1;
+  }
 
-  update(state: SimState, views: ReadonlyMap<number, THREE.Group>, camera: THREE.Camera, dt: number, enabled: boolean, budgetScale: number): void {
+  private emit(kind: Kind, origin: THREE.Vector3, dx: number, dz: number, back: number, side: number): void {
+    const i = this.cursor++ % MOVEMENT_PARTICLE_CAP;
+    this.kinds[i] = kind;
+    this.life[i] = durations[kind]!;
+    this.positions[i * 3] = origin.x - dx * back - dz * side;
+    this.positions[i * 3 + 1] = origin.y + .036;
+    this.positions[i * 3 + 2] = origin.z - dz * back + dx * side;
+    this.angle[i] = Math.atan2(dx, dz);
+  }
+
+  update(state: SimState, views: ReadonlyMap<number, THREE.Group>, camera: THREE.Camera, dt: number, enabled: boolean, budgetScale: number, wind?: FoliageWind): void {
     if (!enabled) { this.reset(); return; }
     const delta = Math.min(Math.max(dt, 0), .1);
     this.elapsed += delta;
@@ -46,14 +75,35 @@ export class MovementEffects {
         if (Math.abs(this.projected.x) > 1.05 || Math.abs(this.projected.y) > 1.05 || Math.abs(this.projected.z) > 1) continue;
         const { cell, cols, kinds } = state.terrain;
         const kind = kinds?.[Math.floor(unit.pos.y / cell) * cols + Math.floor(unit.pos.x / cell)];
-        const wet = kind === TERRAIN_KIND.river || kind === TERRAIN_KIND.rapids || kind === TERRAIN_KIND.mud;
+        if (kind === TERRAIN_KIND.tallGrass || kind === TERRAIN_KIND.shrub) wind?.brush(root.position.x, root.position.z);
+        const wet = kind === TERRAIN_KIND.river || kind === TERRAIN_KIND.rapids || (kind === TERRAIN_KIND.mud && state.season !== 'winter');
         const vehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
-        if (!wet && ((!vehicle && !unit.running) || CONFIG.weather[state.weather].rainIntensity > .1 || state.season === 'winter')) continue;
-        const i = this.cursor++ % MOVEMENT_PARTICLE_CAP;
-        this.life[i] = .55; this.wet[i] = wet ? 1 : 0;
+        const dx = (unit.pos.x - unit.prevPos.x) / distance, dz = (unit.pos.y - unit.prevPos.y) / distance;
+        // Space prints by distance travelled, independent of frame rate and game speed.
+        let side = .068;
+        if (!wet && !vehicle) {
+          let step = this.steps.get(root);
+          if (step && (step.x - root.position.x) ** 2 + (step.z - root.position.z) ** 2 < .04) continue;
+          if (!step) {
+            step = { x: 0, z: 0, side };
+            this.steps.set(root, step);
+          }
+          side = -step.side;
+          step.x = root.position.x; step.z = root.position.z; step.side = side;
+        }
+        if (wet) this.emit(Kind.Spray, root.position, dx, dz, .12, side);
+        else if (state.season === 'winter') {
+          if (vehicle) continue; // Persistent paired treads are drawn by VehicleTrackGeometry.
+          this.emit(Kind.Snow, root.position, dx, dz, .1, side);
+        } else if (CONFIG.weather[state.weather].rainIntensity > .1) continue;
+        else if (vehicle) {
+          this.emit(Kind.Trail, root.position, dx, dz, .48, -.26);
+          this.emit(Kind.Trail, root.position, dx, dz, .48, .26);
+        } else {
+          if (unit.running || budgetScale >= .75) this.emit(Kind.Dust, root.position, dx, dz, .14, side);
+          if (kind !== TERRAIN_KIND.road && kind !== TERRAIN_KIND.rocks) this.emit(Kind.Soil, root.position, dx, dz, .1, side);
+        }
         spawned = true;
-        this.positions.set([root.position.x, root.position.y + .025, root.position.z], i * 3);
-        this.color.setHex(wet ? 0x9badad : 0xa59576); this.mesh.setColorAt(i, this.color);
         emitted++;
       }
       this.scan = (this.scan + limit) % Math.max(1, state.units.length);
@@ -62,12 +112,21 @@ export class MovementEffects {
     let count = 0;
     for (let i = 0; i < MOVEMENT_PARTICLE_CAP; i++) {
       this.life[i] = Math.max(0, this.life[i]! - delta);
-      const age = .55 - this.life[i]!, wet = this.wet[i]!;
-      this.transform.position.set(this.positions[i * 3]! + (wet ? Math.sin(i * 7) : .08) * age * .15,
-        this.positions[i * 3 + 1]! + (wet ? Math.max(0, age * .7 - age * age * 1.6) : age * .15), this.positions[i * 3 + 2]!);
-      const size = this.life[i]! > 0 ? (wet ? .023 : .055) * Math.sin(Math.PI * this.life[i]! / .55) : 0;
-      this.transform.scale.set(size, size * (wet ? 1.8 : .6), size); this.transform.updateMatrix(); this.mesh.setMatrixAt(i, this.transform.matrix);
-      if (this.life[i]! > 0) count = i + 1;
+      if (!this.life[i]) continue;
+      const kind = this.kinds[i]!, t = 1 - this.life[i]! / durations[kind]!;
+      const print = kind === Kind.Snow || kind === Kind.Soil, spray = kind === Kind.Spray;
+      const size = print ? .065 * Math.min(1, (1 - t) * 3)
+        : (spray ? .075 : kind === Kind.Trail ? .29 : .13) * Math.sin(Math.PI * t);
+      this.transform.position.fromArray(this.positions, i * 3);
+      if (!print) {
+        this.transform.position.x += t * (spray ? .15 * Math.sin(i * 7) : .17);
+        this.transform.position.y += spray ? t * (1 - t) * .54 : t * .26;
+      }
+      this.transform.rotation.y = this.angle[i]!;
+      this.transform.scale.set(size, 1, size * (print ? 1.95 : 1.15));
+      this.transform.updateMatrix();
+      this.mesh.setColorAt(count, this.color.setHex(tints[kind]!));
+      this.mesh.setMatrixAt(count++, this.transform.matrix);
     }
     this.mesh.count = count; this.mesh.visible = count > 0; this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;

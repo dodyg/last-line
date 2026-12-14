@@ -2,11 +2,60 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { battlefieldDetails, MAX_BATTLEFIELD_DETAILS } from '../src/render/app/environment-dressing';
 import { MovementEffects, MOVEMENT_PARTICLE_CAP } from '../src/render/app/movement-effects';
+import { FoliageWind } from '../src/render/app/foliage-wind';
 import { BlastClouds, Precipitation, puffGeometry } from '../src/render/app/atmosphere';
 import { generateTerrain, TERRAIN_KIND } from '../src/simulation/terrain';
 import { Simulation } from '../src/simulation/simulation';
 
 describe('bounded environment rendering', () => {
+  it('spaces snow prints by distance and emits paired dry vehicle trails in the same pool', () => {
+    const { state } = new Simulation(2026), unit = state.units[0]!;
+    state.weather = 'clear'; state.season = 'winter';
+    unit.pos = { x: 100, y: 100 }; unit.prevPos = { x: 99, y: 100 };
+    state.terrain.kinds!.fill(TERRAIN_KIND.tallGrass);
+    const effects = new MovementEffects(), wind = new FoliageWind();
+    const root = new THREE.Group(), views = new Map([[unit.id, root]]);
+    const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, .1, 10);
+    camera.position.set(0, 2, 2); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+    const advance = (x: number) => {
+      state.ticks++; root.position.x = x;
+      effects.update(state, views, camera, .1, true, 1, wind);
+    };
+    const center = (i: number) => {
+      const matrix = new THREE.Matrix4();
+      effects.mesh.getMatrixAt(i, matrix);
+      return new THREE.Vector3().setFromMatrixPosition(matrix);
+    };
+    advance(0); advance(.05); expect(effects.mesh.count).toBe(1);
+    advance(.3); expect(effects.mesh.count).toBe(2);
+    expect(center(0).z).toBeCloseTo(-center(1).z);
+    expect(wind.contacts.some(p => p.w > 0)).toBe(true);
+    wind.advance(.5, true);
+    expect(wind.contacts.every(p => p.w === 0)).toBe(true);
+    effects.reset(); unit.role = 'gun_truck';
+    advance(.5); expect(effects.mesh.count).toBe(0);
+    state.season = 'summer'; advance(.7);
+    expect(effects.mesh.count).toBe(2);
+    expect(center(1).z - center(0).z).toBeCloseTo(.52);
+    expect(center(0).x).toBeLessThan(root.position.x);
+    effects.dispose();
+  });
+
+  it('limits foliage contacts and clears impulses on expiry and reduced motion', () => {
+    const wind = new FoliageWind();
+    for (let i = 0; i < 50; i++) wind.brush(i, i);
+    expect(wind.contacts).toHaveLength(4);
+    wind.blast.set(1, 1, 2, 1);
+    wind.advance(.1, true);
+    expect(wind.blast.w).toBeCloseTo(.84);
+    wind.advance(0, false);
+    expect(wind.blast.w).toBe(0);
+    expect(wind.contacts.every(p => p.w === 0)).toBe(true);
+    wind.blast.w = 1;
+    wind.advance(1, true);
+    expect(wind.blast.w).toBe(0);
+  });
+
   it('keeps distinct flakes and rain streaks over the field after a long battle', () => {
     const weather = new Precipitation(99);
     weather.update(3600, 0, 1, 1);
