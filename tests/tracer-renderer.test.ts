@@ -48,6 +48,48 @@ function transientLines(renderer: BattleRenderer3D): THREE.Line[] {
   return lines;
 }
 
+describe('battlefield detail', () => {
+  it('shares the atlas across flat and pitched shells and keeps UVs finite', () => {
+    const sim = new Simulation(99);
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      expect(sim.state.buildings.length).toBeGreaterThan(1);
+      sim.state.buildings[0]!.roofStyle = 'pitched';
+      sim.state.buildings[1]!.roofStyle = 'flat';
+      renderer.rebuildStatic(sim.state, sim.terrainData());
+      const shells = renderer.scene.getObjectsByProperty('name', 'building-shell') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+      expect(shells).toHaveLength(sim.state.buildings.length);
+      expect(shells[0]!.material.map).toBeInstanceOf(THREE.DataTexture);
+      for (const shell of shells) {
+        expect(shell.material).toBe(shells[0]!.material);
+        expect(shell.geometry.getAttribute('uv').array.every(Number.isFinite)).toBe(true);
+        expect(shell.geometry.getAttribute('color').count).toBe(shell.geometry.getAttribute('position').count);
+      }
+    } finally { renderer.destroy(); }
+  });
+
+  it('keeps the helmet over the prone head and clears the model when zooming', () => {
+    const canvas = document.createElement('canvas'), host = document.createElement('div');
+    host.append(canvas);
+    const renderer = new BattleRenderer3D(canvas, 960, 720);
+    try {
+      const sim = new Simulation(99);
+      const unit = sim.state.units[0]!;
+      unit.stance = 'prone';
+      renderer.frame(sim.state, 1, null, [unit.id], 0);
+      const helmet = renderer.scene.getObjectByName('helmet') as THREE.Mesh;
+      expect(helmet.position.z).toBeCloseTo(-.22);
+      const markers = host.querySelector<HTMLElement>('.field-markers')!;
+      const gap = () => parseFloat(markers.style.getPropertyValue('--marker-gap'));
+      const initial = gap();
+      renderer.setZoom(3.5);
+      expect(gap()).toBeGreaterThan(initial);
+      renderer.setZoom(1);
+      expect(gap()).toBe(initial);
+    } finally { renderer.destroy(); }
+  });
+});
+
 describe('tracer frame animation', () => {
   it('keeps the right-click move ring on a slope as it expands', () => {
     const sim = new Simulation(2026);

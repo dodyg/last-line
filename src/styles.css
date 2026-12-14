@@ -190,11 +190,11 @@ html, body {
 .friendly-marker, .deployment-marker { position: absolute; box-sizing: border-box; }
 .friendly-marker {
   width: 7px; height: 7px; border: 1.5px solid #17251c; background: #cdeab5;
-  transform: translate(-50%, calc(-100% - 5px)) rotate(45deg);
+  transform: translate(-50%, calc(-100% - var(--marker-gap))) rotate(45deg);
 }
 .friendly-marker.selected, .friendly-marker.located {
-  width: 20px; height: 20px; border: 2px solid #ffe588; background: transparent;
-  border-radius: 50%; box-shadow: 0 0 0 2px #252815, inset 0 0 0 1px #252815;
+  width: var(--selection-size); height: var(--selection-size); border: 2px solid #ffe588; background: transparent;
+  border-radius: 50%; box-shadow: 0 0 0 1.5px #172015, inset 0 0 0 1px #172015;
   transform: translate(-50%, -50%); z-index: 1;
 }
 .friendly-marker.selected::before, .friendly-marker.located::before {
@@ -877,9 +877,9 @@ button:focus-visible, input:focus-visible {
 .unit-markers { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 9; }
 .unit-marker { position: absolute; left: 0; top: 0; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: transparent; box-shadow: none; cursor: pointer; pointer-events: auto; touch-action: manipulation; }
 .unit-marker::after { content: ''; position: absolute; left: 50%; top: 50%; width: 16px; height: 7px; transform: translate(-50%, -50%); border: 1px solid #c3c7ae; border-radius: 50%; background: transparent; opacity: 0; pointer-events: none; }
-.unit-marker:hover::after { opacity: .5; }
+.unit-marker:not(.selected):hover::after { opacity: .5; }
 .unit-marker.selected { z-index: 1; }
-.unit-marker.selected::after { width: 22px; height: 9px; border-color: #d2c59b; opacity: .85; box-shadow: 0 1px 1px #0007; }
+.unit-marker.selected.pinned::after { opacity: .85; }
 .unit-marker.pinned::after { border-style: dashed; border-color: #bda880; }
 .unit-marker:focus-visible { outline: none; }
 .unit-marker:focus-visible::after { opacity: 1; border-width: 2px; }
