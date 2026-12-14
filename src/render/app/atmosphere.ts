@@ -1,0 +1,180 @@
+import * as THREE from 'three';
+import { deriveRng, rngRange } from '../../simulation/rng';
+
+/** Slow cloud cover sampled on the terrain grid, interpolated by the existing ground draw. */
+export function applyCloudShade(material: THREE.MeshStandardMaterial, drift: THREE.Vector2): void {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.cloudDrift = { value: drift };
+    shader.vertexShader = 'uniform vec2 cloudDrift;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+      vec2 p = position.xz + vec2(cloudDrift.x, -0.23 * cloudDrift.x);
+      float cover = sin(p.x * .42 + sin(p.y * .53)) + cos(p.y * .64 + p.x * .25)
+                  + .45 * sin(p.x * .82 - p.y * .93);
+      vColor.rgb *= 1.0 - cloudDrift.y * smoothstep(.2, 1.85, cover) * vec3(1., .87, .64);`);
+  };
+  material.customProgramCacheKey = () => 'terrain-cloud-shade-v1';
+}
+
+// Feathered edges and a brighter crown without a texture or a postprocessing pass.
+export function puffGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.RingGeometry(0, 1, 16, 4).rotateX(-Math.PI / 2);
+  const points = geometry.getAttribute('position');
+  const colors = new THREE.BufferAttribute(new Float32Array(points.count * 4), 4);
+  for (let i = 0; i < points.count; i++) {
+    const x = points.getX(i), z = points.getZ(i), r = Math.hypot(x, z);
+    const shade = .86 - z * .22 - r * .13;
+    colors.setXYZW(i, shade, shade, shade, 1 - THREE.MathUtils.smoothstep(r, .25, 1));
+    points.setY(i, (1 - r * r) * .22);
+  }
+  geometry.setAttribute('color', colors);
+  return geometry;
+}
+
+/** The central haze stays anchored. Outer lobes roll within the smoke's actual radius. */
+export class SmokeCloud extends THREE.InstancedMesh {
+  private readonly transform = new THREE.Object3D();
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly radius: number, readonly smokeId: number) {
+    super(geometry, material, 9);
+    this.name = 'smoke-cloud';
+    this.userData.smokeId = smokeId;
+    this.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius * 1.25);
+    const tint = new THREE.Color();
+    for (let i = 0; i < this.count; i++) {
+      const light = .76 + .24 * Math.cos(i * Math.PI / 4 + 1);
+      this.setColorAt(i, tint.setScalar(light));
+    }
+  }
+
+  animate(time: number): void {
+    const part = this.transform;
+    for (let i = 0; i < this.count; i++) {
+      const phase = this.smokeId + i * 2.4 + time * .85;
+      const angle = (i - 1) * Math.PI / 4 + Math.sin(phase) * .08;
+      const size = i === 0 ? .9 : .46 + .11 * Math.sin(phase);
+      const offset = i === 0 ? 0 : 1 - size;
+      part.position.set(Math.cos(angle) * offset, .13 + .085 * Math.cos(phase), Math.sin(angle) * offset);
+      part.position.multiplyScalar(this.radius);
+      part.scale.setScalar(this.radius * size);
+      part.updateMatrix();
+      this.setMatrixAt(i, part.matrix);
+    }
+    this.instanceMatrix.needsUpdate = true;
+  }
+}
+
+const capacity = 16, lobes = 6;
+
+/** One fixed-size batch for the rolling dust that outlasts each flash. */
+export class BlastClouds {
+  readonly mesh: THREE.InstancedMesh;
+  private readonly active: { x: number; y: number; z: number; radius: number; age: number }[] = [];
+  private readonly part = new THREE.Object3D();
+  private readonly tint = new THREE.Color();
+
+  constructor(geometry: THREE.BufferGeometry) {
+    const material = new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false, transparent: true, opacity: .53 });
+    this.mesh = new THREE.InstancedMesh(geometry, material, capacity * lobes);
+    this.mesh.name = 'blast-clouds';
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+  }
+
+  start(x: number, y: number, z: number, radius: number): void {
+    if (this.active.length === capacity) this.active.shift();
+    this.active.push({ x, y, z, radius, age: 0 });
+  }
+
+  update(dt: number, enabled: boolean): void {
+    if (!enabled) this.active.length = 0;
+    let count = 0;
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const blast = this.active[i]!;
+      blast.age += dt;
+      if (blast.age >= 2.4) { this.active.splice(i, 1); continue; }
+      const t = blast.age / 2.4, spread = 1 - (1 - t) ** 4;
+      for (let j = 0; j < lobes; j++) {
+        const angle = j * 2.4 + blast.x;
+        const reach = blast.radius * spread * (.28 + j * .095);
+        const rise = t * (1.1 + .18 * j);
+        const size = blast.radius * (.15 + .47 * spread) * (1 - THREE.MathUtils.smoothstep(t, .35, 1));
+        this.part.position.set(blast.x + reach * Math.cos(angle) - t * .65, blast.y + .18 + rise, blast.z + reach * Math.sin(angle));
+        this.part.scale.setScalar(size);
+        this.part.updateMatrix();
+        this.mesh.setMatrixAt(count, this.part.matrix);
+        const heat = Math.max(0, 1 - blast.age * 3);
+        this.tint.setRGB(.22 + heat * 1.6, .17 + heat * .48, .12 + heat * .035).multiplyScalar(1 - .08 * j);
+        this.mesh.setColorAt(count++, this.tint);
+      }
+    }
+    this.mesh.visible = count > 0;
+    this.mesh.count = count;
+    if (count) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.mesh.instanceColor!.needsUpdate = true;
+    }
+  }
+}
+
+/** Wrap drifting particles at field boundaries, including after long-running waves. */
+function wrap(value: number, width: number): number {
+  return value - width * Math.floor(value / width + .5);
+}
+
+export class Precipitation {
+  readonly rain = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({
+    color: 0xc4d9e5, transparent: true, opacity: .4, depthWrite: false,
+  }));
+  readonly snow = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({
+    color: 0xf2f6ff, size: 1.8, sizeAttenuation: false, transparent: true, opacity: .8, depthWrite: false,
+  }));
+  private readonly drops = new Float32Array(160 * 4);
+  private readonly flakes = new Float32Array(480 * 4);
+
+  constructor(seed: number) {
+    const rng = deriveRng(seed, 0x54485244);
+    for (const data of [this.drops, this.flakes]) {
+      for (let i = 0; i < data.length; i += 4) {
+        data[i] = rngRange(rng, -20, 20);
+        data[i + 1] = rngRange(rng, 0, 8);
+        data[i + 2] = rngRange(rng, -15, 15);
+        data[i + 3] = rngRange(rng, .72, 1.28);
+      }
+    }
+    this.rain.name = 'rain-streaks'; this.snow.name = 'snow-flurries';
+    for (const [mesh, count] of [[this.rain, this.drops.length / 2], [this.snow, this.flakes.length / 4]] as const) {
+      mesh.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+    }
+  }
+
+  update(time: number, rain: number, snow: number, budget: number): void {
+    this.rain.visible = rain > 0; this.snow.visible = snow > 0;
+    if (!rain && !snow) return;
+    const gust = Math.sin(time * .83) * .38 + Math.sin(time * .31) * .52;
+    for (const wet of [true, false]) {
+      const mesh = wet ? this.rain : this.snow;
+      if (!mesh.visible) continue;
+      const data = wet ? this.drops : this.flakes;
+      const count = Math.ceil(data.length / 4 * (wet ? rain : snow) * budget);
+      const positions = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < count; i++) {
+        const j = i * 4, speed = data[j + 3]!;
+        const fall = time * speed * (wet ? 8 : .85);
+        const y = wrap(data[j + 1]! - fall, 8) + 4;
+        const flutter = wet ? 0 : Math.sin(time * speed + i) * .32;
+        const x = wrap(data[j]! - fall * .27 + gust * speed + flutter, 40);
+        const z = data[j + 2]!;
+        if (wet) {
+          const length = Math.min(y, speed * (.44 + rain * .38));
+          positions.setXYZ(i * 2, x, y, z);
+          positions.setXYZ(i * 2 + 1, x - length * .27, y - length, z);
+        } else positions.setXYZ(i, x, y, z + flutter * .6);
+      }
+      mesh.geometry.setDrawRange(0, count * (wet ? 2 : 1));
+      positions.needsUpdate = true;
+    }
+  }
+}

@@ -2,10 +2,51 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { battlefieldDetails, MAX_BATTLEFIELD_DETAILS } from '../src/render/app/environment-dressing';
 import { MovementEffects, MOVEMENT_PARTICLE_CAP } from '../src/render/app/movement-effects';
+import { BlastClouds, Precipitation, puffGeometry } from '../src/render/app/atmosphere';
 import { generateTerrain, TERRAIN_KIND } from '../src/simulation/terrain';
 import { Simulation } from '../src/simulation/simulation';
 
 describe('bounded environment rendering', () => {
+  it('keeps distinct flakes and rain streaks over the field after a long battle', () => {
+    const weather = new Precipitation(99);
+    weather.update(3600, 0, 1, 1);
+    const snow = weather.snow.geometry, rain = weather.rain.geometry;
+    const flakes = snow.getAttribute('position');
+    expect(snow.drawRange.count).toBe(480);
+    expect(snow.drawRange.count).toBe(flakes.count);
+    const xs = Array.from({ length: flakes.count }, (_, i) => flakes.getX(i));
+    expect(new Set(xs).size).toBeGreaterThan(470);
+    expect(Math.min(...xs)).toBeLessThan(-18); expect(Math.max(...xs)).toBeGreaterThan(18);
+    expect(xs.every(x => Math.abs(x) <= 20)).toBe(true);
+    weather.update(7200, 1, 0, .5);
+    expect(weather.snow.visible).toBe(false);
+    expect(rain.drawRange.count).toBe(160);
+    const streaks = rain.getAttribute('position');
+    for (let i = 0; i < rain.drawRange.count; i += 2) {
+      expect(Math.abs(streaks.getX(i))).toBeLessThanOrEqual(20);
+      expect(streaks.getY(i)).toBeGreaterThanOrEqual(streaks.getY(i + 1));
+    }
+    weather.update(7300, 0, 0, 1);
+    expect(weather.rain.visible || weather.snow.visible).toBe(false);
+    for (const mesh of [weather.rain, weather.snow]) { mesh.geometry.dispose(); mesh.material.dispose(); }
+  });
+
+  it('bounds overlapping blast plumes and clears them on expiry or disabled particles', () => {
+    const clouds = new BlastClouds(puffGeometry());
+    const buffer = clouds.mesh.instanceMatrix;
+    for (let i = 0; i < 100; i++) clouds.start(i, 0, 0, 1);
+    clouds.update(.1, true);
+    expect(clouds.mesh.count).toBe(buffer.count);
+    expect(clouds.mesh.visible).toBe(true);
+    clouds.update(2.4, true);
+    expect(clouds.mesh.visible).toBe(false);
+    clouds.start(5, 2, 5, 2); clouds.update(.1, false); clouds.update(.1, true);
+    expect(clouds.mesh.count).toBe(0);
+    expect(clouds.mesh.instanceMatrix).toBe(buffer);
+    clouds.mesh.dispose(); clouds.mesh.geometry.dispose();
+    (clouds.mesh.material as THREE.Material).dispose();
+  });
+
   it('keeps seeded dressing deterministic and within three shadow-free batches', () => {
     const data = generateTerrain(2026, true, 4, 'france');
     const ground = (x: number, y: number): [number, number, number] => [x, 0, y];

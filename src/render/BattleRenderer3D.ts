@@ -5,6 +5,7 @@ import { battlefieldDetails, hippedRoofGeometry, riverDressing } from './app/env
 import { foliageDepthMaterial } from './app/foliage-wind';
 import { MovementEffects } from './app/movement-effects';
 import { AftermathSmoke } from './app/aftermath-smoke';
+import { applyCloudShade, BlastClouds, Precipitation, puffGeometry, SmokeCloud } from './app/atmosphere';
 import * as THREE from 'three';
 import { crewTuning } from '../simulation/specialists';
 import { DEFAULT_PREFS, type Preferences } from '../persistence';
@@ -127,14 +128,13 @@ export class BattleRenderer3D implements RendererPort {
   private overlayKey = '';
   private readonly particleTransform = new THREE.Object3D();
   private stateFxTick = -1;
-  private rainLines: THREE.LineSegments | null = null;
-  private snowPoints: THREE.Points | null = null;
-  private rainBase = new Float32Array(0);
-  private snowBase = new Float32Array(0);
+  private precipitation: Precipitation | null = null;
+  private blastClouds: BlastClouds | null = null;
   private riverFlowLines: THREE.LineSegments | null = null;
   private riverFlowBase = new Float32Array(0);
   private readonly lighting: BattleLighting;
   private readonly weatherColor = new THREE.Color();
+  private readonly cloudDrift = new THREE.Vector2();
   private readonly weatherFog = new THREE.FogExp2(0x242932);
   private terrain: Terrain | null = null;
   private groundMesh: THREE.Mesh | null = null;
@@ -247,6 +247,7 @@ export class BattleRenderer3D implements RendererPort {
     const mesh = new THREE.Mesh(this.geometry(heightfieldGeometry(data?.terrain)), this.fieldMaterial);
     mesh.name = 'battlefield-ground';
     this.fieldMaterial.vertexColors = true;
+    if (data?.terrain.elevation) applyCloudShade(this.fieldMaterial, this.cloudDrift);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.groundMesh = mesh;
@@ -431,8 +432,6 @@ export class BattleRenderer3D implements RendererPort {
     this.unitHitTargets.length = 0;
     this.riverFlowLines = null;
     this.riverFlowBase = new Float32Array(0);
-    this.rainLines = null;
-    this.snowPoints = null;
     // Recreate only the ground and terrain-owned geometry. Shared primitives/materials remain cached.
     this.fieldMaterial = this.material(seasonGroundColor(this.season), .98);
     this.sharedMaterials.push(this.fortificationMaterial);
@@ -442,7 +441,9 @@ export class BattleRenderer3D implements RendererPort {
     this.propsGroup.add(riverDressing(data, (x, y) => this.groundWorld(x, y)));
     this.propsGroup.add(battlefieldDetails(data, (x, y) => this.groundWorld(x, y)));
     this.buildWetRoads(data);
-    this.buildWeather(data.weather, data.seed);
+    this.precipitation = new Precipitation(data.seed);
+    this.blastClouds = new BlastClouds(this.cachedGeometry('soft-puff', puffGeometry));
+    this.weatherGroup.add(this.precipitation.rain, this.precipitation.snow, this.blastClouds.mesh);
     for (const building of state.buildings) this.building(building, state.seed);
     this.structures(state);
     this.updateGroundImpacts(state);
@@ -1419,31 +1420,6 @@ export class BattleRenderer3D implements RendererPort {
     this.zoneKey = `${state.scheduler.phase}:${state.sectorCaptured}`;
   }
 
-  private buildWeather(weather: WeatherKind, seed: number): void {
-    const def = CONFIG.weather[weather];
-    const rng = deriveRng(seed, 0x54485244);
-    this.rainBase = new Float32Array(160 * 6);
-    const rainPositions = new Float32Array(160 * 6);
-    for (let i = 0; i < 160; i++) {
-      this.rainBase.set([rngRange(rng, -20, 20), rngRange(rng, .1, 6.8), rngRange(rng, -16, 16), rngRange(rng, 1, 3), rngRange(rng, .12, .35), rngRange(rng, .2, 1)], i * 6);
-    }
-    const rainGeo = new THREE.BufferGeometry();
-    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3).setUsage(THREE.DynamicDrawUsage));
-    this.rainLines = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xb6cbd1, transparent: true, opacity: .3 }));
-    this.rainLines.visible = def.rainIntensity > 0;
-    rainGeo.setDrawRange(0, Math.ceil(160 * def.rainIntensity) * 2);
-    this.weatherGroup.add(this.rainLines);
-
-    this.snowBase = new Float32Array(240 * 4);
-    const snowGeo = new THREE.BufferGeometry();
-    snowGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(240 * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    for (let i = 0; i < 240; i++) this.snowBase.set([rngRange(rng, -20, 20), rngRange(rng, -15, 15), rngRange(rng, 0, 1), rngRange(rng, 0, Math.PI * 2)], i * 4);
-    this.snowPoints = new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: 0xe5e9e7, size: .07, transparent: true, opacity: .68, depthWrite: false }));
-    this.snowPoints.visible = (def.snowIntensity ?? 0) > 0;
-    snowGeo.setDrawRange(0, Math.ceil(240 * (def.snowIntensity ?? 0) * 2));
-    this.weatherGroup.add(this.snowPoints);
-  }
-
   private updateWeather(weather: WeatherKind, time: CelestialState, dt: number): void {
     const { darkness, night } = time;
     this.isNight = night;
@@ -1462,46 +1438,23 @@ export class BattleRenderer3D implements RendererPort {
       (this.wetRoads.material as THREE.MeshStandardMaterial).opacity = weatherDef.rainIntensity * .28;
     }
     this.scene.fog = this.prefs.weatherEffects ? this.weatherFog : null;
-    if (this.rainLines) {
-      const attribute = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const positions = attribute.array as Float32Array;
-      const visible = Math.ceil(160 * weatherDef.rainIntensity);
-      this.rainLines.visible = visible > 0 && this.prefs.weatherEffects;
-      this.rainLines.geometry.setDrawRange(0, visible * 2);
-      for (let i = 0; i < visible; i++) {
-        const j = i * 6;
-        const x = this.rainBase[j]! - this.effectTime * .14 * (0.8 + weatherDef.rainIntensity);
-        const y = ((this.rainBase[j + 1]! - this.effectTime * this.rainBase[j + 3]!) % 8 + 8) % 8;
-        const z = this.rainBase[j + 2]!;
-        positions.set([x, y, z, x - this.rainBase[j + 4]!, Math.max(.02, y - this.rainBase[j + 5]!), z], j);
-      }
-      attribute.needsUpdate = true;
-    }
-    if (this.snowPoints) {
-      const intensity = weatherDef.snowIntensity ?? 0;
-      const attribute = this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const positions = attribute.array as Float32Array;
-      const visible = Math.ceil(240 * intensity * 2);
-      this.snowPoints.visible = visible > 0 && this.prefs.weatherEffects;
-      this.snowPoints.geometry.setDrawRange(0, visible);
-      for (let i = 0; i < visible; i++) {
-        const j = (i % 240) * 4;
-        positions[i * 3] = this.snowBase[j]! + Math.sin(this.effectTime + this.snowBase[j + 3]!) * .34 - this.effectTime * (.16 + intensity * .28);
-        positions[i * 3 + 1] = ((this.snowBase[j + 2]! * 8 - this.effectTime * (.14 + intensity * .1)) % 8 + 8) % 8;
-        positions[i * 3 + 2] = this.snowBase[j + 1]!;
-      }
-      attribute.needsUpdate = true;
-    }
-    if (this.riverFlowLines) {
+    const weatherMotion = this.prefs.weatherEffects && !this.prefs.reducedMotion;
+    this.cloudDrift.set(this.effectTime * .31, weatherMotion ? .18 * time.daylight * (1 - weatherDef.fogIntensity) : 0);
+    const budget = this.prefs.graphics === 'auto' ? this.resolution.scale : this.prefs.graphics === 'low' ? .5 : 1;
+    this.precipitation?.update(this.effectTime, weatherMotion ? weatherDef.rainIntensity : 0,
+      weatherMotion ? weatherDef.snowIntensity ?? 0 : 0, budget);
+    if (this.riverFlowLines) this.riverFlowLines.visible = weatherMotion;
+    if (this.riverFlowLines && weatherMotion) {
       const attribute = this.riverFlowLines.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const positions = attribute.array as Float32Array;
       const count = this.riverFlowBase.length / 5;
       for (let i = 0; i < count; i++) {
         const j = i * 5;
         const distance = ((this.effectTime * weatherDef.riverFlowMult * .18 + this.riverFlowBase[j + 4]!) % .9) - .45;
         const x = this.riverFlowBase[j]! + this.riverFlowBase[j + 2]! * distance;
         const z = this.riverFlowBase[j + 1]! + this.riverFlowBase[j + 3]! * distance;
-        positions.set([x, .044, z, x + this.riverFlowBase[j + 2]! * .15, .044, z + this.riverFlowBase[j + 3]! * .15], i * 6);
+        const length = .16 * (1 - Math.abs(distance) / .45);
+        attribute.setXYZ(i * 2, x, .044, z);
+        attribute.setXYZ(i * 2 + 1, x + this.riverFlowBase[j + 2]! * length, .044, z + this.riverFlowBase[j + 3]! * length);
       }
       attribute.needsUpdate = true;
     }
@@ -1645,18 +1598,36 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   private blast(pos: Vec2, radius: number, color: number): void {
-    const [x, , z] = this.groundWorld(pos.x, pos.y);
+    if (!this.prefs.particles) return;
+    const [x, y, z] = this.groundWorld(pos.x, pos.y);
     const outer = Math.max(.2, radius * WORLD_UNITS_PER_PIXEL);
-    // Subdivide the filled ring as well as its perimeter so slopes inside the
-    // blast are represented, including ground reached later during expansion.
-    const geometry = new THREE.RingGeometry(.15, outer, 64, Math.max(1, Math.ceil(outer / .12)));
+    if (!this.prefs.reducedMotion) this.blastClouds?.start(x, y, z, outer);
+    // Feather a hot core into a thin dust front instead of an opaque disc.
+    const geometry = new THREE.RingGeometry(.01, outer, 40, 8);
     geometry.rotateX(-Math.PI / 2);
-    const ring = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .75, side: THREE.DoubleSide, depthWrite: false }));
+    const points = geometry.getAttribute('position');
+    const colors = new THREE.BufferAttribute(new Float32Array(points.count * 4), 4);
+    const earth = new THREE.Color(color), hot = new THREE.Color(0xffefb3), tint = new THREE.Color();
+    for (let i = 0; i < points.count; i++) {
+      const r = Math.hypot(points.getX(i), points.getZ(i)) / outer;
+      const core = Math.max(0, 1 - r * 2);
+      const front = Math.max(0, 1 - Math.abs(r - .8) * 5);
+      tint.copy(earth).lerp(hot, core);
+      colors.setXYZW(i, tint.r, tint.g, tint.b, core * .72 + front * .48);
+    }
+    geometry.setAttribute('color', colors);
+    const ring = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
     ring.name = 'terrain-blast'; ring.position.set(x, 0, z);
     ring.userData.groundRingCenter = { ...pos }; ring.userData.groundRingOffset = .04;
     this.updateGroundRing(ring, 1);
     ring.userData.ttl = .75; ring.userData.max = .75; this.effectGroup.add(ring);
-    const flash = new THREE.Mesh(new THREE.SphereGeometry(.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffc469, transparent: true, opacity: .9, depthWrite: false })); this.placeOnGround(flash, x, .25, z); flash.userData.ttl = .3; flash.userData.max = .3; this.effectGroup.add(flash);
+    if (this.prefs.reducedMotion) return;
+    const flash = new THREE.Mesh(this.cachedGeometry('soft-puff', puffGeometry), new THREE.MeshBasicMaterial({
+      vertexColors: true, color: 0xffc469, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
+    }));
+    flash.name = 'blast-flash'; flash.position.set(x, y + .3, z); flash.scale.setScalar(outer * .8);
+    flash.userData.fixedEffectScale = true; flash.userData.ttl = flash.userData.max = .2;
+    this.effectGroup.add(flash);
   }
 
   private updateGroundRing(ring: THREE.Mesh, scale: number): void {
@@ -1846,6 +1817,7 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   private earthDust(mark: GroundImpact, seed: number): void {
+    if (!this.prefs.particles || this.prefs.reducedMotion) return;
     const look = GROUND_IMPACT_LOOK[mark.kind], rng = deriveRng(seed, mark.id), radius = look.radius * WORLD_UNITS_PER_PIXEL;
     const dust = new THREE.InstancedMesh(this.cachedGeometry('earth-dust-clod', () => new THREE.IcosahedronGeometry(1, 0)),
       new THREE.MeshBasicMaterial({ color: look.color, transparent: true, opacity: .6, depthWrite: false }), look.dust);
@@ -1921,20 +1893,17 @@ export class BattleRenderer3D implements RendererPort {
       }
     }
     for (const cloud of state.smokes) {
-      this.retainedFx(`smoke:${cloud.id}`, `${cloud.pos.x}:${cloud.pos.y}:${cloud.radius}`, (container) => {
-        const [x, , z] = this.groundWorld(cloud.pos.x, cloud.pos.y);
-        const radius = Math.max(.35, cloud.radius * WORLD_UNITS_PER_PIXEL);
-        const group = new THREE.Group(); group.name = 'smoke-cloud'; group.userData.smokeId = cloud.id;
-        this.placeOnGround(group, x, .25, z);
-        for (let i = 0; i < 5; i++) {
-          const puffRadius = radius * (i === 0 ? .65 : .55);
-          const haze = new THREE.Mesh(this.cachedGeometry(`smoke:${puffRadius}`, () => new THREE.SphereGeometry(puffRadius, 10, 7)), this.material(0x8a8c82, .92, true));
-          haze.material.opacity = .32;
-          if (i > 0) { const angle = (i - 1) * Math.PI / 2; haze.position.set(Math.cos(angle) * radius * .45, .06 * i, Math.sin(angle) * radius * .45); }
-          haze.scale.y = .55; group.add(haze);
-        }
-        container.add(group);
+      const container = this.retainedFx(`smoke:${cloud.id}`, `${cloud.pos.x}:${cloud.pos.y}:${cloud.radius}`, (group) => {
+        const material = this.basicMaterial(0xc9c8bd, .49);
+        material.vertexColors = true;
+        material.side = THREE.FrontSide;
+        const smoke = new SmokeCloud(this.cachedGeometry('soft-puff', puffGeometry), material,
+          Math.max(.35, cloud.radius * WORLD_UNITS_PER_PIXEL), cloud.id);
+        smoke.position.set(...this.groundWorld(cloud.pos.x, cloud.pos.y, .25));
+        group.add(smoke);
       });
+      // Gameplay smoke remains visible even with cosmetic particles disabled.
+      (container.children[0] as SmokeCloud).animate(this.prefs.reducedMotion || !this.prefs.particles ? 0 : this.effectTime);
     }
     for (const fire of state.campfires) {
       const group = this.retainedFx(`fire:${fire.id}`, `${fire.pos.x}:${fire.pos.y}:${fire.radius}`, (group) => {
@@ -2145,7 +2114,9 @@ export class BattleRenderer3D implements RendererPort {
             object.instanceMatrix.needsUpdate = true;
           } else if (object instanceof THREE.Mesh) {
             const f = 1 - (ttl - dt) / (object.userData.max as number);
-            const scale = 1 + Math.max(0, f) * 1.8;
+            const scale = object.name === 'terrain-blast'
+              ? (this.prefs.reducedMotion ? 1 : .42 + 1.86 * (1 - (1 - Math.min(1, f)) ** 3))
+              : 1 + Math.max(0, f) * 1.8;
             if (object.userData.groundRingCenter) this.updateGroundRing(object, scale);
             else if (!object.userData.fixedEffectScale) object.scale.setScalar(scale);
           }
@@ -2256,10 +2227,14 @@ export class BattleRenderer3D implements RendererPort {
     else { this.camera.position.set(this.cameraPanX, 38, this.cameraPanZ + 10.8); this.camera.lookAt(this.cameraPanX, 0, this.cameraPanZ); this.shakeMag = 0; }
     this.unitBatches.sync(this.unitGroup);
     this.foliageWind.time.value = this.effectTime;
+    const weather = CONFIG.weather[state.weather];
+    const gust = 1 + .38 * Math.sin(this.effectTime * .83) + .22 * Math.sin(this.effectTime * .31);
     this.foliageWind.strength.value = this.prefs.reducedMotion || !this.prefs.weatherEffects ? 0
-      : (.018 + CONFIG.weather[state.weather].rainIntensity * .018) * (this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
+      : (.023 + Math.max(weather.rainIntensity, weather.snowIntensity ?? 0) * .044) * gust
+        * (this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
     this.camera.updateMatrixWorld();
     this.aftermath.update(dt, this.prefs.particles && !this.prefs.reducedMotion);
+    this.blastClouds?.update(dt, this.prefs.particles && !this.prefs.reducedMotion);
     this.movementEffects.update(state, this.unitViews, this.camera, dt, this.prefs.particles && !this.prefs.reducedMotion,
       this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
     this.renderer.render(this.scene, this.camera);

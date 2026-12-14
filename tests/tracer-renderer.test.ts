@@ -15,6 +15,7 @@ import { generateTerrain, TERRAIN_KIND } from '../src/simulation/terrain';
 import { getContent } from '../src/content/validate';
 import { seasonGroundColor, seasonPalette } from '../src/render/app/season-palette';
 import { DETAILED_IMPACTS } from '../src/render/app/battle-wear';
+import { DEFAULT_PREFS } from '../src/persistence';
 
 // Keep the real scene, models, transforms, and frame animation. Only the GPU
 // boundary is replaced so endpoint regressions can run without a WebGL context.
@@ -50,6 +51,38 @@ function transientLines(renderer: BattleRenderer3D): THREE.Line[] {
 }
 
 describe('battlefield detail', () => {
+  it('preserves tactical smoke while suppressing weather motion, flashes and drifting particles', () => {
+    const sim = new Simulation(99);
+    sim.state.weather = 'heavySnow';
+    sim.state.smokes.push({ id: 501, pos: { x: 440, y: 320 }, radius: 56, ticksRemaining: 240 });
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      renderer.rebuildStatic(sim.state, sim.terrainData());
+      renderer.setPreferences({ ...DEFAULT_PREFS, reducedMotion: true });
+      const blast = { type: 'explosion' as const, pos: { x: 460, y: 380 }, radius: 36 };
+      renderer.handleEvents(sim.state, [blast]);
+      renderer.frame(sim.state, 1, null, [], .1);
+      const smoke = renderer.scene.getObjectByName('smoke-cloud') as THREE.InstancedMesh;
+      const poses = smoke.instanceMatrix.array.slice();
+      expect(renderer.scene.getObjectByName('snow-flurries')!.visible).toBe(false);
+      expect(renderer.scene.getObjectByName('blast-flash')).toBeUndefined();
+      expect(renderer.scene.getObjectByName('blast-clouds')!.visible).toBe(false);
+      renderer.setPreferences({ ...DEFAULT_PREFS, particles: false, weatherEffects: false });
+      sim.state.ticks++;
+      renderer.frame(sim.state, 1, null, [], .1);
+      expect(smoke.visible).toBe(true);
+      expect(smoke.instanceMatrix.array).toEqual(poses);
+      expect(renderer.scene.getObjectByName('snow-flurries')!.visible).toBe(false);
+      renderer.setPreferences(DEFAULT_PREFS);
+      sim.state.ticks++;
+      renderer.handleEvents(sim.state, [blast]);
+      renderer.frame(sim.state, 1, null, [], .1);
+      expect(renderer.scene.getObjectByName('snow-flurries')!.visible).toBe(true);
+      expect(renderer.scene.getObjectByName('blast-clouds')!.visible).toBe(true);
+      expect(renderer.scene.getObjectByName('blast-flash')).toBeDefined();
+    } finally { renderer.destroy(); }
+  });
+
   it('settles older craters, flattens grass reversibly and restores fence debris after rebuilding', () => {
     const data = generateTerrain(2026, false, 2);
     data.kinds.fill(0);
@@ -476,8 +509,16 @@ describe('tracer frame animation', () => {
       expect(renderer.scene.getObjectByName('enemy-smoke-warning')).toBeUndefined();
       expect(renderer.scene.getObjectByName('enemy-smoke-thrower')).toBeUndefined();
       const cloud = renderer.scene.getObjectByName('smoke-cloud')!;
-      expect(cloud.userData.smokeId).toBe(plan.id); expect(cloud.children).toHaveLength(5);
-      for (const puff of cloud.children) expect(((puff as THREE.Mesh).material as THREE.MeshStandardMaterial).opacity).toBe(.32);
+      expect(cloud.userData.smokeId).toBe(plan.id);
+      expect(cloud).toBeInstanceOf(THREE.InstancedMesh);
+      const batch = cloud as THREE.InstancedMesh;
+      expect(batch.count).toBe(9);
+      expect((batch.material as THREE.Material).transparent).toBe(true);
+      const initial = batch.instanceMatrix.array.slice();
+      renderer.frame(sim.state, 1, null, [], .5);
+      sim.state.ticks++;
+      renderer.frame(sim.state, 1, null, [], 0);
+      expect(batch.instanceMatrix.array).not.toEqual(initial);
       const bounds = new THREE.Box3().setFromObject(cloud), size = bounds.getSize(new THREE.Vector3());
       const diameter = CONFIG.smoke.radius * WORLD_UNITS_PER_PIXEL * 2;
       expect(size.x).toBeGreaterThan(diameter * .98); expect(size.x).toBeLessThanOrEqual(diameter * 1.01);
