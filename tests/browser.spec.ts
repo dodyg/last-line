@@ -2396,7 +2396,10 @@ test.describe('Last Line smoke', () => {
     const row = page.locator(`.roster-soldier[data-unit-id="${veteran.id}"]`);
     const name = soldierName(7, veteran.id);
     await expect(row).toContainText(`Sgt ${name}`);
-    await expect(row).toContainText('Pinned · Wounded · Rattled');
+    await expect(row.locator('.roster-status')).toHaveText('Pinned · Wounded · Rattled');
+    await expect(row.locator('.role-icon')).toBeVisible();
+    await expect(row.locator('.roster-gauge')).toHaveText(['HP 45/100', 'Morale 20']);
+    await expect(row.locator('.roster-gauge.critical')).toHaveText('Morale 20');
     await page.locator('#btn-resume').click();
     await row.click();
     await expect(page.locator('#sel-name')).toHaveText(name);

@@ -1,14 +1,15 @@
 :root {
-  --bg: #14170f;
-  --panel: #1e2318;
-  --panel-edge: #3a4430;
-  --ink: #d8dcc8;
-  --ink-dim: #8f977d;
-  --accent: #d8a03c;
+  --bg: #101612;
+  --panel: #1b241e;
+  --panel-edge: #424f41;
+  --ink: #f0efdf;
+  --ink-dim: #b7c1ae;
+  --accent: #efbc62;
+  --display: Bahnschrift, 'Arial Narrow', 'Segoe UI', sans-serif;
   --friendly: #7fa8d8;
   --enemy: #d86a4a;
-  --danger: #c85a4a;
-  --ok: #7fb86a;
+  --danger: #ff8975;
+  --ok: #9bce83;
   --paused: #d8a03c;
   font-size: 16px;
 }
@@ -51,7 +52,11 @@ html, body {
   min-width: 0;
 }
 
-.hud-objective { flex: 0 0 auto; }
+.hud-objective { flex: 0 0 auto; border-left: 3px solid var(--accent); padding-left: .6rem; }
+#hud-top, #hud-side { font-variant-numeric: tabular-nums; }
+#hud-objective, .stat-label, .panel-title, .hud-tab, .game-title, .panel h2 { font-family: var(--display); }
+.objective-progress { color: var(--ink-dim); font-size: .82rem; }
+#hud-phase { color: var(--ink); }
 #hud-objective { display: block; color: #f1d99d; font-size: 1rem; }
 .objective-progress { display: flex; flex-wrap: wrap; gap: .25em; font-size: .8rem; color: var(--ink); }
 #hud-wave:not([hidden]) + #hud-phase:not(:empty)::before { content: '· '; }
@@ -284,9 +289,9 @@ html, body {
 }
 
 .hud-tab[aria-selected="true"] {
-  color: var(--ink);
+  color: var(--bg);
   border-color: var(--accent);
-  background: #343c27;
+  background: var(--accent);
 }
 
 .hud-tab-panel {
@@ -317,8 +322,20 @@ html, body {
   gap: 0.06rem;
 }
 
-.recruit-button .role-name { font-weight: 600; font-size: 0.74rem; line-height: 1.12; }
-.recruit-button .role-cost { font-size: 0.67rem; color: var(--accent); }
+.role-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  color: #e6cb8f;
+}
+.recruit-button .role-icon { align-self: center; margin-bottom: .2rem; }
+.recruit-button .role-name { font-weight: 600; font-size: 0.74rem; line-height: 1.12; overflow-wrap: anywhere; }
+.recruit-button .role-cost { margin-top: auto; font-size: 0.67rem; color: var(--accent); }
+.recruit-button[data-role="flamethrower"] { grid-column: span 2; }
 .recruit-button.unaffordable .role-cost { color: var(--danger); }
 
 .support-grid {
@@ -356,9 +373,11 @@ html, body {
 
 /* ---------- Selection panel ---------- */
 
-.squad-roster { display: flex; flex-direction: column; gap: 0.2rem; max-height: 12rem; overflow-y: auto; }
-#squad-count { float: right; font-variant-numeric: tabular-nums; }
-.roster-group-toggle { display: flex; align-items: center; gap: 0.35rem; margin-bottom: 0.4rem; color: var(--ink-dim); font-size: 0.7rem; cursor: pointer; }
+.squad-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem; }
+.squad-heading .panel-title { border: 0; margin: .2rem 0; padding: 0; }
+#squad-count { color: var(--ink); letter-spacing: normal; }
+.squad-roster { display: flex; flex-direction: column; gap: .25rem; max-height: clamp(12rem, 43dvh, 30rem); overflow-y: auto; scrollbar-width: thin; }
+.roster-group-toggle { display: flex; align-items: center; gap: 0.35rem; color: var(--ink-dim); font-size: 0.73rem; cursor: pointer; }
 .roster-group-toggle input { margin: 0; accent-color: var(--accent); }
 .roster-role { flex-shrink: 0; display: flex; flex-direction: column; gap: 0.2rem; }
 .roster-role-title { display: flex; justify-content: space-between; gap: 0.4rem; margin: 0.3rem 0 0.1rem; color: var(--ink); font-size: 0.7rem; font-weight: 600; }
@@ -367,21 +386,44 @@ html, body {
 .roster-role.empty .roster-role-count { color: var(--paused); }
 .roster-soldier {
   flex-shrink: 0;
-  background: #252c1f;
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: .12rem .4rem;
+  background: #27332b;
+  font: inherit;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--ink);
   border: 1px solid var(--panel-edge);
-  border-left: 3px solid var(--ok);
+  border-left: 3px solid #536454;
   border-radius: 3px;
   padding: 0.3rem 0.4rem;
   text-align: left;
   cursor: pointer;
 }
-.roster-soldier:hover { background: #39422c; }
-.roster-soldier[aria-pressed="true"] { border-color: var(--accent); background: #343c27; }
+.roster-soldier:hover { background: #34453a; }
 .roster-soldier.wounded { border-left-color: var(--danger); }
 .roster-soldier.pinned { border-left-color: var(--paused); }
-.roster-name { display: block; font-size: 0.75rem; font-weight: 600; color: #e1c582; }
-.roster-detail { display: block; margin-top: 0.08rem; font-size: 0.65rem; color: var(--ink-dim); line-height: 1.3; }
+.roster-soldier[aria-pressed="true"] { border-color: var(--accent); background: #433d29; }
+.roster-soldier .role-icon { grid-row: 1 / 3; justify-self: center; }
+.roster-name { grid-column: 2 / -1; font-size: .82rem; font-weight: 600; line-height: 1.2; }
+.roster-detail { color: var(--ink-dim); font-size: .71rem; }
+.roster-status { justify-self: end; text-align: right; font-size: .68rem; font-weight: 600; color: var(--accent); }
+.roster-status.ready { color: var(--ok); }
+.roster-status.ready::before { content: '● '; font-size: .55rem; }
+.pinned .roster-status, .wounded .roster-status { color: var(--danger); }
+.roster-gauge {
+  font-size: .68rem;
+  color: var(--ink);
+  background: linear-gradient(#101712, #101712) bottom / 100% 3px no-repeat;
+  --fill: var(--ok);
+}
+.roster-status + .roster-gauge { grid-column: 1 / 3; }
+.roster-gauge + .roster-gauge { --fill: #8abfe8; }
+.roster-soldier .roster-gauge.low { --fill: var(--accent); }
+.roster-soldier .roster-gauge.critical { --fill: var(--danger); }
+.gauge-fill { display: block; height: 3px; background: var(--fill); margin-top: .14rem; }
 .soldier-options {
   position: fixed;
   z-index: 15;
@@ -420,17 +462,22 @@ html, body {
 #personal-upgrades .action-button { width: 100%; min-width: 0; padding: .4rem .25rem; font-size: .75rem; white-space: normal; overflow-wrap: anywhere; }
 
 .unit-command-buttons {
+  order: -2;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.35rem;
+  gap: .2rem;
 }
+.unit-command-buttons:has(button:not([hidden])) + #ambush-arc { order: -1; }
+.icon-action::after { content: attr(data-caption); font: .65rem var(--display); }
+.icon-action[aria-pressed="true"], .action-button.active { color: var(--accent); border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .unit-command-buttons .icon-action {
   display: grid;
   place-items: center;
   min-width: 0;
-  min-height: 2.1rem;
-  padding: 0.28rem;
+  min-height: 2.75rem;
+  padding: .2rem 0;
 }
 
 .icon-action svg {
@@ -521,9 +568,9 @@ html, body {
 .bar-fill.hp { background: var(--ok); }
 .bar-fill.hp.low { background: var(--danger); }
 .bar-fill.supp { background: var(--enemy); }
-.bar-fill.morale { background: #c9aa4f; }
+.bar-fill.morale { background: #8abfe8; }
 .bar-fill.stamina { background: #8fae7e; }
-.bar-fill.morale.low { background: #d77a45; }
+.bar-fill.morale.low { background: var(--accent); }
 .bar-fill.morale.critical { background: var(--danger); }
 
 .bar-text { font-size: 0.7rem; min-width: 3.4rem; text-align: right; font-variant-numeric: tabular-nums; }
@@ -628,7 +675,10 @@ html, body {
   cursor: pointer;
 }
 
-.menu-button.primary { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.panel, .terrain-tooltip, .soldier-options { border-top: 3px solid var(--accent); border-radius: 3px; }
+.terrain-tooltip, .soldier-options { background: var(--panel); color: var(--ink); }
+.menu-button.primary { border-color: var(--accent); background: var(--accent); color: var(--bg); font-weight: 700; }
+.menu-button.primary:hover { background: #ffcf7d; }
 .menu-button:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .controls-hint { font-size: 0.78rem; color: var(--ink-dim); }
@@ -767,7 +817,7 @@ button:focus-visible, input:focus-visible {
 /* Battlefield-first layout. Camera projection, rather than CSS stretching, owns aspect. */
 #hud-top { max-width: none; width: calc(100% - 1rem); gap: .65rem; border-radius: 3px; }
 #hud-integrity, #hud-points, #hud-phase { font-size: 1.2rem; }
-#hud-top .hud-stat:has(#hud-score), #hud-top .hud-stat:has(#hud-setting) { opacity: .75; }
+#hud-top .hud-stat:has(#hud-score), #hud-top .hud-stat:has(#hud-setting) { color: var(--ink-dim); }
 #stage { max-width: none; align-items: stretch; }
 #game-frame { flex: 1 1 0; }
 #game { width: 100%; height: max(360px, calc(100dvh - 160px)); aspect-ratio: auto; }
@@ -913,10 +963,8 @@ button:focus-visible, input:focus-visible {
   #panel-squad:has(.roster-soldier[aria-pressed="true"]) #sel-details:not([hidden]) { display: contents; }
   #panel-squad:has(.roster-soldier[aria-pressed="true"]) .selected-heading { display: none; }
   #sel-name, #sel-multi:not([hidden]) { order: -3; }
-  .unit-command-buttons:has(button:not([hidden])) { order: -2; }
   #ambush-arc:not([hidden]) { order: -1; }
-  .squad-roster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .unit-command-buttons .icon-action { min-height: 2.75rem; }
+  .squad-roster { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); max-height: 13rem; }
 }
 @media (max-width: 600px) {
   #hud-top {

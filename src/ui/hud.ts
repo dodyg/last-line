@@ -1,3 +1,4 @@
+import { createRosterCard, roleIcon } from './roster-card';
 import { BattlePaceHud } from './battle-pace';
 import { SquadRoleGrouping } from './squad-role-grouping';
 import { fenceDemolitionError, FENCE_DEMOLITION_RANGE } from '../simulation/fence-demolition';
@@ -529,7 +530,7 @@ export class Hud {
   private readonly detailsButton = required('btn-hud-details');
   private readonly deployment = required('deployment');
   private readonly deploymentHint = required('deployment-hint');
-  private rosterRows = new Map<number, HTMLButtonElement>();
+  private rosterRows = new Map<number, ReturnType<typeof createRosterCard>>();
   private rosterGrouping!: SquadRoleGrouping;
 
   private rosterState: SimState | null = null;
@@ -974,7 +975,7 @@ export class Hud {
 
       cost.textContent = `${costs[role]} pts`;
 
-      btn.append(name, cost);
+      btn.append(roleIcon(role), name, cost);
 
       btn.addEventListener('click', () => this.cb.onRecruitSelect(role));
 
@@ -2408,8 +2409,9 @@ export class Hud {
 
     const waitingSupplies = (state.grenadeSupplyQueue ?? []).filter((id) => !assignedSupplies.has(id));
 
-    this.el.rosterCount.textContent = `${soldiers.length}/${CONFIG.caps.friendly}`;
+    const count = `${soldiers.length}/${CONFIG.caps.friendly}`;
 
+    if (this.el.rosterCount.textContent !== count) this.el.rosterCount.textContent = count;
     const livingIds = new Set(soldiers.map((unit) => unit.id));
 
     for (const [id, row] of this.rosterRows) {
@@ -2430,23 +2432,13 @@ export class Hud {
 
       if (row === undefined) {
 
-        row = document.createElement('button');
+        row = createRosterCard();
 
         row.className = 'roster-soldier';
 
         row.dataset.unitId = String(soldier.id);
 
         row.type = 'button';
-
-        const name = document.createElement('span');
-
-        name.className = 'roster-name';
-
-        const detail = document.createElement('span');
-
-        detail.className = 'roster-detail';
-
-        row.append(name, detail);
 
         row.addEventListener('click', (event) => this.cb.onSoldierSelect(soldier.id, event.shiftKey));
 
@@ -2482,7 +2474,7 @@ export class Hud {
 
       const rank = soldierRank(soldier.xp);
 
-      const name = `${rank.badge} ${rank.short} ${nameOf(state, soldier.id)}`;
+      const name = `${rank.short} ${nameOf(state, soldier.id)}`;
 
       const wounded = soldier.health < maxHealthOf(soldier);
 
@@ -2522,17 +2514,13 @@ export class Hud {
 
       ].filter(Boolean).join(' · ') || 'Ready';
 
-      const detail = `${labelOf(soldier)} · HP ${Math.ceil(soldier.health)}/${maxHealthOf(soldier)} · ${status}`;
+      row.update(soldier, name, labelOf(soldier), status, maxHealthOf(soldier));
 
-      // Keep buttons and their focus stable while health and morale change.
+      const title = `${rank.name} · XP ${soldier.xp} · ${soldier.kills} kills. Click to select, shift-click to add to the group. Right-click for options.`;
 
-      if (row.children[0]!.textContent !== name) row.children[0]!.textContent = name;
-
-      if (row.children[1]!.textContent !== detail) row.children[1]!.textContent = detail;
-
-      row.title = `${rank.name} · XP ${soldier.xp} · ${soldier.kills} kills. Click to select, shift-click to add to the group. Right-click for options.`;
-
-      row.setAttribute('aria-pressed', String(selectedIds.has(soldier.id)));
+      if (row.title !== title) row.title = title;
+      const pressed = String(selectedIds.has(soldier.id));
+      if (row.getAttribute('aria-pressed') !== pressed) row.setAttribute('aria-pressed', pressed);
 
       row.classList.toggle('wounded', wounded);
 
