@@ -27,7 +27,7 @@ const { values } = parseArgs({ options: {
 if (values.help) {
   console.log(`Usage: npm run perf -- [options]
 Builds production assets, starts a private preview server, and benchmarks Chromium serially.
-  --scenario all|normal|combat|effects   Workloads (default: all)
+  --scenario all|normal|combat|effects|worn   Workloads (default: all)
   --repeats N                          Fresh page runs per workload (default: 3)
   --duration-ms N                      Measurement window (default: 5000)
   --warmup-ms N                        Warmup per run (default: 3000)

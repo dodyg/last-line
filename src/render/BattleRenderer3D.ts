@@ -1,9 +1,10 @@
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingAtlas, finishBuildingPart } from './app/building-surface';
-import { scorchGeometry, vehicleTrackGeometry } from './app/battle-wear';
+import { DETAILED_IMPACTS, ScarGeometry, scorchGeometry, VehicleTrackGeometry } from './app/battle-wear';
 import { battlefieldDetails, hippedRoofGeometry, riverDressing } from './app/environment-dressing';
 import { foliageDepthMaterial } from './app/foliage-wind';
 import { MovementEffects } from './app/movement-effects';
+import { AftermathSmoke } from './app/aftermath-smoke';
 import * as THREE from 'three';
 import { crewTuning } from '../simulation/specialists';
 import { DEFAULT_PREFS, type Preferences } from '../persistence';
@@ -63,8 +64,11 @@ export class BattleRenderer3D implements RendererPort {
   private readonly tacticalCount = { value: 0 };
   private readonly foliageWind = { time: { value: 0 }, strength: { value: 0 } };
   private readonly movementEffects = new MovementEffects();
+  private readonly aftermath = new AftermathSmoke();
   private readonly fadedMaterials = new Map<THREE.Material, THREE.Material>();
-  private fenceImpactKey = '';
+  private wearIds: number[] | null = null;
+  private oldScars: THREE.Mesh<ScarGeometry> | null = null;
+  private readonly unworn = new WeakMap<THREE.InstancedMesh, Float32Array>();
   readonly scene = new THREE.Scene();
   camera: THREE.OrthographicCamera;
   private readonly renderer: THREE.WebGLRenderer;
@@ -80,7 +84,7 @@ export class BattleRenderer3D implements RendererPort {
   private readonly treeInstances = new Map<number, Array<{ mesh: THREE.InstancedMesh; index: number }>>();
   private readonly damagedTreeViews = new Map<number, { stage: number; mesh: THREE.Mesh }>();
   private readonly groundImpactViews = new Map<number, THREE.Group>();
-  private vehicleTracksView: THREE.Mesh | null = null;
+  private vehicleTracksView: THREE.Mesh<VehicleTrackGeometry> | null = null;
   private vehicleTracksKey = '';
   private terrainZones: TerrainData['zones'] | null = null;
   private readonly unitGroup = new THREE.Group();
@@ -160,7 +164,7 @@ export class BattleRenderer3D implements RendererPort {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.add(this.field);
-    this.field.add(this.movementEffects.mesh);
+    this.field.add(this.movementEffects.mesh, this.aftermath.mesh);
     this.field.add(this.terrainGroup, this.groundImpactGroup, this.buildingsGroup, this.propsGroup, this.damagedTreeGroup, this.structureGroup, this.unitGroup, this.animalGroup, this.unitBatches.group, this.weatherGroup, this.stateFxGroup, this.retainedFxGroup, this.effectGroup, this.zoneGroup, this.overlayGroup);
     this.fieldMaterial = this.material(COLORS.ground, 0.98);
     this.sharedMaterials.push(this.fortificationMaterial);
@@ -384,12 +388,13 @@ export class BattleRenderer3D implements RendererPort {
 
   rebuildStatic(state: SimState, data: TerrainData): void {
     this.movementEffects.reset();
+    this.aftermath.reset();
     this.unitBatches.clear();
     this.overlayKey = '';
     this.region = REGIONAL_STYLE[data.campaignCountry ?? 'france'];
     this.country = data.campaignCountry ?? 'france';
     this.wetRoads = null;
-    this.fadedMaterials.clear(); this.fenceImpactKey = '';
+    this.fadedMaterials.clear(); this.wearIds = null; this.oldScars = null;
     this.season = state.season ?? data.season ?? 'summer';
     this.firingAims.clear();
     this.pendingTracers.length = 0;
@@ -433,6 +438,7 @@ export class BattleRenderer3D implements RendererPort {
     this.sharedMaterials.push(this.fortificationMaterial);
     this.buildGround(data);
     this.drawTerrain(data);
+    this.scatterFenceDebris(state);
     this.propsGroup.add(riverDressing(data, (x, y) => this.groundWorld(x, y)));
     this.propsGroup.add(battlefieldDetails(data, (x, y) => this.groundWorld(x, y)));
     this.buildWetRoads(data);
@@ -508,6 +514,30 @@ export class BattleRenderer3D implements RendererPort {
     }
   }
 
+  private scatterFenceDebris(state: SimState): void {
+    const cells = state.demolishedFenceCells;
+    if (!cells?.length) return;
+    const { cols, cell } = state.terrain;
+    const debris = new THREE.InstancedMesh(this.cachedGeometry('fence-cube', () => new THREE.BoxGeometry(1, 1, 1)),
+      this.material(0x77664f), cells.length * 7);
+    debris.name = 'fence-debris'; debris.userData.fenceProp = true;
+    const piece = new THREE.Object3D();
+    cells.forEach((id, index) => {
+      const rng = deriveRng(state.seed, id);
+      for (let n = 0; n < 7; n++) {
+        // Scatter at the edges so the open passage stays legible.
+        const angle = rngRange(rng, 0, Math.PI * 2), r = cell * rngRange(rng, .29, .52);
+        const x = (id % cols + .5) * cell + Math.cos(angle) * r;
+        const y = (Math.floor(id / cols) + .5) * cell + Math.sin(angle) * r;
+        piece.position.set(...this.groundWorld(x, y, .025));
+        piece.rotation.set(.12, -angle + .7, .08);
+        piece.scale.set(n % 3 ? .09 : .19, .045, rngRange(rng, .04, .08));
+        piece.updateMatrix(); debris.setMatrixAt(index * 7 + n, piece.matrix);
+      }
+    });
+    this.propsGroup.add(debris);
+  }
+
   private rebuildFences(state: SimState): void {
     for (const object of [...this.propsGroup.children]) {
       if (!object.userData.fenceProp) continue;
@@ -525,7 +555,8 @@ export class BattleRenderer3D implements RendererPort {
       }
       this.drawFenceKind(terrain, kinds, kind, positions);
     }
-    this.fenceImpactKey = '';
+    this.scatterFenceDebris(state);
+    this.wearIds = null;
   }
 
   private drawTerrain(data: TerrainData): void {
@@ -775,7 +806,7 @@ export class BattleRenderer3D implements RendererPort {
       const source = child.geometry as THREE.BufferGeometry;
       const part = source.index ? source.toNonIndexed() : source.clone();
       part.applyMatrix4(child.matrix);
-      finishBuildingPart(part, child.material.color, child.userData.surface);
+      finishBuildingPart(part, child.material.color, child.userData.surface, root.userData.damageStage);
       parts.push(part);
       root.remove(child);
       const index = this.sharedGeometries.indexOf(source);
@@ -1485,6 +1516,10 @@ export class BattleRenderer3D implements RendererPort {
     const earthBlasts = new Set(events.filter((event) => event.type === 'groundImpact').map((event) => `${Math.round(event.impact.pos.x)}:${Math.round(event.impact.pos.y)}`));
     const durableBlasts = new Set([...earthBlasts, ...events.filter((event) => event.type === 'artilleryImpact' || event.type === 'mineTriggered' || event.type === 'buildingDestroyed').map((event) => `${Math.round(event.pos.x)}:${Math.round(event.pos.y)}`)]);
     for (const event of events) {
+      if (event.type === 'buildingDestroyed' || (event.type === 'unitDied' &&
+        (event.role === 'vehicle' || event.role === 'troop_transport' || event.role === 'gun_truck'))) {
+        this.aftermath.start(...this.groundWorld(event.pos.x, event.pos.y));
+      }
       if (event.type === 'treeHit') {
         this.treeSplinters(event, state.seed);
       } else if (event.type === 'groundImpact') {
@@ -1656,39 +1691,86 @@ export class BattleRenderer3D implements RendererPort {
         object.material = material;
       });
     }
-    // Scorch nearby fences while retaining their physical, unbreached outline.
-    const marks = state.groundImpacts ?? [];
-    const key = marks.map((mark) => mark.id).join(',');
-    if (key === this.fenceImpactKey) return;
-    this.fenceImpactKey = key;
+  }
+
+  /** Always deform from the original pose so overlapping marks and reloads agree. */
+  private wearPropInstances(marks: readonly GroundImpact[]): void {
+    const hits = marks.map(mark => {
+      const [x, , z] = simulationToWorld(mark.pos.x, mark.pos.y);
+      return { x, z, radius: GROUND_IMPACT_LOOK[mark.kind].radius * WORLD_UNITS_PER_PIXEL * 1.45 };
+    });
     const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), color = new THREE.Color();
     for (const object of this.propsGroup.children) {
-      if (!(object instanceof THREE.InstancedMesh) || !object.userData.fenceKind) continue;
+      if (!(object instanceof THREE.InstancedMesh)) continue;
+      const low = object.userData.vegetationKind === TERRAIN_KIND.shrub || object.userData.vegetationKind === TERRAIN_KIND.tallGrass;
+      if (!low && (!object.userData.fenceProp || object.name === 'fence-debris')) continue;
+      let original = this.unworn.get(object);
+      if (!original && !marks.length) continue;
+      if (!original) {
+        original = new Float32Array(object.instanceMatrix.array);
+        this.unworn.set(object, original);
+      }
       const newlyColored = !object.instanceColor;
       for (let index = 0; index < object.count; index++) {
-        object.getMatrixAt(index, matrix); position.setFromMatrixPosition(matrix);
-        const damaged = marks.some((mark) => { const world = simulationToWorld(mark.pos.x, mark.pos.y); return Math.hypot(world[0] - position.x, world[2] - position.z) < .9; });
-        object.setColorAt(index, color.set(damaged ? 0x65574b : 0xffffff));
+        matrix.fromArray(original, index * 16); position.setFromMatrixPosition(matrix);
+        let wear = 0;
+        for (const hit of hits) {
+          const dx = hit.x - position.x, dz = hit.z - position.z;
+          wear = Math.max(wear, 1 - (dx * dx + dz * dz) / (hit.radius * hit.radius));
+        }
+        if (wear > 0) {
+          if (low) matrix.scale(new THREE.Vector3(1 + .18 * wear, 1 - .87 * wear, 1 + .18 * wear));
+          else {
+            // Sag rails and tilt posts without opening false gaps in cover.
+            matrix.elements[13] -= wear * .055;
+            matrix.multiply(new THREE.Matrix4().makeRotationX((index % 2 ? 1 : -1) * wear * .28));
+          }
+        }
+        object.setMatrixAt(index, matrix);
+        object.setColorAt(index, color.setRGB(1 - .57 * wear, 1 - .79 * wear, 1 - .84 * wear));
       }
+      object.instanceMatrix.needsUpdate = true;
       if (object.instanceColor) object.instanceColor.needsUpdate = true;
       if (newlyColored) (object.material as THREE.Material).needsUpdate = true;
     }
   }
 
   private updateGroundImpacts(state: SimState): void {
-    const marks = state.groundImpacts ?? [], live = new Set(marks.map((mark) => mark.id));
+    const history = state.groundImpacts ?? [];
+    if (this.wearIds?.length === history.length && history.every((mark, i) => this.wearIds![i] === mark.id)) return;
+    this.wearIds = history.map(mark => mark.id);
+    this.wearPropInstances(history);
+    const onLand = (px: number, py: number) => {
+      if (!insideField(px, py)) return false;
+      const terrain = state.terrain, index = Math.floor(py / terrain.cell) * terrain.cols + Math.floor(px / terrain.cell);
+      return terrain.kinds?.[index] !== TERRAIN_KIND.river && (!this.terrainZones || !isRiverAt(this.terrainZones, state.seed, px, py)) && !terrain.bridges?.some((bridge) => bridgeContains(bridge, { x: px, y: py }));
+    };
+    const split = Math.max(0, history.length - DETAILED_IMPACTS);
+    if (split && !this.oldScars) {
+      // Flat shading derives the normal from the draped triangles. Use the
+      // scene lights so settled soil follows weather and the day/night cycle.
+      const soil = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true,
+        roughness: 1, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+      soil.forceSinglePass = true;
+      this.oldScars = new THREE.Mesh(new ScarGeometry(), soil);
+      this.oldScars.name = 'settled-craters';
+      this.oldScars.renderOrder = -2;
+      this.oldScars.receiveShadow = true;
+      this.oldScars.frustumCulled = false;
+      this.groundImpactGroup.add(this.oldScars);
+    }
+    if (this.oldScars) {
+      this.oldScars.visible = split > 0;
+      this.oldScars.geometry.sync(history.slice(0, split), state.seed, (x, y) => this.groundHeight(x, y), onLand);
+    }
+    const marks = history.slice(split), live = new Set(marks.map((mark) => mark.id));
     for (const [id, view] of this.groundImpactViews) if (!live.has(id)) {
       this.clearGroup(view, true, false); this.groundImpactGroup.remove(view); this.groundImpactViews.delete(id);
     }
     for (const mark of marks) {
       if (this.groundImpactViews.has(mark.id)) continue;
       const [x, y, z] = this.groundWorld(mark.pos.x, mark.pos.y);
-      const land = (dx: number, dz: number) => {
-        const px = mark.pos.x + dx / WORLD_UNITS_PER_PIXEL, py = mark.pos.y + dz / WORLD_UNITS_PER_PIXEL;
-        if (!insideField(px, py)) return false;
-        const terrain = state.terrain, index = Math.floor(py / terrain.cell) * terrain.cols + Math.floor(px / terrain.cell);
-        return terrain.kinds?.[index] !== TERRAIN_KIND.river && (!this.terrainZones || !isRiverAt(this.terrainZones, state.seed, px, py)) && !terrain.bridges?.some((bridge) => bridgeContains(bridge, { x: px, y: py }));
-      };
+      const land = (dx: number, dz: number) => onLand(mark.pos.x + dx / WORLD_UNITS_PER_PIXEL, mark.pos.y + dz / WORLD_UNITS_PER_PIXEL);
       const geometry = groundImpactGeometry(mark.kind, state.seed ^ mark.id,
         (dx, dz) => this.groundHeight(mark.pos.x + dx / WORLD_UNITS_PER_PIXEL, mark.pos.y + dz / WORLD_UNITS_PER_PIXEL) - y, land);
       const mesh = new THREE.Mesh(geometry, this.fortificationMaterial);
@@ -1698,7 +1780,7 @@ export class BattleRenderer3D implements RendererPort {
       const scorchMaterial = this.cachedWearMaterial();
       const scorch = new THREE.Mesh(scorchGeometry(GROUND_IMPACT_LOOK[mark.kind].radius, state.seed ^ mark.id,
         (dx, dz) => this.groundHeight(mark.pos.x + dx / WORLD_UNITS_PER_PIXEL, mark.pos.y + dz / WORLD_UNITS_PER_PIXEL) - y, land), scorchMaterial);
-      scorch.position.copy(mesh.position); root.add(scorch, mesh);
+      scorch.renderOrder = -1; scorch.position.copy(mesh.position); root.add(scorch, mesh);
       this.groundImpactGroup.add(root); this.groundImpactViews.set(mark.id, root);
     }
   }
@@ -1720,14 +1802,13 @@ export class BattleRenderer3D implements RendererPort {
       if (this.vehicleTracksView) { this.groundImpactGroup.remove(this.vehicleTracksView); this.vehicleTracksView.geometry.dispose(); this.vehicleTracksView = null; }
       return;
     }
-    const geometry = vehicleTrackGeometry(tracks, (x, y) => this.groundWorld(x, y));
-    if (this.vehicleTracksView) {
-      this.vehicleTracksView.geometry.dispose(); this.vehicleTracksView.geometry = geometry;
-    } else {
-      this.vehicleTracksView = new THREE.Mesh(geometry, this.basicMaterial(0x443b2b, .22));
+    if (!this.vehicleTracksView) {
+      this.vehicleTracksView = new THREE.Mesh(new VehicleTrackGeometry(), this.basicMaterial(0x382d21, .34));
+      this.vehicleTracksView.frustumCulled = false;
       this.vehicleTracksView.name = 'persistent-vehicle-tracks'; (this.vehicleTracksView.material as THREE.Material).side = THREE.DoubleSide;
       this.groundImpactGroup.add(this.vehicleTracksView);
     }
+    this.vehicleTracksView.geometry.sync(tracks, (x, y) => this.groundWorld(x, y));
   }
 
   private updateDamagedTrees(state: SimState): void {
@@ -2178,6 +2259,7 @@ export class BattleRenderer3D implements RendererPort {
     this.foliageWind.strength.value = this.prefs.reducedMotion || !this.prefs.weatherEffects ? 0
       : (.018 + CONFIG.weather[state.weather].rainIntensity * .018) * (this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
     this.camera.updateMatrixWorld();
+    this.aftermath.update(dt, this.prefs.particles && !this.prefs.reducedMotion);
     this.movementEffects.update(state, this.unitViews, this.camera, dt, this.prefs.particles && !this.prefs.reducedMotion,
       this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
     this.renderer.render(this.scene, this.camera);

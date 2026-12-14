@@ -32,7 +32,7 @@ export function buildingAtlas(): THREE.DataTexture {
 }
 
 /** Project after local transforms so hip and gable courses follow the eaves. */
-export function finishBuildingPart(part: THREE.BufferGeometry, color: THREE.Color, surface?: Surface): void {
+export function finishBuildingPart(part: THREE.BufferGeometry, color: THREE.Color, surface?: Surface, damage = 0): void {
   const positions = part.getAttribute('position'), normals = part.getAttribute('normal');
   const uv = new THREE.BufferAttribute(new Float32Array(positions.count * 2), 2);
   const colors = new THREE.BufferAttribute(new Float32Array(positions.count * 3), 3);
@@ -45,6 +45,11 @@ export function finishBuildingPart(part: THREE.BufferGeometry, color: THREE.Colo
     bounds.getParameter(point, point);
     const u = surface === 'deck' || Math.abs(normals.getZ(i)) >= Math.abs(normals.getX(i)) ? point.x : point.z;
     const v = surface === 'deck' ? point.z : point.y;
+    if (damage) {
+      // Soot spreads from the eaves and darkens one side of the roof first.
+      const soot = damage * .16 * (surface === 'plaster' ? point.y : .35 + .65 * point.x);
+      colors.setXYZ(i, color.r * (1 - soot), color.g * (1 - soot), color.b * (1 - soot));
+    }
     // Inset the projection to keep filtering away from adjacent swatches.
     uv.setXY(i, (surface === 'deck' ? .52 : .02) + u * .46, (surface === 'plaster' ? .52 : .02) + v * .46);
   }

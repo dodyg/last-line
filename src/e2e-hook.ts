@@ -1,5 +1,8 @@
 import type { GameController } from './game/controller';
 import { CONFIG } from './content/config';
+import { deriveRng, rngRange } from './simulation/rng';
+import { MAX_GROUND_IMPACTS } from './simulation/types';
+import { MAX_VEHICLE_TRACKS } from './simulation/battle-wear';
 import type { EnemyArchetype, FriendlyRole, SimEvent } from './simulation/types';
 import type { RendererPort } from './game/render-contract';
 import type { BattleRuntime } from './render/app/BattleRuntime';
@@ -77,7 +80,7 @@ interface E2EApi {
   /** Provisional stress scenario: 14 friendlies, 80 enemies, massed artillery in flight. */
   stressSetup(): void;
   /** Fixed initial workloads used by the repeatable browser benchmarks. */
-  benchmarkSetup(scenario: 'normal' | 'combat' | 'effects', seed: number): void;
+  benchmarkSetup(scenario: 'normal' | 'combat' | 'effects' | 'worn', seed: number): void;
   /** Apply a real structure hit for staged damage previews. */
   spawnSapperTeamAt(x: number, y: number): boolean;
   damageBuilding(index: number, amount: number): boolean;
@@ -310,6 +313,22 @@ export function installE2EHooks(controller: GameController, getRuntime: () => Ba
       sim.state.scheduler.prepTicksLeft = 1_000_000;
       if (scenario === 'normal') return;
       api.stressSetup();
+      if (scenario === 'worn') {
+        // Fill both history buffers on top of the normal effects workload.
+        const rng = deriveRng(seed, 0x57454152);
+        const state = sim.state;
+        state.groundImpacts = Array.from({ length: MAX_GROUND_IMPACTS }, (_, i) => ({
+          id: state.nextEntityId++, tick: state.ticks,
+          kind: i % 11 === 0 ? 'airSupport' : i % 3 === 0 ? 'artillery' : 'mortar',
+          pos: { x: rngRange(rng, 30, 930), y: rngRange(rng, 60, 560) },
+        }));
+        state.vehicleTracks = Array.from({ length: MAX_VEHICLE_TRACKS }, (_, i) => {
+          const lane = Math.floor(i / 32), step = i % 32;
+          const point = (n: number) => ({ x: 60 + lane * 115 + Math.sin(n * .25 + lane) * 38, y: 22 + n * 18 });
+          return { unitId: 10000 + lane, from: point(step), to: point(step + 1), tick: state.ticks };
+        });
+        state.buildings.slice(0, 3).forEach((building, i) => sim.damageBuilding(building, Math.ceil(building.maxHealth * (1 - i * .3))));
+      }
       if (scenario === 'combat') {
         sim.state.strikes = [];
         sim.state.smokes = [];

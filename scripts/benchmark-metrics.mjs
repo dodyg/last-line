@@ -1,4 +1,4 @@
-export const SCENARIOS = ['normal', 'combat', 'effects'];
+export const SCENARIOS = ['normal', 'combat', 'effects', 'worn'];
 export const FIXTURE_VERSION = 1;
 
 export function percentile(values, fraction) {

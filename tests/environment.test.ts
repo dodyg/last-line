@@ -9,7 +9,9 @@ import { Simulation } from '../src/simulation/simulation';
 import { distanceToRoad, generateTerrain, isBridgeAt, isRiverAt, TERRAIN_KIND } from '../src/simulation/terrain';
 import { nearestRoadPoint } from '../src/simulation/landscape-details';
 import { MAX_VEHICLE_TRACKS, recordVehicleTracks } from '../src/simulation/battle-wear';
-import { vehicleTrackGeometry, scorchGeometry } from '../src/render/app/battle-wear';
+import { ScarGeometry, VehicleTrackGeometry, scorchGeometry } from '../src/render/app/battle-wear';
+import { MAX_GROUND_IMPACTS } from '../src/simulation/types';
+import { AftermathSmoke } from '../src/render/app/aftermath-smoke';
 import { hippedRoofGeometry } from '../src/render/app/environment-dressing';
 
 describe('inhabited battlefields', () => {
@@ -142,12 +144,54 @@ describe('battle wear', () => {
     recordVehicleTracks(sim.state, data.zones); expect(sim.state.vehicleTracks).toEqual([]);
   });
 
+  it('recycles expired scar slots without resampling unchanged terrain or drawing excluded vertices', () => {
+    const scars = new ScarGeometry();
+    const mark = (id: number) => ({ id, pos: { x: 50 + id, y: 200 }, kind: 'mortar' as const, tick: id });
+    const marks = Array.from({ length: MAX_GROUND_IMPACTS }, (_, i) => mark(i + 1));
+    const land = (x: number) => x >= 60;
+    let samples = 0;
+    const height = () => { samples++; return 0; };
+    scars.sync(marks, 99, height, land);
+    const initial = samples;
+    const indices = scars.index!.array.slice(0, scars.drawRange.count);
+    expect(indices.length).toBeGreaterThan(0);
+    expect(indices.every(i => scars.getAttribute('color').getW(i) >= 0)).toBe(true);
+    marks.shift(); marks.push(mark(MAX_GROUND_IMPACTS + 1));
+    scars.sync(marks, 99, height, land);
+    expect(samples - initial).toBeGreaterThan(0);
+    expect(samples - initial).toBeLessThan(100);
+    scars.sync([], 99, height, land);
+    expect(scars.drawRange.count).toBe(0);
+    scars.dispose();
+  });
+
+  it('caps aftermath smoke and clears it on expiry or reduced motion', () => {
+    const smoke = new AftermathSmoke();
+    for (let i = 0; i < 20; i++) smoke.start(i, 0, 0);
+    smoke.update(4, true);
+    expect(smoke.mesh.visible).toBe(true);
+    expect(smoke.mesh.geometry.drawRange.count).toBe(smoke.mesh.geometry.index!.count);
+    smoke.update(14, true);
+    expect(smoke.mesh.visible).toBe(false);
+    smoke.start(0, 0, 0);
+    smoke.update(.2, false); smoke.update(.2, true);
+    expect(smoke.mesh.visible).toBe(false);
+    smoke.mesh.geometry.dispose(); smoke.mesh.material.dispose();
+  });
+
   it('drapes tracks over terrain and fades scorch edges without painting excluded ground', () => {
     const ground = (x: number, y: number): [number, number, number] => [x, x * .01 + y * .02, y];
-    const geometry = vehicleTrackGeometry([{ unitId: 1, tick: 1, from: { x: 10, y: 10 }, to: { x: 20, y: 10 } }], ground);
+    const geometry = new VehicleTrackGeometry();
+    const track = { unitId: 1, tick: 1, from: { x: 10, y: 10 }, to: { x: 20, y: 10 } };
+    geometry.sync([track], ground);
     const positions = geometry.getAttribute('position');
-    for (let i = 0; i < positions.count; i++) expect(positions.getY(i)).toBeCloseTo(positions.getX(i) * .01 + positions.getZ(i) * .02 + .012, 5);
-    expect(positions.count).toBeGreaterThan(0); geometry.dispose();
+    for (let i = 0; i < geometry.drawRange.count; i++) expect(positions.getY(i)).toBeCloseTo(positions.getX(i) * .01 + positions.getZ(i) * .02 + .012, 5);
+    expect(geometry.drawRange.count).toBe(36);
+    geometry.sync([track], () => { throw new Error('stationary track resampled'); });
+    track.tick++; track.to.x += 8;
+    geometry.sync([track], ground);
+    expect(geometry.getAttribute('position')).toBe(positions);
+    expect(geometry.drawRange.count).toBe(60); geometry.dispose();
     const scorch = scorchGeometry(24, 2026, () => 0, (x) => x >= 0);
     const colors = scorch.getAttribute('color'), points = scorch.getAttribute('position');
     expect(colors.itemSize).toBe(4);

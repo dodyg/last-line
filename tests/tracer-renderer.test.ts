@@ -14,6 +14,7 @@ import { SEASONS } from '../src/simulation/seasons';
 import { generateTerrain, TERRAIN_KIND } from '../src/simulation/terrain';
 import { getContent } from '../src/content/validate';
 import { seasonGroundColor, seasonPalette } from '../src/render/app/season-palette';
+import { DETAILED_IMPACTS } from '../src/render/app/battle-wear';
 
 // Keep the real scene, models, transforms, and frame animation. Only the GPU
 // boundary is replaced so endpoint regressions can run without a WebGL context.
@@ -49,6 +50,41 @@ function transientLines(renderer: BattleRenderer3D): THREE.Line[] {
 }
 
 describe('battlefield detail', () => {
+  it('settles older craters, flattens grass reversibly and restores fence debris after rebuilding', () => {
+    const data = generateTerrain(2026, false, 2);
+    data.kinds.fill(0);
+    data.zones = { river: null, bridges: [], rapids: [], mud: [] };
+    const { cols, cell } = data.terrain;
+    data.kinds[cols * 10 + 10] = TERRAIN_KIND.tallGrass;
+    const sim = new Simulation(2026, undefined, data, false);
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      sim.state.demolishedFenceCells = [cols * 12 + 8];
+      renderer.rebuildStatic(sim.state, data);
+      let grass!: THREE.InstancedMesh;
+      renderer.scene.traverse(o => { if (o instanceof THREE.InstancedMesh && o.userData.vegetationKind === TERRAIN_KIND.tallGrass) grass = o; });
+      const original = grass.instanceMatrix.array.slice();
+      sim.state.groundImpacts = Array.from({ length: DETAILED_IMPACTS + 2 }, (_, i) => ({
+        id: sim.state.nextEntityId++, tick: 0, kind: 'mortar', pos: { x: (10.5 + i) * cell, y: 10.5 * cell },
+      }));
+      const snapshot = sim.snapshot();
+      renderer.frame(sim.state, 1, null, [], .01);
+      expect(grass.instanceMatrix.array[5]).toBeLessThan(original[5]!);
+      expect(renderer.scene.getObjectsByProperty('name', 'persistent-ground-damage')).toHaveLength(DETAILED_IMPACTS);
+      const scars = renderer.scene.getObjectByName('settled-craters') as THREE.Mesh;
+      expect(scars.geometry.drawRange.count).toBeGreaterThan(0);
+      const dispose = vi.spyOn(scars.geometry, 'dispose');
+      renderer.rebuildStatic(sim.state, data);
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(renderer.scene.getObjectsByProperty('name', 'fence-debris')).toHaveLength(1);
+      expect(sim.snapshot()).toEqual(snapshot);
+      sim.state.groundImpacts = [];
+      renderer.frame(sim.state, 1, null, [], .01);
+      expect(renderer.scene.getObjectByName('settled-craters')!.visible).toBe(false);
+      renderer.scene.traverse(o => { if (o instanceof THREE.InstancedMesh && o.userData.vegetationKind === TERRAIN_KIND.tallGrass) expect(o.instanceMatrix.array).toEqual(original); });
+    } finally { renderer.destroy(); }
+  });
+
   it('shares the atlas across flat and pitched shells and keeps UVs finite', () => {
     const sim = new Simulation(99);
     const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
