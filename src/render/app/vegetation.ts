@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { isDeciduousKind, TERRAIN_KIND } from '../../simulation/terrain';
 import type { Season } from '../../simulation/types';
 import { seasonPalette } from './season-palette';
@@ -7,6 +8,49 @@ interface VegetationPart {
   geometry: THREE.BufferGeometry;
   color: number;
   woody?: boolean;
+}
+
+// Displace coincident vertices together so the seams of each crown stay closed.
+function crownGeometry(phase: number): THREE.BufferGeometry {
+  const geometry = new THREE.IcosahedronGeometry(1, 1);
+  const points = geometry.getAttribute('position');
+  const p = new THREE.Vector3();
+  for (let i = 0; i < points.count; i++) {
+    p.fromBufferAttribute(points, i);
+    const lobe = Math.sin(p.x * 6 + phase) * Math.cos(p.z * 5 - p.y * 4);
+    p.multiplyScalar(1 + .16 * lobe);
+    points.setXYZ(i, p.x, p.y, p.z);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** One static bark batch and one wind-animated batch at most per species. */
+export function vegetationBatches(kind: number, season: Season) {
+  const bark: THREE.BufferGeometry[] = [], leaves: THREE.BufferGeometry[] = [];
+  for (const { geometry, color, woody } of vegetationParts(kind, season)) {
+    // Fruit trees mix indexed blossoms with non-indexed crowns.
+    const part = !woody && kind === TERRAIN_KIND.fruitTree && geometry.index ? geometry.toNonIndexed() : geometry;
+    if (part !== geometry) geometry.dispose();
+    part.deleteAttribute('uv');
+    const normals = part.getAttribute('normal');
+    const colors = new Float32Array(normals.count * 3);
+    const base = new THREE.Color(color);
+    for (let i = 0; i < normals.count; i++) {
+      // Bake cooler, darker undersides while retaining the palette on top.
+      const shade = woody ? 0 : Math.max(0, .65 - normals.getY(i));
+      colors[i * 3] = base.r * (1 - .35 * shade);
+      colors[i * 3 + 1] = base.g * (1 - .31 * shade);
+      colors[i * 3 + 2] = base.b * (1 - .21 * shade);
+    }
+    part.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    (woody ? bark : leaves).push(part);
+  }
+  return [bark, leaves].filter(parts => parts.length).map(parts => {
+    const geometry = parts.length === 1 ? parts[0]! : mergeGeometries(parts)!;
+    if (parts.length > 1) parts.forEach(part => part.dispose());
+    return { geometry, woody: parts === bark };
+  });
 }
 
 /** Parts use ground-relative geometry so every species can be instanced by cell. */
@@ -19,8 +63,8 @@ export function vegetationParts(kind: number, season: Season = 'summer'): Vegeta
     parts.push({ geometry, color });
   };
   const crown = (color: number, x: number, y: number, z: number, sx: number, sy: number, sz: number): void => {
-    const leaf = season === 'summer' ? color : palette.foliage[(crownIndex++ + (kind === TERRAIN_KIND.birch ? 1 : 0)) % palette.foliage.length]!;
-    add(new THREE.IcosahedronGeometry(1, 1), leaf, x, y, z, sx, sy, sz);
+    const leaf = season === 'summer' ? color : palette.foliage[(crownIndex + (kind === TERRAIN_KIND.birch ? 1 : 0)) % palette.foliage.length]!;
+    add(crownGeometry(kind + crownIndex++ * 2.4), leaf, x, y, z, sx, sy, sz);
     if (season === 'winter') add(new THREE.IcosahedronGeometry(1, 0), palette.snow, x, y + sy * .7, z, sx * .8, sy * .25, sz * .8);
   };
   const trunk = (color: number, height: number, radius: number): void => {
@@ -54,7 +98,10 @@ export function vegetationParts(kind: number, season: Season = 'summer'): Vegeta
     crown(0x778247, .06, 1.4, -.04, .32, .37, .31);
   } else if (kind === TERRAIN_KIND.birch) {
     trunk(0xc8c5ab, 1.3, .047);
-    for (const y of [.28, .55, .82]) add(new THREE.CylinderGeometry(.043, .047, .045, 6), 0x575d4d, 0, y, 0);
+    for (const y of [.28, .55, .82]) {
+      add(new THREE.CylinderGeometry(.043, .047, .045, 6), 0x575d4d, 0, y, 0);
+      parts[parts.length - 1]!.woody = true;
+    }
     crown(0x829052, -.12, 1.12, .02, .27, .38, .3);
     crown(0x9aa362, .1, 1.42, -.02, .29, .35, .27);
   } else if (kind === TERRAIN_KIND.pine) {

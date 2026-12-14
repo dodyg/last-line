@@ -6,9 +6,25 @@ import { SEASONS, SEASON_WEATHER, seasonForSeed } from '../src/simulation/season
 import { Simulation } from '../src/simulation/simulation';
 import { generateTerrain, TERRAIN_KIND, weatherForSeed } from '../src/simulation/terrain';
 import { seasonPalette } from '../src/render/app/season-palette';
-import { vegetationParts } from '../src/render/app/vegetation';
+import { vegetationBatches, vegetationParts } from '../src/render/app/vegetation';
 
 describe('map seasons', () => {
+  it.each(SEASONS)('preserves triangle counts when batching %s vegetation', (season) => {
+    const { oak, beech, birch, fruitTree, pine, shrub, trees, tallGrass } = TERRAIN_KIND;
+    for (const kind of [oak, beech, birch, fruitTree, pine, shrub, trees, tallGrass]) {
+      const parts = vegetationParts(kind, season);
+      const batches = vegetationBatches(kind, season);
+      const triangles = (items: typeof parts | typeof batches) => items.reduce((sum, { geometry }) =>
+        sum + (geometry.index?.count ?? geometry.getAttribute('position').count) / 3, 0);
+      expect(batches.length).toBeLessThanOrEqual(2);
+      expect(triangles(batches)).toBe(triangles(parts));
+      for (const { geometry } of batches) {
+        expect(geometry.getAttribute('color').count).toBe(geometry.getAttribute('position').count);
+      }
+      [...parts, ...batches].forEach(({ geometry }) => geometry.dispose());
+    }
+  });
+
   it('assigns one of all four seasons deterministically without using the gameplay stream', () => {
     const seen = new Set<string>();
     for (let seed = 1; seed <= 120; seed++) {

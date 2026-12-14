@@ -30,7 +30,7 @@ import type { RendererPort, PreviewInfo, DragRect } from '../game/render-contrac
 import { createBattleCamera } from './app/camera';
 import { insideField, simulationToWorld, WORLD_UNITS_PER_PIXEL } from './app/coordinates';
 import { tracerWorldEndpoints, weaponMuzzleWorldPosition } from './app/tracer';
-import { vegetationParts } from './app/vegetation';
+import { vegetationBatches } from './app/vegetation';
 import { damagedTreeGeometry, treeDamageStage } from './app/damaged-trees';
 import { treeCellPosition } from '../simulation/tree-damage';
 import { seasonGroundColor, seasonPalette } from './app/season-palette';
@@ -568,17 +568,19 @@ export class BattleRenderer3D implements RendererPort {
     const kindsToProps: number[] = [TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch, TERRAIN_KIND.pine, TERRAIN_KIND.fruitTree, TERRAIN_KIND.shrub, TERRAIN_KIND.tallGrass, TERRAIN_KIND.rocks, TERRAIN_KIND.obstacle, TERRAIN_KIND.stoneFence, TERRAIN_KIND.woodFence, TERRAIN_KIND.wildflower, TERRAIN_KIND.ruins];
     const groups = new Map<number, Array<{ x: number; y: number }>>();
     const windDepth = foliageDepthMaterial(this.foliageWind);
-    this.sharedMaterials.push(windDepth);
+    const bark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 });
+    const leaves = tacticalFoliageMaterial(0xffffff, this.tacticalPoints, this.tacticalCount, this.foliageWind);
+    leaves.vertexColors = true;
+    this.sharedMaterials.push(windDepth, bark, leaves);
     for (const kind of kindsToProps) groups.set(kind, []);
     for (let i = 0; i < kinds.length; i++) groups.get(kinds[i]!)?.push({ x: i % terrain.cols, y: Math.floor(i / terrain.cols) });
     for (const [kind, positions] of groups) {
       if (!positions.length) continue;
       if (isFoliageKind(kind)) {
         const helper = new THREE.Object3D();
-        for (const part of vegetationParts(kind, this.season)) {
-          const foliageMaterial = !part.woody ? tacticalFoliageMaterial(part.color, this.tacticalPoints, this.tacticalCount, this.foliageWind) : this.material(part.color);
-          if (!part.woody) this.sharedMaterials.push(foliageMaterial);
-          const mesh = new THREE.InstancedMesh(this.geometry(part.geometry), foliageMaterial, positions.length);
+        const tint = new THREE.Color();
+        for (const part of vegetationBatches(kind, this.season)) {
+          const mesh = new THREE.InstancedMesh(this.geometry(part.geometry), part.woody ? bark : leaves, positions.length);
           if (!part.woody) mesh.customDepthMaterial = windDepth;
           positions.forEach((p, i) => {
             const [x, , z] = this.groundWorld((p.x + .5) * cell, (p.y + .5) * cell);
@@ -589,6 +591,11 @@ export class BattleRenderer3D implements RendererPort {
             helper.scale.setScalar(.86 + (variation % 23) * .01);
             helper.updateMatrix();
             mesh.setMatrixAt(i, helper.matrix);
+            // Low plants reserve instance colors for blast wear. Keep snow neutral.
+            if (!part.woody && kind !== TERRAIN_KIND.shrub && kind !== TERRAIN_KIND.tallGrass && this.season !== 'winter') {
+              const warmth = ((variation >>> 8) & 255) / 255 - .5;
+              mesh.setColorAt(i, tint.setRGB(1 + warmth * .46, 1 + warmth * .18, 1 - warmth * .22));
+            }
             const cellIndex = p.y * terrain.cols + p.x, instances = this.treeInstances.get(cellIndex) ?? [];
             instances.push({ mesh, index: i }); this.treeInstances.set(cellIndex, instances);
           });

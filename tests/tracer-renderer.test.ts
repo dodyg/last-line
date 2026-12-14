@@ -661,10 +661,17 @@ describe('tracer frame animation', () => {
       const ground = renderer.scene.getObjectByName('battlefield-ground') as THREE.Mesh;
       const material = ground.material as THREE.MeshStandardMaterial;
       expect(material.color.getHex()).toBe(seasonGroundColor(season));
-      const oakColors: number[] = [];
+      const oakColors = new Set<number>();
+      let oakBatches = 0;
       renderer.scene.traverse((object) => {
-        if (object instanceof THREE.InstancedMesh && object.userData.vegetationKind === TERRAIN_KIND.oak) oakColors.push((object.material as THREE.MeshStandardMaterial).color.getHex());
+        if (!(object instanceof THREE.InstancedMesh) || object.userData.vegetationKind !== TERRAIN_KIND.oak) return;
+        oakBatches++;
+        expect((object.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+        const colors = object.geometry.getAttribute('color');
+        const color = new THREE.Color();
+        for (let i = 0; i < colors.count; i++) oakColors.add(color.fromBufferAttribute(colors, i).getHex());
       });
+      expect(oakBatches).toBe(2);
       if (season === 'winter') expect(oakColors).toContain(seasonPalette(season).snow);
       else expect(oakColors).toContain(seasonPalette(season).foliage[0]);
       renderer.frame(sim.state, 1, null, [], 1);
