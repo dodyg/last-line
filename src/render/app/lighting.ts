@@ -88,8 +88,8 @@ export class BattleLighting {
     this.update(celestialAtTick(0, null), 'clear');
   }
 
-  update(sky: CelestialState, weather: WeatherKind, flash = 0): void {
-    const conditions = CONFIG.weather[weather];
+  update(sky: CelestialState, weather: WeatherKind, flash = 0,
+    conditions: Pick<(typeof CONFIG.weather)[WeatherKind], 'rainIntensity' | 'snowIntensity' | 'fogIntensity'> = CONFIG.weather[weather]): void {
     const cloud = Math.min(.85, conditions.fogIntensity * .55 + conditions.rainIntensity * .45 + (conditions.snowIntensity ?? 0) * .5);
     for (const [light, body] of [[this.sun, sky.sun], [this.moon, sky.moon]] as const) {
       light.position.set(...body.position);

@@ -3,6 +3,9 @@ import { isRiverAt, type TerrainData } from './terrain';
 import { bridgeContains } from './bridges';
 import type { SimState, Vec2 } from './types';
 
+export const MAX_WRECKS = 24;
+export interface Wreck { x: number; y: number; yaw: number; tick: number; }
+
 export const MAX_VEHICLE_TRACKS = 256;
 export interface VehicleTrack { unitId: number; from: Vec2; to: Vec2; tick: number; }
 

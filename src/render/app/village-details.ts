@@ -8,7 +8,7 @@ import { insideField } from './coordinates';
 type Ground = (x: number, y: number) => [number, number, number];
 
 /** One colored mesh for the whole settlement. None of these props affect pathfinding. */
-export function villageDetails(data: TerrainData, ground: Ground, motion: THREE.Vector2): THREE.Mesh {
+export function villageDetails(data: TerrainData, ground: Ground, motion: THREE.Vector2, scatter = new THREE.Vector3()): THREE.Mesh {
   const palette = REGIONAL_STYLE[data.campaignCountry ?? 'france'];
   const rng = deriveRng(data.seed, 0x56494c4c);
   const roads = data.layout?.roads ?? data.zones.roads ?? [];
@@ -120,12 +120,16 @@ export function villageDetails(data: TerrainData, ground: Ground, motion: THREE.
   }
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   material.onBeforeCompile = shader => {
+    shader.uniforms.scatter = { value: scatter };
     shader.uniforms.breeze = { value: motion };
-    shader.vertexShader = 'uniform vec2 breeze; attribute float flutter;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+    shader.vertexShader = 'uniform vec3 scatter; uniform vec2 breeze; attribute float flutter;\n' + shader.vertexShader.replace('#include <begin_vertex>',
       `#include <begin_vertex>
        if (flutter < 0.) {
          float t = breeze.x * .16;
          transformed.xz += vec2(14. * sin(t), 9. * cos(t));
+         float flight = sin(scatter.z * 3.14159);
+         transformed.xz += flight * (scatter.xy * .68 + (position.xz - vec2(1.,.5)) * 1.5);
+         transformed.y += flight * (1. + position.x * .4);
          if (flutter < -1.) transformed.y += .14 * sin(t * 65. + position.z * 4.);
          if (breeze.y == 0.) transformed.y = -10.;
        } else {

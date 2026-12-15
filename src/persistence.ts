@@ -1,6 +1,6 @@
 import { ROLE_ABILITIES } from './simulation/role-abilities';
 import { operationSector } from './content/operations';
-import { MAX_VEHICLE_TRACKS } from './simulation/battle-wear';
+import { MAX_VEHICLE_TRACKS, MAX_WRECKS } from './simulation/battle-wear';
 import { AMBUSH_ARCS, supportsAmbush } from './simulation/ambush';
 import { CONFIG } from './content/config';
 import { canIssueWeapon } from './content/armory';
@@ -676,6 +676,16 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     groundImpacts.push({ id: mark.id as number, kind: mark.kind, pos: { x: pos.x as number, y: pos.y as number }, tick: mark.tick as number });
   }
 
+  const wrecksRaw = obj.wrecks ?? [];
+  if (!Array.isArray(wrecksRaw) || wrecksRaw.length > MAX_WRECKS) return fail('Corrupt wreck list.');
+  const wrecks: NonNullable<SimSnapshot['wrecks']> = [];
+  for (const raw of wrecksRaw) {
+    if (!raw || typeof raw !== 'object' || !boundedNumber(raw.x, 0, CONFIG.field.width)
+      || !boundedNumber(raw.y, 0, CONFIG.field.height) || !boundedNumber(raw.yaw, -Math.PI, Math.PI)
+      || !Number.isSafeInteger(raw.tick) || !boundedNumber(raw.tick, 0, ticks as number)) return fail('Corrupt wreck.');
+    wrecks.push({ x: raw.x, y: raw.y, yaw: raw.yaw, tick: raw.tick });
+  }
+
   const tracksRaw = obj.vehicleTracks ?? [];
   if (!Array.isArray(tracksRaw) || tracksRaw.length > MAX_VEHICLE_TRACKS) return fail('Corrupt vehicle track list.');
   const vehicleTracks: NonNullable<SimSnapshot['vehicleTracks']> = [];
@@ -1212,6 +1222,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     strikes: strikes as SimSnapshot['strikes'],
     groundImpacts,
     vehicleTracks,
+    wrecks,
     treeDamage,
     demolishedFenceCells: [...demolishedFenceCells],
     sandbags: sandbags as SimSnapshot['sandbags'],

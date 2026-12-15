@@ -11,7 +11,7 @@ export const treeDamageStage = (health: number): number => health <= 0 ? 3 : hea
 export function damagedTreeGeometry(tree: TreeDamage, season: Season, seed: number): THREE.BufferGeometry {
   const rng = deriveRng(seed, tree.cell), rand = (lo: number, hi: number) => rngRange(rng, lo, hi);
   const stage = treeDamageStage(tree.health), parts: THREE.BufferGeometry[] = [];
-  const low = tree.kind === TERRAIN_KIND.trees, bark = tree.kind === TERRAIN_KIND.birch ? 0xb4b29c : 0x5c4935;
+  const low = tree.kind === TERRAIN_KIND.trees, bark = stage === 3 ? 0x30271e : tree.kind === TERRAIN_KIND.birch ? 0xb4b29c : 0x5c4935;
   const height = low ? .42 : tree.kind === TERRAIN_KIND.fruitTree ? .7 : tree.kind === TERRAIN_KIND.birch || tree.kind === TERRAIN_KIND.pine ? 1.35 : 1;
   const add = (geometry: THREE.BufferGeometry, color: number) => {
     const geo = geometry.index ? geometry.toNonIndexed() : geometry; if (geo !== geometry) geometry.dispose();
@@ -30,10 +30,10 @@ export function damagedTreeGeometry(tree: TreeDamage, season: Season, seed: numb
     for (const part of vegetationParts(tree.kind, season)) {
       if (part.woody) {
         if (stage === 2) part.geometry.scale(1, .7, 1);
-        add(part.geometry, part.color);
+        add(part.geometry, stage === 2 ? 0x413426 : part.color);
       } else if (stage === 1 ? crown++ % 3 !== tree.cell % 3 : crown++ % 4 === 0) {
         part.geometry.scale(stage === 1 ? .78 : .38, stage === 1 ? .91 : .55, stage === 1 ? .78 : .38);
-        add(part.geometry, stage === 2 ? 0x6b6646 : part.color);
+        add(part.geometry, stage === 2 ? 0x4c422c : part.color);
       } else part.geometry.dispose();
     }
   } else {
@@ -46,6 +46,10 @@ export function damagedTreeGeometry(tree: TreeDamage, season: Season, seed: numb
     }
     const a = rand(0, Math.PI * 2), direction = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
     stick(direction.clone().multiplyScalar(.18).setY(.12), direction.clone().multiplyScalar(height * 1.1).setY(.09), low ? .05 : .095);
+    for (const side of [-1, 1]) {
+      const joint = direction.clone().multiplyScalar(height * .73).setY(.1);
+      stick(joint, joint.clone().add(new THREE.Vector3(-direction.z * side * .29, .06, direction.x * side * .29)), .037);
+    }
     add(new THREE.CylinderGeometry(.064, .064, .02, 7).rotateZ(Math.PI / 2).rotateY(-a).translate(direction.x * .18, .12, direction.z * .18), 0xc9a676);
   }
   const branchCount = stage === 1 ? 3 : stage === 2 ? 5 : 8;

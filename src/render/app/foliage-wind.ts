@@ -43,6 +43,7 @@ export function applyFoliageWind(shader: Parameters<THREE.Material['onBeforeComp
     #ifdef USE_INSTANCING
     // Instances have a random yaw and uniform scale. Convert world pushes back to local space.
     mat2 basis = mat2(instanceMatrix[0].xz, instanceMatrix[2].xz);
+    transformed.xz += (vec2(1., -.23) * basis) * windWeight * foliageStrength * 1.35;
     if (foliageBlast.w > 0.0) {
       vec2 offset = windOrigin.xz - foliageBlast.xy;
       float r = length(offset);

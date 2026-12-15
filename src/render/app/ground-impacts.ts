@@ -29,8 +29,8 @@ export function groundImpactGeometry(kind: GroundImpactKind, seed: number, groun
     for (const p of [a, c, b]) { vertices.push(p.x, p.y, p.z); colors.push(tint.r, tint.g, tint.b); }
   };
   const rings = [0, .33, .69, 1, 1.23, 1.44];
-  const height = [.025, .029, look.rim * .42, look.rim, look.rim * .40, .026];
-  const palette = [0x342c23, 0x46392a, 0x665039, 0x856b48, 0x6d593f];
+  const height = [.025, .029, look.rim * .34, look.rim * 1.26, look.rim * .46, .026];
+  const palette = [0x211b18, 0x392c22, 0x665039, 0x856b48, 0x6d593f];
   for (let ring = 0; ring < rings.length - 1; ring++) for (let i = 0; i < segments; i++) {
     const next = (i + 1) % segments, a = i / segments * Math.PI * 2, b = (i + 1) / segments * Math.PI * 2;
     const p = (row: number, index: number, angle: number) => point(r * rings[row]! * jagged[index]!, angle, height[row]!);

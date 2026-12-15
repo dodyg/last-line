@@ -2,7 +2,7 @@ import { sapperMission, resetSapperMission, assignSapperMission, plantSapperChar
 import { inRubble, weatherGroundEffects } from './environment';
 import { roleAbility, updateRoleAbilities } from './role-abilities';
 import { crewTuning, crewArcContains, updateCrew } from './specialists';
-import { recordVehicleTracks } from './battle-wear';
+import { MAX_WRECKS, recordVehicleTracks } from './battle-wear';
 import { AMBUSH_ARCS, ambushShape, insideAmbushArc, supportsAmbush } from './ambush';
 import { campaignGoal, operationSector, operationTarget, OPERATION_RADIUS, sectorWaves } from '../content/operations';
 import { CONFIG } from '../content/config';
@@ -202,6 +202,7 @@ export class Simulation {
       strikes: [],
       groundImpacts: [],
       vehicleTracks: [],
+      wrecks: [],
       treeDamage: [],
       sandbags: [],
       trenches: [],
@@ -340,6 +341,7 @@ export class Simulation {
     s.enemySmokeAssaults = structuredClone(snap.enemySmokeAssaults ?? []);
     s.strikes = snap.strikes.map((k) => ({ ...k, pos: { ...k.pos } }));
     s.groundImpacts = structuredClone(snap.groundImpacts ?? []);
+    s.wrecks = structuredClone(snap.wrecks ?? []);
     s.vehicleTracks = structuredClone(snap.vehicleTracks ?? []);
     s.treeDamage = structuredClone(snap.treeDamage ?? []);
     s.demolishedFenceCells = [...(snap.demolishedFenceCells ?? [])];
@@ -463,6 +465,7 @@ export class Simulation {
       enemySmokeAssaults: structuredClone(s.enemySmokeAssaults ?? []),
       strikes: s.strikes.map((k) => ({ ...k, pos: { ...k.pos } })),
       groundImpacts: structuredClone(s.groundImpacts ?? []),
+      wrecks: structuredClone(s.wrecks ?? []),
       vehicleTracks: structuredClone(s.vehicleTracks ?? []),
       treeDamage: structuredClone(s.treeDamage ?? []),
       demolishedFenceCells: [...(s.demolishedFenceCells ?? [])],
@@ -925,6 +928,7 @@ export class Simulation {
     s.strikes = [];
     s.groundImpacts = [];
     s.vehicleTracks = [];
+    s.wrecks = [];
     s.treeDamage = [];
     s.demolishedFenceCells = [];
     s.sandbags = [];
@@ -5239,6 +5243,13 @@ export class Simulation {
       killer = this.state.units.find((u) => u.id === killerId && u.health > 0) ?? null;
     }
     this.changeNearbyMorale(unit.team, unit.pos, -CONFIG.morale.nearbyCasualtyLoss);
+    if (!escaped && (unit.role === 'vehicle' || unit.role === 'troop_transport' || unit.role === 'gun_truck')) {
+      const history = this.state.wrecks ??= [];
+      const dx = unit.pos.x - unit.prevPos.x, dy = unit.pos.y - unit.prevPos.y;
+      const yaw = dx || dy ? Math.atan2(dx, dy) : Math.sin(unit.id) * .42;
+      if (history.length >= MAX_WRECKS) history.shift();
+      history.push({ x: unit.pos.x, y: unit.pos.y, yaw, tick: this.state.ticks });
+    }
     this.emit({ type: 'unitDied', unitId: unit.id, team: unit.team, role: unit.role, pos: { ...unit.pos }, killerId: killer !== null ? killer.id : null });
     if (killer !== null && killer.team !== unit.team) {
       const xp = isVehicle(this.content, unit) ? CONFIG.xp.vehicleKillXp : CONFIG.xp.infantryKillXp;

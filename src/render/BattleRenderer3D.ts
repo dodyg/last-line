@@ -1,3 +1,5 @@
+import { Wreckage } from './app/wreckage';
+import { AmbientLife, WeatherBlend } from './app/ambient-life';
 import { villageDetails } from './app/village-details';
 import { UnitMotion } from './app/unit-motion';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -68,6 +70,8 @@ export class BattleRenderer3D implements RendererPort {
   private readonly foliageWind = new FoliageWind();
   private readonly puddleRain = new THREE.Vector2();
   private readonly movementEffects = new MovementEffects();
+  private wreckage?: Wreckage;
+  private readonly soilMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
   private readonly aftermath = new AftermathSmoke();
   private readonly fadedMaterials = new Map<THREE.Material, THREE.Material>();
   private wearIds: number[] | null = null;
@@ -88,7 +92,7 @@ export class BattleRenderer3D implements RendererPort {
   private readonly treeInstances = new Map<number, Array<{ mesh: THREE.InstancedMesh; index: number }>>();
   private readonly damagedTreeViews = new Map<number, { stage: number; mesh: THREE.Mesh }>();
   private readonly groundImpactViews = new Map<number, THREE.Group>();
-  private vehicleTracksView: THREE.Mesh<VehicleTrackGeometry> | null = null;
+  private vehicleTracksView: THREE.Mesh<VehicleTrackGeometry, THREE.MeshBasicMaterial> | null = null;
   private vehicleTracksKey = '';
   private terrainZones: TerrainData['zones'] | null = null;
   private readonly unitGroup = new THREE.Group();
@@ -127,6 +131,9 @@ export class BattleRenderer3D implements RendererPort {
   private cameraPanX = 0;
   private cameraPanZ = 0;
   private effectTime = 0;
+  private weatherBlend = new WeatherBlend();
+  private ambientLife?: AmbientLife;
+  private readonly scatter = new THREE.Vector3();
   private fieldMaterial: THREE.MeshStandardMaterial;
   private readonly fortificationMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
   private season: Season = 'summer';
@@ -175,7 +182,8 @@ export class BattleRenderer3D implements RendererPort {
     this.field.add(this.movementEffects.mesh, this.aftermath.mesh);
     this.field.add(this.terrainGroup, this.groundImpactGroup, this.buildingsGroup, this.propsGroup, this.damagedTreeGroup, this.structureGroup, this.unitGroup, this.animalGroup, this.unitBatches.group, this.weatherGroup, this.stateFxGroup, this.retainedFxGroup, this.effectGroup, this.zoneGroup, this.overlayGroup);
     this.fieldMaterial = this.material(COLORS.ground, 0.98);
-    this.sharedMaterials.push(this.fortificationMaterial);
+    this.sharedMaterials.push(this.fortificationMaterial, this.soilMaterial);
+
     this.buildGround();
   }
 
@@ -473,11 +481,13 @@ export class BattleRenderer3D implements RendererPort {
 
     // Recreate only the ground and terrain-owned geometry. Shared primitives/materials remain cached.
     this.fieldMaterial = this.material(seasonGroundColor(this.season), .98);
-    this.sharedMaterials.push(this.fortificationMaterial);
+    this.sharedMaterials.push(this.fortificationMaterial, this.soilMaterial);
+    this.wreckage = new Wreckage();
+    this.groundImpactGroup.add(this.wreckage.mesh);
     this.buildGround(data);
     this.drawTerrain(data);
     this.scatterFenceDebris(state);
-    this.propsGroup.add(villageDetails(data, (x, y) => this.groundWorld(x, y), this.breeze));
+    this.propsGroup.add(villageDetails(data, (x, y) => this.groundWorld(x, y), this.breeze, this.scatter));
     this.propsGroup.add(riverDressing(data, (x, y) => this.groundWorld(x, y)));
     this.propsGroup.add(battlefieldDetails(data, (x, y) => this.groundWorld(x, y)));
     this.buildWetRoads(data);
@@ -488,9 +498,16 @@ export class BattleRenderer3D implements RendererPort {
     this.structures(state);
     this.updateGroundImpacts(state);
     this.updateVehicleTracks(state);
+    if (state.wrecks?.length || this.wreckage?.mesh.visible) {
+      this.wreckage?.sync(state.wrecks ?? [], state.ticks, (x, y) => this.groundWorld(x, y), this.weatherBlend.rainIntensity);
+    }
     this.updateDamagedTrees(state);
     this.zoneKey = '';
     this.drawZones(state);
+    this.weatherBlend = new WeatherBlend();
+    this.scatter.set(0, 0, 0);
+    this.ambientLife = new AmbientLife(data, this.buildingViews, (x, y) => this.groundWorld(x, y));
+    this.weatherGroup.add(this.ambientLife.mesh);
     this.effectTime = 0;
     this.stateFxTick = -1;
   }
@@ -716,7 +733,7 @@ export class BattleRenderer3D implements RendererPort {
       const groundY = this.groundHeight(center.x, center.y);
       const geometry = buildingRubbleGeometry(building, seed, width, depth,
         (dx, dz) => this.groundHeight(center.x + dx / WORLD_UNITS_PER_PIXEL, center.y + dz / WORLD_UNITS_PER_PIXEL) - groundY);
-      const rubble = new THREE.Mesh(geometry, this.fortificationMaterial);
+      const rubble = new THREE.Mesh(geometry, this.soilMaterial);
       rubble.name = 'building-rubble'; rubble.castShadow = true; rubble.receiveShadow = true; root.add(rubble); return;
     }
     root.userData.buildingCenter = center;
@@ -724,7 +741,9 @@ export class BattleRenderer3D implements RendererPort {
     const variant = Math.floor(rngRange(style, 0, 4));
     const tint = (color: number, amount: number) => new THREE.Color(color).multiplyScalar(amount).getHex();
     const masonry = damagedBuildingColor(building.kind === 'hospital' ? 0xb5ac91 : building.kind === 'barn' ? 0x947b5e : this.region.wall, damageStage);
-    box(width * .94, height, depth * .94, 0, height / 2, 0, tint(masonry, rngRange(style, .9, 1.1))).userData.surface = 'plaster';
+    const exposed = damageStage >= 3 && building.kind !== 'church' && building.kind !== 'castle';
+    const shellHeight = exposed ? height - floorHeight * .56 : height;
+    box(width * .94, shellHeight, depth * .94, 0, shellHeight / 2, 0, tint(masonry, rngRange(style, .9, 1.1))).userData.surface = 'plaster';
     for (let floor = 0; floor < architecture.floors; floor++) {
       const base = floor * floorHeight;
       if (floor > 0) box(width * .98, .055, depth * .98, 0, base, 0, 0x827b66);
@@ -744,7 +763,35 @@ export class BattleRenderer3D implements RendererPort {
     const snowRoof = (color: number): number => new THREE.Color(color).lerp(new THREE.Color(seasonPalette(this.season).snow), seasonPalette(this.season).snowCover).getHex();
     const roofColor = snowRoof(damagedBuildingColor(building.kind === 'church' ? 0x62666c : tint(this.region.roof, rngRange(style, .82, 1.16)), damageStage));
     let chimneyBase = height;
-    if (architecture.roofStyle === 'pitched') {
+    if (exposed) {
+      // A recessed, soot-darkened upper room and broken beams share the shell draw.
+      const gap = height - shellHeight;
+      box(width * .9, .025, depth * .9, 0, shellHeight, 0, 0x28231e);
+      for (const side of [-1, 1]) {
+        box(width * .94, gap, .075, 0, height - gap / 2, side * depth * .45, masonry);
+        box(.075, gap, depth * .9, side * width * .45, height - gap / 2, 0, masonry);
+      }
+      const ruins = deriveRng(seed ^ building.id, 0x52414654);
+      const side = building.id % 2 ? -1 : 1;
+      box(.065, gap * .68, depth * .88, .12 * width * side, shellHeight + gap * .34, 0, 0x695745);
+      for (let i = 0; i < 8; i++) {
+        const x = (i - 3.5) * width / 8 * side;
+        const intact = i < (damageStage === 3 ? 3 : 1);
+        const length = intact ? depth : depth * rngRange(ruins, .12, .58);
+        const tilt = intact ? 0 : rngRange(ruins, -.43, -.1);
+        const beam = box(.055, .075, length, x, height + length * Math.sin(tilt) / 2, (depth - length) * .49, 0x55402d);
+        beam.rotation.x = tilt;
+        const cover = intact ? depth : length * rngRange(ruins, .2, .65);
+        const panel = box(width / 8, .08, cover, x, height + .07 + cover * Math.sin(tilt) / 2, (depth - cover) * .49, roofColor);
+        panel.rotation.x = tilt;
+        panel.userData.surface = 'tile';
+        if (!intact) {
+          const fragment = box(.14, .065, depth * rngRange(ruins, .12, .32), x,
+            shellHeight + .075, depth * rngRange(ruins, -.33, .14), i % 2 ? 0x584331 : 0x796a58);
+          fragment.rotation.set(.1, rngRange(ruins, -1, 1), .18);
+        }
+      }
+    } else if (architecture.roofStyle === 'pitched') {
       const rise = Math.min(this.country === 'germany' ? 1 : .85, Math.min(width, depth) * (this.country === 'italy' ? .22 : .3 + variant * .035));
       chimneyBase += rise * .64;
       if (variant === 2 && building.kind !== 'church' && building.kind !== 'barn') {
@@ -785,9 +832,9 @@ export class BattleRenderer3D implements RendererPort {
         box(width * .95, .055, .035, 0, floorHeight * .9, side * depth * .48, 0x5a4b3e);
         for (const fraction of [-.4, 0, .4]) box(.045, height, .035, width * fraction, height / 2, side * depth * .48, 0x5a4b3e);
       }
-    } else if (this.country === 'netherlands' && architecture.roofStyle === 'pitched') {
+    } else if (!exposed && this.country === 'netherlands' && architecture.roofStyle === 'pitched') {
       for (let step = 0; step < 3; step++) box(width * (.65 - step * .17), .13, .09, 0, height + .1 + step * .13, depth * .49, masonry);
-    } else if (this.country === 'italy' && architecture.roofStyle === 'pitched') {
+    } else if (!exposed && this.country === 'italy' && architecture.roofStyle === 'pitched') {
       box(width > depth ? width : .06, .055, width > depth ? .06 : depth, 0, height + Math.min(.75, Math.min(width, depth) * 1.04 * .35), 0, snowRoof(0xc08152));
     } else if (this.country === 'belgium') {
       for (const side of [-1, 1]) for (const level of [.3, .65]) box(width * .95, .035, .025, 0, height * level, side * depth * .48, 0xb7a98c);
@@ -797,12 +844,13 @@ export class BattleRenderer3D implements RendererPort {
         box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
       }
     }
-    if (building.kind !== 'church' && building.kind !== 'castle') {
+    if (!exposed && building.kind !== 'church' && building.kind !== 'castle') {
       const top = chimneyBase + .38, x = width * .22, z = depth * .18;
       box(.18, top - height, .2, x, (height + top) / 2, z, damagedBuildingColor(0x895a44, damageStage));
       box(.24, .055, .26, x, top, z, snowRoof(0xa69379));
       box(.13, .012, .15, x, top + .03, z, 0x332c27);
       if (damageStage === 0) {
+        if (building.kind === 'house' || building.kind === 'hospital') root.userData.chimney = new THREE.Vector3(x, top + .13, z);
         // Regionally colored chimney pots and sill courses share the building batch.
         const clay = this.country === 'italy' || this.country === 'france' ? 0xb16441 : this.region.roof;
         for (const side of [-1, 1]) {
@@ -827,7 +875,7 @@ export class BattleRenderer3D implements RendererPort {
         spire.position.set(width * .28, height + 1.08, depth * .28); spire.rotation.y = Math.PI / 4; spire.castShadow = true; root.add(spire);
       }
     }
-    if (damageStage > 0) root.add(buildingDamage(building, width, depth, height, architecture.roofStyle === 'pitched', (color) => this.material(color)));
+    if (damageStage > 0) root.add(buildingDamage(building, width, depth, height, architecture.roofStyle === 'pitched', (color) => this.material(color), exposed));
     this.batchBuilding(root);
   }
 
@@ -1472,14 +1520,20 @@ export class BattleRenderer3D implements RendererPort {
     this.isNight = night;
     const weatherMotion = this.prefs.weatherEffects && !this.prefs.reducedMotion;
     const flash = weatherMotion && weather === 'heavyRain' ? stormFlash(tick) : 0;
-    this.lighting.update(time, weather, flash);
+    const weatherDef = this.weatherBlend;
+    weatherDef.update(weather, dt, this.effectTime, weatherMotion);
+    this.lighting.update(time, weather, flash * weatherDef.rainIntensity, weatherDef);
     const palette = seasonPalette(this.season);
     (this.scene.background as THREE.Color).set(0x151b24).lerp(this.weatherColor.set(palette.sky), time.daylight);
     // Continuous tint avoids a visible color jump as either body crosses the horizon.
     this.fieldMaterial.color.set(this.fieldMaterial.map ? 0xffffff : seasonGroundColor(this.season));
     this.fieldMaterial.color.lerp(this.weatherColor.set(this.fieldMaterial.map ? 0xd2ddeb : 0x404b47), darkness);
-    const weatherDef = CONFIG.weather[weather];
+
     this.weatherFog.color.set(0x242932).lerp(this.weatherColor.set(0x899086), time.daylight);
+    const wet = weatherDef.rainIntensity;
+    this.soilMaterial.color.setScalar(1 - wet * .36);
+    this.soilMaterial.roughness = 1 - wet * .46;
+    if (this.vehicleTracksView) this.vehicleTracksView.material.opacity = (this.season === 'winter' ? .49 : .34) * (1 - .52 * wet);
     this.weatherFog.density = .0015 + weatherDef.fogIntensity * .018;
     this.fieldMaterial.roughness = .98 - weatherDef.rainIntensity * .48;
     if (this.wetRoads) {
@@ -1488,15 +1542,19 @@ export class BattleRenderer3D implements RendererPort {
       this.puddleRain.set(this.effectTime, this.prefs.reducedMotion || !this.prefs.particles ? 0 : 1);
     }
     this.scene.fog = this.prefs.weatherEffects ? this.weatherFog : null;
-    this.cloudDrift.set(weatherMotion ? this.effectTime * .31 : 0, weatherMotion ? .18 * time.daylight * (1 - weatherDef.fogIntensity) : 0);
-    this.groundLights.mist.value = this.prefs.weatherEffects ? time.dawnMist * .05 * (1 - weatherDef.rainIntensity) : 0;
+    this.cloudDrift.set(-weatherDef.drift, weatherMotion ? (.2 + .08 * weatherDef.rainIntensity) * time.daylight * (1 - weatherDef.fogIntensity) : 0);
+    this.groundLights.mist.value = this.prefs.weatherEffects ? (time.dawnMist * .07 + weatherDef.fogIntensity * .045) * (1 - weatherDef.rainIntensity) : 0;
     if (this.headlightBeamMaterial) {
       this.headlightBeamMaterial.opacity = (.24 + .28 * darkness) * (1 - .34 * weatherDef.fogIntensity);
     }
     const budget = this.prefs.graphics === 'auto' ? this.resolution.scale : this.prefs.graphics === 'low' ? .5 : 1;
     this.precipitation?.update(this.effectTime, weatherMotion ? weatherDef.rainIntensity : 0,
       weatherMotion ? weatherDef.snowIntensity ?? 0 : 0, budget);
-    this.breeze.set(this.effectTime, weatherMotion && this.prefs.graphics !== 'low' && !night ? 1 : 0);
+    const lively = weatherMotion && this.prefs.graphics !== 'low';
+    this.breeze.set(this.effectTime, lively && !night ? weatherDef.gust : 0);
+    this.scatter.z = lively ? Math.max(0, this.scatter.z - dt * .42) : 0;
+    const detail = lively && this.prefs.particles ? budget * Math.min(1, .55 + .25 * this.camera.zoom) : 0;
+    this.ambientLife?.update(this.effectTime, weatherDef, time, detail);
     if (weatherMotion) this.water.x += dt * weatherDef.riverFlowMult;
     this.water.y = time.daylight;
     this.water.z = time.twilight;
@@ -1514,7 +1572,7 @@ export class BattleRenderer3D implements RendererPort {
     for (const event of events) {
       if (event.type === 'buildingDestroyed' || (event.type === 'unitDied' &&
         (event.role === 'vehicle' || event.role === 'troop_transport' || event.role === 'gun_truck'))) {
-        this.aftermath.start(...this.groundWorld(event.pos.x, event.pos.y));
+        this.aftermath.start(...this.groundWorld(event.pos.x, event.pos.y), event.type === 'buildingDestroyed' ? 78 : 36);
       }
       if (event.type === 'treeHit') {
         this.treeSplinters(event, state.seed);
@@ -1554,6 +1612,11 @@ export class BattleRenderer3D implements RendererPort {
       const previous = this.buildingViews.get(id);
       if (previous?.userData.damageStage === buildingDamageStage(building)) continue;
       if (previous) { this.buildingsGroup.remove(previous); this.clearGroup(previous, true); }
+      if (buildingDamageStage(building) === 4 && previous) {
+        const { x, y, z } = previous.position;
+        this.aftermath.start(x, y + buildingArchitecture(building).floors * FLOOR_HEIGHT * WORLD_UNITS_PER_PIXEL, z, 48);
+      }
+      this.ambientLife?.stopChimney(id);
       this.building(building, state.seed);
     }
   }
@@ -1648,6 +1711,9 @@ export class BattleRenderer3D implements RendererPort {
       this.blastClouds?.start(x, y, z, outer);
       this.groundLights.flash(x, z, outer * 2 + .65);
       this.foliageWind.blast.set(x, z, outer + .7, 1);
+      const phase = this.breeze.x * .16;
+      const dx = 14 * Math.sin(phase) + 1 - x, dz = 9 * Math.cos(phase) - z;
+      if (this.breeze.y && this.scatter.z <= 0 && Math.hypot(dx, dz) < outer + 5) this.scatter.set(dx, dz, 1);
     }
     // Feather a hot core into a thin dust front instead of an opaque disc.
     const geometry = new THREE.RingGeometry(.01, outer, 40, 8);
@@ -1791,7 +1857,7 @@ export class BattleRenderer3D implements RendererPort {
       const land = (dx: number, dz: number) => onLand(mark.pos.x + dx / WORLD_UNITS_PER_PIXEL, mark.pos.y + dz / WORLD_UNITS_PER_PIXEL);
       const geometry = groundImpactGeometry(mark.kind, state.seed ^ mark.id,
         (dx, dz) => this.groundHeight(mark.pos.x + dx / WORLD_UNITS_PER_PIXEL, mark.pos.y + dz / WORLD_UNITS_PER_PIXEL) - y, land);
-      const mesh = new THREE.Mesh(geometry, this.fortificationMaterial);
+      const mesh = new THREE.Mesh(geometry, this.soilMaterial);
       mesh.name = `ground-impact-${mark.kind}`; mesh.userData.impactId = mark.id;
       mesh.position.set(x, y + (mark.id % 1024) * .00001, z); mesh.castShadow = true; mesh.receiveShadow = true;
       const root = new THREE.Group(); root.name = 'persistent-ground-damage';
@@ -1817,11 +1883,13 @@ export class BattleRenderer3D implements RendererPort {
     if (this.vehicleTracksKey === key) return;
     this.vehicleTracksKey = key;
     if (!tracks.length) {
-      if (this.vehicleTracksView) { this.groundImpactGroup.remove(this.vehicleTracksView); this.vehicleTracksView.geometry.dispose(); this.vehicleTracksView = null; }
+      if (this.vehicleTracksView) { this.groundImpactGroup.remove(this.vehicleTracksView); this.vehicleTracksView.geometry.dispose(); this.vehicleTracksView.material.dispose(); this.vehicleTracksView = null; }
       return;
     }
     if (!this.vehicleTracksView) {
-      const treads = this.season === 'winter' ? this.basicMaterial(0x4a6177, .49) : this.basicMaterial(0x382d21, .34);
+      const winter = this.season === 'winter';
+      const treads = new THREE.MeshBasicMaterial({ color: winter ? 0x4a6177 : 0x382d21, opacity: winter ? .49 : .34,
+        transparent: true, depthWrite: false, side: THREE.DoubleSide });
       this.vehicleTracksView = new THREE.Mesh(new VehicleTrackGeometry(), treads);
       this.vehicleTracksView.frustumCulled = false;
       this.vehicleTracksView.name = 'persistent-vehicle-tracks'; (this.vehicleTracksView.material as THREE.Material).side = THREE.DoubleSide;
@@ -2132,6 +2200,9 @@ export class BattleRenderer3D implements RendererPort {
     this.effectGroup.visible = this.prefs.particles;
     this.updateGroundImpacts(state);
     this.updateVehicleTracks(state);
+    if (state.wrecks?.length || this.wreckage?.mesh.visible) {
+      this.wreckage?.sync(state.wrecks ?? [], state.ticks, (x, y) => this.groundWorld(x, y), this.weatherBlend.rainIntensity);
+    }
     const sky = celestialAtTick(state.ticks + alpha, state.dayNightStartTick);
     this.updateWeather(state.weather, sky, dt, state.ticks + alpha);
     this.updateUnits(state, alpha, selection, dt);
@@ -2287,10 +2358,9 @@ export class BattleRenderer3D implements RendererPort {
     }
     this.unitBatches.sync(this.unitGroup);
     this.foliageWind.time.value = this.effectTime;
-    const weather = CONFIG.weather[state.weather];
-    const gust = 1 + .38 * Math.sin(this.effectTime * .83) + .22 * Math.sin(this.effectTime * .31);
+    const weather = this.weatherBlend;
     this.foliageWind.strength.value = this.prefs.reducedMotion || !this.prefs.weatherEffects ? 0
-      : (.023 + Math.max(weather.rainIntensity, weather.snowIntensity ?? 0) * .044) * gust
+      : (.023 + Math.max(weather.rainIntensity, weather.snowIntensity ?? 0) * .044) * weather.gust
         * (this.prefs.graphics === 'auto' ? this.resolution.scale : 1);
     this.camera.updateMatrixWorld();
     const particles = this.prefs.particles && !this.prefs.reducedMotion;
@@ -2308,7 +2378,7 @@ export class BattleRenderer3D implements RendererPort {
       this.groundLights.add(x, z, fire.radius * WORLD_UNITS_PER_PIXEL, .12 + .5 * sky.darkness);
     }
     this.groundLights.animate(dt, particles);
-    this.aftermath.update(dt, particles, budget, this.groundLights);
+    this.aftermath.update(dt, particles, budget, this.groundLights, weather.rainIntensity);
     this.blastClouds?.update(dt, particles);
     this.movementEffects.update(state, this.unitViews, this.camera, dt, particles, budget, this.foliageWind);
     this.zoneGroup.visible = this.overlayGroup.visible = !this.cleanView;

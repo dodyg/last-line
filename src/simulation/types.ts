@@ -1,4 +1,4 @@
-import type { VehicleTrack } from './battle-wear';
+import type { VehicleTrack, Wreck } from './battle-wear';
 /** Shared simulation types. Plain data only - JSON-serializable except terrain, which is regenerated from the seed. */
 
 export interface Vec2 {
@@ -664,6 +664,7 @@ export interface SimSnapshot {
   strikes: Strike[];
   groundImpacts?: GroundImpact[];
   vehicleTracks?: VehicleTrack[];
+  wrecks?: Wreck[];
   treeDamage?: TreeDamage[];
   demolishedFenceCells?: number[];
   sandbags: Sandbag[];
@@ -750,6 +751,7 @@ export interface SimState {
   strikes: Strike[];
   groundImpacts?: GroundImpact[];
   vehicleTracks?: VehicleTrack[];
+  wrecks?: Wreck[];
   treeDamage?: TreeDamage[];
   demolishedFenceCells?: number[];
   sandbags: Sandbag[];

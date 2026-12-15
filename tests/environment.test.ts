@@ -1,3 +1,4 @@
+import { Wreckage } from '../src/render/app/wreckage';
 import { bridgeTraversal } from '../src/simulation/bridges';
 import type { BridgePosition } from '../src/simulation/types';
 import { createHash } from 'node:crypto';
@@ -109,6 +110,45 @@ describe('battle wear', () => {
     return { sim, unit };
   };
   const dry = { river: null, bridges: [], rapids: [], mud: [] };
+
+  it('preserves bounded wreck history through saves and ignores escaped units', () => {
+    const { sim, unit } = fixture();
+    const kill = (escaped: boolean) => sim['killUnit'](unit, null, escaped);
+    kill(true);
+    expect(sim.state.wrecks).toEqual([]);
+    unit.dead = false;
+    kill(false);
+    kill(false);
+    expect(sim.state.wrecks).toHaveLength(1);
+    const snapshot = sim.snapshot();
+    const saved = validateSnapshot(snapshot);
+    if ('error' in saved) throw new Error(saved.error);
+    expect(Simulation.fromSnapshot(saved.snap).state.wrecks).toEqual(sim.state.wrecks);
+    snapshot.wrecks![0]!.yaw = Infinity;
+    expect(validateSnapshot(snapshot)).toHaveProperty('error');
+    snapshot.wrecks = Array(25).fill(sim.state.wrecks![0]);
+    expect(validateSnapshot(snapshot)).toHaveProperty('error');
+    delete snapshot.wrecks;
+    expect(validateSnapshot(snapshot)).toMatchObject({ snap: { wrecks: [] } });
+  });
+
+  it('cools wreckage without rebuilding the batch and extinguishes wet fires early', () => {
+    const wreckage = new Wreckage();
+    const history = [{ x: 10, y: 20, yaw: .3, tick: 0 }];
+    wreckage.sync(history, 0, () => [0, 0, 0], 0);
+    expect(wreckage.mesh.count).toBe(16);
+    const red = wreckage.mesh.instanceColor!.getX(1);
+    wreckage.sync(history, CONFIG.tickRate * 25, () => { throw new Error('unexpected rebuild'); }, 0);
+    expect(wreckage.mesh.instanceColor!.getX(1)).toBeLessThan(red);
+    wreckage.mesh.dispose(); wreckage.mesh.geometry.dispose(); wreckage.mesh.material.dispose();
+    const fire = new AftermathSmoke();
+    fire.start(0, 0, 0, 78);
+    fire.update(20, true);
+    expect(fire.mesh.visible).toBe(true);
+    fire.update(10, true, 1, undefined, 1);
+    expect(fire.mesh.visible).toBe(false);
+    fire.mesh.geometry.dispose(); fire.mesh.material.dispose();
+  });
 
   it('records actual vehicle movement without changing random state or IDs, coalesces straight tracks, and ignores teleports', () => {
     const { sim, unit } = fixture(), rng = sim.state.rng.s, nextId = sim.state.nextEntityId;

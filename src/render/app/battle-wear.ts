@@ -79,7 +79,7 @@ export class ScarGeometry extends THREE.BufferGeometry {
 type Ground = (x: number, y: number) => [number, number, number];
 
 /** Twin ribbons drape over the heightfield; gaps retain the ground's own texture. */
-function trackVertices(track: VehicleTrack, ground: Ground): number[] {
+function trackVertices(track: VehicleTrack, ground: Ground, wear: number): number[] {
   const vertices: number[] = [];
   const dx = track.to.x - track.from.x, dy = track.to.y - track.from.y, length = Math.hypot(dx, dy);
   if (length < .01) return vertices;
@@ -88,7 +88,7 @@ function trackVertices(track: VehicleTrack, ground: Ground): number[] {
   for (let step = 0; step < steps; step++) for (const side of [-1, 1]) {
     const corners: number[][] = [];
     for (const [t, edge] of [[step / steps, -1], [(step + .9) / steps, -1], [(step + .9) / steps, 1], [step / steps, 1]]) {
-      const offset = side * 5 + edge! * 1.38;
+      const offset = side * 5 + edge! * (1.38 + .45 * wear);
       const point = ground(track.from.x + dx * t! + nx * offset, track.from.y + dy * t! + ny * offset);
       corners.push([point[0], point[1] + .012, point[2]]);
     }
@@ -101,7 +101,7 @@ function trackVertices(track: VehicleTrack, ground: Ground): number[] {
 export class VehicleTrackGeometry extends THREE.BufferGeometry {
   // Saves allow up to 32 pixels per track, subdivided into four-pixel sections.
   private readonly positions = new THREE.BufferAttribute(new Float32Array(MAX_VEHICLE_TRACKS * 8 * 12 * 3), 3);
-  private readonly cache = new WeakMap<VehicleTrack, { tick: number; vertices: number[] }>();
+  private readonly cache = new WeakMap<VehicleTrack, { tick: number; wear: number; vertices: number[] }>();
 
   constructor() {
     super();
@@ -110,10 +110,15 @@ export class VehicleTrackGeometry extends THREE.BufferGeometry {
 
   sync(tracks: readonly VehicleTrack[], ground: Ground): void {
     let offset = 0;
+    // Repeated passes churn the same patch into a wider rut.
+    const visits = new Map<number, number>();
     for (const track of tracks) {
+      const cell = Math.floor((track.from.x + track.to.x) / 40) + 64 * Math.floor((track.from.y + track.to.y) / 40);
+      const wear = Math.min(3, visits.get(cell) ?? 0);
+      visits.set(cell, wear + 1);
       let cached = this.cache.get(track);
-      if (!cached || cached.tick !== track.tick) {
-        cached = { tick: track.tick, vertices: trackVertices(track, ground) };
+      if (!cached || cached.tick !== track.tick || cached.wear !== wear) {
+        cached = { tick: track.tick, wear, vertices: trackVertices(track, ground, wear) };
         this.cache.set(track, cached);
       }
       this.positions.array.set(cached.vertices, offset);

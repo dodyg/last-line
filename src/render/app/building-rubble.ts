@@ -89,6 +89,11 @@ export function buildingRubbleGeometry(building: Building, seed: number, width: 
     for (let course = 0; course < 5; course++) box(pick(palette), [x, .06 + (course + .5) * h / 5, z], [.22 - course * .008, h / 5 * .94, .24]);
     box(0x292c27, [x, h + .065, z], [.13, .018, .13]);
   }
+  // Burned rafters jut out from under the debris.
+  for (let i = 0; i < 5; i++) {
+    box(i % 2 ? 0x30271f : 0x533e2b, [rand(-.28,.28) * width, .18, rand(-.29,.29) * depth],
+      [.085, .075, span * rand(.39,.72)], [rand(-.35,.35), rand(0,Math.PI), .1]);
+  }
   // Loose bricks, plaster chips and larger fallen slabs spread beyond the walls.
   const count = Math.min(80, Math.round(width * depth * 10) + architecture.floors * 5);
   for (let i = 0; i < count; i++) {

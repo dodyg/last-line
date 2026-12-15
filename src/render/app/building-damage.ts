@@ -15,7 +15,7 @@ export function damagedBuildingColor(color: number, stage: number): number {
 
 /** Cosmetic geometry is owned by this group and disposed when its stage changes. */
 export function buildingDamage(building: Building, width: number, depth: number, height: number, pitched: boolean,
-  material: (color: number) => THREE.Material): THREE.Group {
+  material: (color: number) => THREE.Material, exposed = false): THREE.Group {
   const group = new THREE.Group(), stage = buildingDamageStage(building);
   group.name = 'building-damage'; group.userData.damageStage = stage;
   if (stage === 0 || stage === 5) return group;
@@ -44,7 +44,7 @@ export function buildingDamage(building: Building, width: number, depth: number,
   };
 
   // Deterministic sites retain their positions and grow as the damage worsens.
-  for (let site = 0; site < stage; site++) {
+  for (let site = 0; !exposed && site < stage; site++) {
     const rng = deriveRng(building.id, 0x524f4f46 + site);
     const x = rngRange(rng, -width * .28, width * .28), z = rngRange(rng, -depth * .27, depth * .27);
     const radius = Math.min(width, depth) * (.075 + stage * .035);
