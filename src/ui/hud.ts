@@ -1977,7 +1977,7 @@ export class Hud {
 
       const stanceNames: Record<SoldierStance, string> = { standing: 'Standing', crouching: 'Crouching', prone: 'Prone' };
 
-      const stances = new Set(selectedInfantry.map((unit) => unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing'));
+      const stances = new Set(selectedInfantry.map((unit) => unit.stancePreference ?? unit.stance ?? 'standing'));
 
       const onlyStance = [...stances][0];
 
@@ -1989,7 +1989,7 @@ export class Hud {
 
       this.el.btnStance.setAttribute('aria-label', `Stance: ${stanceLabel}`);
 
-      this.el.btnStance.title = 'Cycle standing, crouching, and prone for selected infantry. Lower stances are harder to hit and move more slowly.';
+      this.el.btnStance.title = 'Cycle the resting stance for selected infantry. Soldiers stand while moving on normal ground and take cover automatically under fire; crawl orders keep them prone.';
 
       const crawlingCount = selectedInfantry.filter((unit) => unit.crawling === true).length;
 

@@ -111,6 +111,8 @@ export interface Unit {
   pinned: boolean;
   /** Infantry posture; omitted by saves written before posture orders existed. */
   stance?: SoldierStance;
+  /** Resting posture chosen at recruitment or by a manual stance order. */
+  stancePreference?: SoldierStance;
   /** Crawl orders keep infantry low and slow while following a movement path. */
   crawling?: boolean;
   /** Automatic low posture on steep ground; the player's posture order is retained. */

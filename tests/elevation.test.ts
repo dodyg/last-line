@@ -94,6 +94,7 @@ describe('elevated terrain', () => {
 
   it('actually crawls uphill and downhill, then restores the manual posture', () => {
     const { sim, unit } = movementFixture();
+    expect(sim.command({ type: 'posture', unitIds: [unit.id], stance: 'crouching', crawling: false }).ok).toBe(true);
     expect(sim.command({ type: 'move', unitId: unit.id, pos: { x: 204, y: 360 } }).ok).toBe(true);
     let crawlingUp = false, highest = 0;
     for (let i = 0; i < 1600 && unit.path.length; i++) {

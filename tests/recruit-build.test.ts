@@ -35,7 +35,7 @@ describe('custom recruitment', () => {
     const soldier = sim.state.units.at(-1)!;
     expect(sim.state.points).toBe(100 - expectedCost);
     expect(sim.weaponOf(soldier)?.name).toBe('M3 Grease Gun');
-    expect(soldier).toMatchObject({ weaponUpgrades: { accuracy: 2, reload: 1, damage: 1 }, stance: 'crouching', fireOrder: 'holdGrenades', upgradeTimer: 0 });
+    expect(soldier).toMatchObject({ weaponUpgrades: { accuracy: 2, reload: 1, damage: 1 }, stance: 'crouching', stancePreference: 'crouching', fireOrder: 'holdGrenades', upgradeTimer: 0 });
     expect(soldier.attributes).toBeDefined();
     const checked = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
     if ('error' in checked) throw new Error(checked.error);

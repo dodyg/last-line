@@ -2949,14 +2949,14 @@ test.describe('Last Line smoke', () => {
     page.on('pageerror', (error) => errors.push(error.message));
     await startRun(page, 2026);
     const fixture = (await getState(page))!;
-    expect(fixture.terrainLayoutVersion).toBe(3);
+    expect(fixture.terrainLayoutVersion).toBe(4);
     const soldier = fixture.units.find((unit) => unit.team === 'friendly')!;
     const home = { ...soldier.pos };
     // A gentle approach leading to a steep face and higher terrace.
     const foothill = { x: 714, y: 366 }, summit = { x: 762, y: 462 };
     soldier.pos = { ...foothill }; soldier.prevPos = { ...foothill };
     soldier.path = []; soldier.moveGoal = null;
-    soldier.stance = 'crouching'; soldier.crawling = false;
+    soldier.stance = 'crouching'; soldier.stancePreference = 'crouching'; soldier.crawling = false;
     fixture.scheduler.prepTicksLeft = 100_000;
     fixture.weather = 'clear';
     fixture.weatherChangeTick = 100_000;

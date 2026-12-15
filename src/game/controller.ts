@@ -1395,7 +1395,7 @@ export class GameController {
     const selected = this.selectedUnits().filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
     if (sim === null || selected.length === 0) return;
     const order = ['standing', 'crouching', 'prone'] as const;
-    const current = selected[0]!.stance ?? 'standing';
+    const current = selected[0]!.stancePreference ?? selected[0]!.stance ?? 'standing';
     const stance = order[(order.indexOf(current) + 1) % order.length]!;
     const result = sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance, crawling: false });
     if (!result.ok) {

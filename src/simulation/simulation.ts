@@ -20,6 +20,7 @@ import { wireContains, wireDistance } from './barbed-wire';
 import { equippedWeaponId, usesBackupRifle } from './loadout';
 import { ARMORY, canIssueWeapon, WEAPON_ISSUE_SECONDS } from '../content/armory';
 import { friendlyRoleCount, recruitBuild, recruitRoleCost } from './recruit-build';
+import { evaluateStance } from './posture';
 import type { RecruitBuild } from './types';
 import { generateSoldierAttributes, soldierAttributeMultiplier, trainSoldierAttributes } from './soldiers';
 import { isTreeKind, TREE_HEALTH, treeCellPosition, treeOnShot } from './tree-damage';
@@ -2270,6 +2271,7 @@ export class Simulation {
     if (prepared.build.weaponId && prepared.build.weaponId !== def.weapon) unit.assignedWeaponId = prepared.build.weaponId;
     unit.weaponUpgrades = { accuracy: 0, reload: 0, damage: 0, ...prepared.build.upgrades };
     unit.stance = prepared.build.stance;
+    unit.stancePreference = prepared.build.stance;
     unit.fireOrder = prepared.build.fireOrder;
     return { ok: true };
   }
@@ -3238,6 +3240,7 @@ export class Simulation {
     if (crawling && selected.some((unit) => unit.pinned)) return { ok: false, reason: 'Pinned soldiers cannot take a crawl order.' };
     for (const unit of selected) {
       unit.stance = crawling ? 'prone' : stance;
+      unit.stancePreference = unit.stance;
       unit.crawling = crawling;
       if (crawling || stance !== 'standing') { unit.movementPace = 'walk'; unit.running = false; }
     }
@@ -4136,6 +4139,7 @@ export class Simulation {
         }
       }
       this.updateMorale(unit, officerNearby);
+      this.updateUnitStance(unit);
 
       unit.reloadTimer = Math.max(0, unit.reloadTimer - 1);
       unit.shotTimer = Math.max(0, unit.shotTimer - 1);
@@ -4224,7 +4228,10 @@ export class Simulation {
       // Movement along path (moving units hold fire; pinned units hold still).
       const sidestep = unit.team === 'friendly' && !this.isCrossing && !isVehicle(this.content, unit) && !crewTuning(unit)
         ? this.orders.autonomy.protection.destination(s, this.orders, unit, target) : undefined;
+      this.updateUnitStance(unit, sidestep !== undefined);
       const moved = this.advanceAlongPath(unit, sidestep);
+      // The step can enter a steep face or finish a route, changing the posture.
+      this.updateUnitStance(unit);
       if (moved && unit.role === 'mortar_team') unit.mortarTimer = sec(CONFIG.enemy.mortarTeam.setupSeconds);
       if (moved) delete unit.roleDuty;
       if (moved) delete unit.ambush;
@@ -4311,6 +4318,15 @@ export class Simulation {
     if (s.units.some((u) => u.dead || u.health <= 0)) {
       s.units = s.units.filter((u) => !u.dead && u.health > 0);
     }
+  }
+
+  private updateUnitStance(unit: Unit, sidestepping = false): void {
+    if (unit.team !== 'friendly' || unit.dead || unit.health <= 0 || unit.crossed || isVehicle(this.content, unit)) return;
+    const moving = unit.path.length > 0 || unit.running === true || sidestepping;
+    const panic = (unit.panicTicks ?? 0) > 0;
+    const underFire = unit.pinned || panic || unit.suppression > 0 || unit.targetId !== null;
+    const heavyPressure = unit.pinned || panic || unit.suppression >= CONFIG.suppression.recoverThreshold;
+    unit.stance = evaluateStance(unit, { moving, underFire, heavyPressure });
   }
 
   private updateMorale(unit: Unit, officerNearby: boolean): void {

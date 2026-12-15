@@ -21,7 +21,7 @@ Click or tap a soldier to select them. A subtle ring at their feet marks selecti
 
 - Open **Tactics** to choose Compact, Line, Column, Wedge or Spread. Green dots preview reachable formation slots. Dashed lines connect order destinations. Soldiers find their own paths around obstacles when each order starts.
 - **Shift + right-click** adds a waypoint. On touchscreens use **+ Waypoint** and tap the field. A plain move replaces the selected soldiers’ remaining route. Click a pending move in the list to relocate it, or × to remove it. A squad waits for its moving members before starting the next waypoint. Queue up to 48 steps across the field.
-- Pick a behavior or posture before a route to apply it immediately on execution, or after a route to apply it on arrival. The behavior choices depend on the selected roles.
+- Pick a behavior or posture before a route to apply it immediately on execution, or after a route to apply it on arrival. The behavior choices depend on the selected roles. Infantry automatically stand while moving on normal ground and take cover when under fire; the chosen posture is their resting stance, and an explicit crawl order still keeps them prone.
 - **Ctrl + 1–9** assigns the selection to a group. Press its number to recall it. Touch users can tap **Assign** and a group number. Assign an empty selection to clear a group.
 - **Set fallback** marks a shared destination for the current selection. **Fall back** sends each selected soldier to their assigned point.
 - During a non-compact group move, soldiers gain 4% movement speed within 52 pixels of a teammate and lose 6% when their nearest teammate is over 105 pixels away. Compact and individual moves keep their usual pace.

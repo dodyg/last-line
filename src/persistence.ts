@@ -419,6 +419,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         }
       }
       if (u.terrainCrawling !== undefined && typeof u.terrainCrawling !== 'boolean') return fail('Corrupt slope traversal posture.');
+      if (u.stancePreference !== undefined && !['standing', 'crouching', 'prone'].includes(u.stancePreference as string)) return fail('Corrupt posture preference.');
       if (u.movementPace !== undefined && u.movementPace !== 'walk' && u.movementPace !== 'run') return fail('Corrupt movement pace.');
       if (u.stamina !== undefined && !boundedNumber(u.stamina, 0, 1)) return fail('Corrupt stamina.');
       if (u.running !== undefined && typeof u.running !== 'boolean') return fail('Corrupt running state.');
