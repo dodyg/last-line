@@ -1,3 +1,4 @@
+import { FieldOrders, layout, type Formation } from './tactics';
 import { sapperMission, resetSapperMission, assignSapperMission, plantSapperCharge, supportDispatch, supportRequest, assignSupport, clearSupport, buildingOrderPhase, transportPhase, finishTransportUnload, smokeAssaultPhase, deploySmokeAssault } from './workflow-states';
 import { inRubble, weatherGroundEffects } from './environment';
 import { roleAbility, updateRoleAbilities } from './role-abilities';
@@ -138,6 +139,7 @@ export function wonByCampaign(state: { mapsCleared: number; runMode?: import('..
  * state.rng so snapshots reproduce outcomes exactly.
  */
 export class Simulation {
+  orders = new FieldOrders();
   readonly content: Content;
   state: SimState;
   /** Pause gate owned by the UI; a paused sim steps nothing and takes no commands. */
@@ -522,6 +524,8 @@ export class Simulation {
    */
   step(): SimEvent[] {
     if (this.paused || this.state.phase !== 'running') return [];
+    if (this.orders.planning) return [];
+    this.orders.advance(this.state, this.applyOrder);
     const carried = this.drainEvents();
     const s = this.state;
     const wasPhase = dayNightAtTick(s.ticks, s.dayNightStartTick).phase;
@@ -928,6 +932,7 @@ export class Simulation {
     s.strikes = [];
     s.groundImpacts = [];
     s.vehicleTracks = [];
+    this.orders = new FieldOrders();
     s.wrecks = [];
     s.treeDamage = [];
     s.demolishedFenceCells = [];
@@ -1303,6 +1308,12 @@ export class Simulation {
   command(cmd: Command): CommandResult {
     if (this.paused) return { ok: false, reason: 'Paused - orders are not accepted while paused.' };
     if (this.state.phase !== 'running') return { ok: false, reason: 'The battle is over.' };
+    return this.orders.issue(cmd, this.applyOrder);
+  }
+
+  private readonly applyOrder = (cmd: Command): CommandResult => this.executeOrder(cmd);
+
+  private executeOrder(cmd: Command): CommandResult {
     switch (cmd.type) {
       case 'callWave': {
         const sched = this.state.scheduler;
@@ -1355,7 +1366,12 @@ export class Simulation {
         return stopped ? { ok: true } : { ok: false, reason: 'Select a patrolling rifleman, scout, sniper, or medic.' };
       }
       case 'moveGroup':
-        return this.commandMoveGroup(cmd.unitIds, cmd.pos);
+        if (cmd.unitIds.length === 1) {
+          const result = this.commandMove(cmd.unitIds[0]!, cmd.pos);
+          if (result.ok && cmd.fast !== undefined) this.executeOrder({ type: 'pace', unitIds: cmd.unitIds, pace: cmd.fast ? 'run' : 'walk' });
+          return result;
+        }
+        return this.commandMoveGroup(cmd.unitIds, cmd.pos, cmd.formation, undefined, cmd.fast);
       case 'recruit':
         return this.commandRecruit(cmd.role, cmd.pos, cmd.build);
       case 'barbedWire':
@@ -1920,10 +1936,20 @@ export class Simulation {
    * it cannot actually reach, so a hedgerow through the middle of the formation
    * costs one soldier its place rather than the entire order.
    */
-  private commandMoveGroup(unitIds: readonly number[], pos: Vec2): CommandResult {
+  previewFormation(unitIds: readonly number[], pos: Vec2, formation: Formation): Vec2[] {
+    const preview: Vec2[] = [];
+    this.commandMoveGroup(unitIds, pos, formation, preview);
+    return preview;
+  }
+
+  private commandMoveGroup(unitIds: readonly number[], pos: Vec2, formation: Formation = 'compact', preview?: Vec2[], fast?: boolean): CommandResult {
     if (!this.inBounds(pos, 4)) return { ok: false, reason: 'Order is outside the battlefield.' };
     const building = this.state.buildings.find((b) => !b.destroyed && containsBuilding(b, pos, this.state.terrain.cell));
-    if (building) return this.commandGarrison(unitIds, building.id, 0);
+    if (building) {
+      if (!preview) return this.commandGarrison(unitIds, building.id, 0);
+      preview.push(pos);
+      return { ok: true };
+    }
     const living = new Set(
       this.state.units.filter((u) => u.team === 'friendly' && u.health > 0 && !u.dead && u.crossed !== true).map((u) => u.id),
     );
@@ -1938,7 +1964,7 @@ export class Simulation {
     // snapped - a spacing finer than the terrain cell, or a corner where slots
     // clamp together - and two soldiers sent to one tile would spend the march
     // shoving each other off it, so duplicates are dropped rather than shared.
-    const snapped = this.formationSlots(pos, selected.length * 2 + 2)
+    const snapped = layout(pos, selected.length, formation).concat(this.formationSlots(pos, selected.length * 2 + 2))
       .map((slot) => nearestOpenCell(this.state.terrain, slot, 3))
       .filter((dest): dest is Vec2 => dest !== null);
     const slots: Vec2[] = [];
@@ -1958,6 +1984,7 @@ export class Simulation {
 
     let moved = 0;
     let refusal: string | null = null;
+    const paced: number[] = [];
     const taken = new Set<number>();
     for (const unit of ordered) {
       if (unit.pinned) {
@@ -1969,6 +1996,7 @@ export class Simulation {
         const dest = slots[i] as Vec2;
         const route = this.findUnitPath(unit, this.buildingExit(unit) ?? unit.pos, dest);
         if (!route.reachable) continue;
+        if (preview) { preview.push(dest); taken.add(i); moved++; break; }
         this.leaveBuilding(unit);
         delete unit.patrol;
         delete unit.clearBuilding;
@@ -1976,6 +2004,7 @@ export class Simulation {
         this.cancelGunfireOrder(unit);
         taken.add(i);
         unit.path = route.waypoints;
+        if (fast !== undefined && canRun(unit)) paced.push(unit.id);
         unit.moveGoal = dest;
         this.cancelSupportRequest(unit);
         this.emit({ type: 'moveOrdered', unitId: unit.id, pos: dest });
@@ -1983,6 +2012,7 @@ export class Simulation {
         break;
       }
     }
+    if (paced.length) this.executeOrder({ type: 'pace', unitIds: paced, pace: fast ? 'run' : 'walk' });
     if (moved === 0) return { ok: false, reason: refusal ?? 'No route to that position.' };
     return { ok: true };
   }
@@ -5532,7 +5562,7 @@ export class Simulation {
     const stanceSpeed = unit.crawling || unit.terrainCrawling ? 0.38 : unit.stance === 'prone' ? 0.55 : unit.stance === 'crouching' ? 0.78 : 1;
     const paceSpeed = unit.running && canRun(unit) ? CONFIG.infantryMovement.runSpeedMult : 1;
     const walkingSpeed = isVehicle(this.content, unit) ? 1 : CONFIG.infantryMovement.walkSpeedMult;
-    return baseSpeed * walkingSpeed * speedFactor * this.terrainEffectsFor(unit).speedMult * specializationSpeed * nightSpeed * weatherSpeed * stanceSpeed * paceSpeed * soldierAttributeMultiplier(unit, 'speed');
+    return baseSpeed * this.orders.speed(unit.id) * walkingSpeed * speedFactor * this.terrainEffectsFor(unit).speedMult * specializationSpeed * nightSpeed * weatherSpeed * stanceSpeed * paceSpeed * soldierAttributeMultiplier(unit, 'speed');
   }
 
   /**

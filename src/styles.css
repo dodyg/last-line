@@ -1018,3 +1018,39 @@ body.clean-view { overflow: hidden; }
   #camera-panel { max-height: min(68dvw, 43dvh); overflow: auto; }
   #camera-toggle { min-height: 2.4rem; }
 }
+
+/* Squad orders stay inside the camera viewport, including compact landscape. */
+#route-layer { position: absolute; inset: 0; pointer-events: none; z-index: 9; font: bold 12px system-ui; }
+#field-orders { position: absolute; z-index: 13; left: .55rem; bottom: .55rem; }
+.plan-strip, .plan-head, #order-panel label, #order-list li { display: flex; gap: .32rem; align-items: center; justify-content: space-between; }
+.plan-strip .hud-button { min-height: 2rem; background: #1b241ef2; }
+#field-orders [aria-pressed=true] { background: var(--accent); color: #17231e; border-color: var(--accent); }
+#order-panel, #order-hint {
+  position: absolute; left: 0; bottom: calc(100% + .3rem); width: min(17.5rem, 86vw);
+  color: var(--ink); background: #19231ef7; padding: .65rem .75rem;
+  border: 1px solid var(--panel-edge); border-top: 2px solid var(--accent);
+  font-size: .8rem; box-shadow: 0 3px 14px #0005;
+}
+#order-panel { max-height: min(58dvh, calc(75vw - 5rem)); overflow: auto; overscroll-behavior: contain; }
+#order-panel strong, #order-summary { color: var(--accent); }
+#order-panel strong { font: 600 .98rem var(--display); }
+#order-panel label, .plan-head { margin-bottom: .25rem; }
+#order-summary { margin-bottom: .4rem; }
+#order-panel button, #order-panel select { min-height: 1.85rem; border: 1px solid var(--panel-edge); border-radius: 3px; background: #2d392f; color: inherit; cursor: pointer; font: inherit; }
+#order-panel button:hover:enabled, #order-panel .assigned { color: var(--accent); border-color: var(--accent); }
+#order-panel button[aria-pressed=true] { background: var(--accent); color: #19231e; }
+#order-panel button:disabled, #order-panel select:disabled { opacity: .55; cursor: default; }
+#order-panel select { width: 62%; }
+#order-panel #order-close { background: transparent; border: 0; min-width: 2rem; font-size: 1.25rem; }
+.plan-actions, #order-groups { display: grid; gap: .2rem; grid-template-columns: 1fr 1fr; margin: .45rem 0; }
+#order-groups { grid-template-columns: repeat(9,1fr); }
+#order-groups button { padding: 0; }
+#order-panel p, #order-list { color: var(--ink-dim); line-height: 1.45; font-size: .74rem; padding: 0; margin: .4rem 0; }
+#order-list li { margin-top: .25rem; }
+#order-list li button:first-child { flex: 1; text-align: left; }
+#order-list li button:last-child { min-width: 2rem; }
+#order-hint { pointer-events: none; }
+@media (max-width: 480px) {
+  .plan-strip .hud-button { padding-inline: .36rem; font-size: .77rem; }
+  #order-panel { max-height: min(45dvh, calc(75vw - 4.5rem)); }
+}

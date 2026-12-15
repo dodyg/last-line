@@ -3018,6 +3018,48 @@ test.describe('Last Line smoke', () => {
     expect(errors).toEqual([]);
   });
 
+  test('tactical pause stages group routes, supports editing and keeps inspection pause separate', async ({ page }) => {
+    await startRun(page);
+    const cards = page.locator('.roster-soldier');
+    await cards.first().click();
+    await cards.nth(1).click({ modifiers: ['Shift'] });
+    const ids = await call<number[]>(page, 'selectionIds');
+    expect(ids.length).toBe(2);
+    await page.keyboard.press('Control+1');
+    await cards.nth(2).click();
+    await page.keyboard.press('1');
+    expect(await call<number[]>(page, 'selectionIds')).toEqual(ids);
+    await page.keyboard.press('p');
+    await expect(page.locator('#order-plan')).toHaveText('Execute');
+    const ticks = (await getState(page))!.ticks;
+    await page.locator('#order-open').click();
+    await page.locator('#order-shape').selectOption('line');
+    await page.locator('#order-set').click();
+    const a = await gamePoint(page, 460, 540), b = await gamePoint(page, 575, 440);
+    await page.mouse.click(a.x, a.y);
+    await page.mouse.move(b.x, b.y);
+    await expect(page.locator('#route-layer circle[r="5"]')).toHaveCount(2);
+    await page.mouse.click(b.x, b.y, { button: 'right' });
+    await page.keyboard.down('Shift');
+    await page.mouse.click(a.x, a.y, { button: 'right' });
+    await page.keyboard.up('Shift');
+    await page.locator('#order-open').click();
+    await expect(page.locator('#order-list li')).toHaveCount(2);
+    await page.locator('#order-list li').last().locator('button').first().click();
+    await page.mouse.click(a.x + 35, a.y);
+    await page.locator('#order-open').click();
+    await page.locator('#order-rule').selectOption('returnFire');
+    await expect(page.locator('#order-list li')).toHaveCount(3);
+    expect((await getState(page))!.ticks).toBe(ticks);
+    await page.locator('#order-plan').click();
+    await expect.poll(async () => (await getState(page))!.ticks).toBeGreaterThan(ticks);
+    await page.locator('#order-open').click();
+    await page.locator('#order-return').click();
+    await expect(page.locator('#order-open')).toHaveText('Tactics');
+    await page.locator('#btn-pause').click();
+    await expect(page.locator('#field-orders')).toBeHidden();
+  });
+
   test('camera tools focus, follow and freeze the field during photos and flyovers', async ({ page }) => {
     await startRun(page);
     await page.locator('.roster-soldier').first().dblclick();

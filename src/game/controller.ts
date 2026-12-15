@@ -183,6 +183,12 @@ export class GameController {
     renderer.frame(idleState, 0, null, [], 0);
   }
 
+  tacticalNotice(text: string): void { this.hud.notice(text, 'info'); }
+
+  get tacticalSim(): Simulation | null {
+    return !this.overlayOpen && this.sim?.state.phase === 'running' && !this.sim.paused ? this.sim : null;
+  }
+
   get isPaused(): boolean { return this.sim?.paused ?? true; }
 
   /** Rebuild durable presentation after WebGL restoration or a view lifecycle reset. */
@@ -709,7 +715,7 @@ export class GameController {
     if (renderer === null) return;
     const state = sim.state;
 
-    if (!sim.paused && state.phase === 'running') {
+    if (!sim.paused && !sim.orders.planning && state.phase === 'running') {
       this.accumulator += Math.min(deltaMs, 250) * this.battleSpeed;
       let steps = 0;
       const collected: SimEvent[] = [];
@@ -737,10 +743,14 @@ export class GameController {
     // here (new run, restored run, or a completed crossing).
     if (this.terrainData === null || this.terrainData.seed !== state.seed) this.reloadBattlefield();
 
+    if (sim.orders.warning) {
+      this.hud.notice(sim.orders.warning, 'warn');
+      sim.orders.warning = '';
+    }
     this.pruneSelection();
     const preview = this.currentPreview();
     this.hud.setPlacementFeedback(preview);
-    renderer.frame(state, this.alpha, preview, this.selectionIds, Math.min(deltaMs, 100) / 1000, this.dragRect());
+    renderer.frame(state, this.alpha, preview, this.selectionIds, sim.orders.planning ? 0 : Math.min(deltaMs, 100) / 1000, this.dragRect());
     this.hud.update(state, this.selectedUnits(), this.mode);
   }
 
@@ -1228,7 +1238,7 @@ export class GameController {
     const sim = this.requireSim();
     if (sim === null || unitIds.length === 0) return false;
     if (unitIds.length === 1) return this.orderMove(unitIds[0] as number, pos);
-    const result = sim.command({ type: 'moveGroup', unitIds: [...unitIds], pos });
+    const result = sim.command({ type: 'moveGroup', unitIds: [...unitIds], pos, formation: sim.orders.formation });
     if (!result.ok) {
       if (result.reason) this.hud.notice(result.reason, 'error');
       return false;
@@ -1842,7 +1852,7 @@ export class GameController {
   }
 
   /** Right-click walks the selection; a double right-click orders a run. */
-  pointerRight(worldX: number, worldY: number, run = false): void {
+  pointerRight(worldX: number, worldY: number, run = false, append = false): void {
     this.pointerPos = { x: worldX, y: worldY };
     this.cancelDrag();
     if (this.mode.kind !== 'none') {
@@ -1853,6 +1863,14 @@ export class GameController {
     if (targets.length > 0) {
       this.terrainInspectMode = false;
       this.hud.showTerrainTooltip(null);
+      const sim = this.requireSim();
+      if (!sim) return;
+      if (append || sim.orders.planning) {
+        const result = sim.command({ type: 'moveGroup', unitIds: targets.map(u => u.id), pos: { x: worldX, y: worldY },
+          formation: sim.orders.formation, append, fast: run || undefined });
+        if (!result.ok && result.reason) this.hud.notice(result.reason, 'warn');
+        return;
+      }
       const previousPaths = targets.map((unit) => unit.path);
       if (this.orderMoveGroup(targets.map((u) => u.id), { x: worldX, y: worldY })) {
         const infantry = targets.filter((unit, index) => unit.path !== previousPaths[index]

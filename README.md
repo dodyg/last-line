@@ -15,6 +15,17 @@ March every survivor through the north exit after completing a sector. Leaving e
 
 Click or tap a soldier to select them. A subtle ring at their feet marks selection; hover for their name, role, health, and pinned status. Full identification stays in the squad roster and selected-unit panel. Right-click a destination to walk, or double right-click to run. Shift-click adds or removes soldiers from the selection. **Cancel** or Escape cancels targeting. Restart asks for confirmation before replacing the current run.
 
+**Plan (P)** freezes the clock for squad orders. Select one squad, give it a route, then repeat with another. **Execute** or P releases their first orders on the same simulation tick. **Discard** restores the earlier queue. Space still opens the inspection pause menu. Resume live play before recruiting, buying supplies or using support.
+
+- Open **Tactics** to choose Compact, Line, Column, Wedge or Spread. Green dots preview reachable formation slots. Dashed lines connect order destinations. Soldiers find their own paths around obstacles when each order starts.
+- **Shift + right-click** adds a waypoint. On touchscreens use **+ Waypoint** and tap the field. A plain move replaces the selected soldiers’ remaining route. Click a pending move in the list to relocate it, or × to remove it. A squad waits for its moving members before starting the next waypoint. Queue up to 48 steps across the field.
+- Pick a behavior or posture before a route to apply it immediately on execution, or after a route to apply it on arrival. The behavior choices depend on the selected roles.
+- **Ctrl + 1–9** assigns the selection to a group. Press its number to recall it. Touch users can tap **Assign** and a group number. Assign an empty selection to clear a group.
+- **Set fallback** marks a shared destination for the current selection. **Fall back** sends each selected soldier to their assigned point.
+- During a non-compact group move, soldiers gain 4% movement speed within 52 pixels of a teammate and lose 6% when their nearest teammate is over 105 pixels away. Compact and individual moves keep their usual pace.
+
+Plans, pending steps, cohesion groups, control groups and fallback markers are local to the current sector and session. Save/Continue preserves active movement through the existing unit path system.
+
 Each soldier has persistent attributes, visible under **Attributes** in the selected-unit panel: strength improves stamina recovery, agility improves reload speed, speed affects movement, stealth reduces detection range while concealed, marksmanship modifies role aim skill, endurance extends running time, and resolve speeds suppression recovery. Ratings use a 1–100 scale with 50 as average; recruits start between 25 and 75, with each point changing the relevant multiplier by 0.4%. Vehicles keep their equipment stats. Older saves use neutral ratings for soldiers recruited before attributes were added.
 
 Select one soldier and open **Weapon issue** in the Squad panel to inspect and assign equipment. Ten firearms are available across trained roles: M1 Garand, M1 Carbine, M1A1 Thompson, STEN, M3 Grease Gun, unscoped M1903 Springfield, Lee–Enfield No. 4 Mk I, M1918A2 BAR, Bren Mk II, and scoped M1903A4 Springfield. Machine gunners choose BAR or Bren; the scoped Springfield requires a sniper. Medics, heavy-weapon crews, and vehicles retain their specialist equipment. British weapons are optional Allied cross-issue, rather than standard U.S. Army issue.

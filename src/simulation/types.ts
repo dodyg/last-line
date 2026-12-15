@@ -929,7 +929,7 @@ export type Command =
    * destination per soldier, so the formation is resolved against terrain and
    * against who is still standing at the moment the order lands.
    */
-  | { type: 'moveGroup'; unitIds: number[]; pos: Vec2 }
+  | { type: 'moveGroup'; unitIds: number[]; pos: Vec2; formation?: import('./tactics').Formation; append?: boolean; fast?: boolean }
   | { type: 'recruit'; role: FriendlyRole; pos: Vec2; build?: RecruitBuild }
   | { type: 'barbedWire'; pos: Vec2 }
   | { type: 'sandbag'; pos: Vec2 }

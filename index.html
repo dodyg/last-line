@@ -53,6 +53,37 @@
 
             <div id="game" aria-label="European campaign battlefield"></div>
 
+            <div id="route-layer" aria-hidden="true" hidden></div>
+            <div id="field-orders" hidden>
+              <div class="plan-strip">
+                <button id="order-plan" type="button" class="hud-button" title="Freeze time and plan orders (P)">Plan</button>
+                <button id="order-open" type="button" class="hud-button" aria-expanded="false" aria-controls="order-panel">Tactics</button>
+                <button id="order-discard" type="button" class="hud-button" hidden>Discard</button>
+              </div>
+              <section id="order-panel" aria-label="Squad tactics" hidden>
+                <div class="plan-head"><strong>Squad tactics</strong><button id="order-close" aria-label="Close tactics">×</button></div>
+                <div id="order-summary"></div>
+                <label>Formation <select id="order-shape">
+                  <option value="compact">Compact</option><option value="line">Line</option><option value="column">Column</option>
+                  <option value="wedge">Wedge</option><option value="spread">Spread</option>
+                </select></label>
+                <label>Behavior <select id="order-rule">
+                  <option value="">Choose order</option><option value="auto">Automatic</option><option value="returnFire">Return fire</option>
+                  <option value="stopBreakthrough">Stop breakthroughs</option><option value="antiArmor">Prioritize vehicles</option>
+                  <option value="holdGrenades">Hold grenades</option><option value="seekGunfire">Seek gunfire</option>
+                </select></label>
+                <div class="plan-actions">
+                  <button id="order-move">Move</button><button id="order-add">+ Waypoint</button>
+                  <button id="order-set">Set fallback</button><button id="order-return">Fall back</button>
+                </div>
+                <div class="plan-head"><span>Groups</span><button id="order-assign" aria-pressed="false">Assign</button></div>
+                <div id="order-groups"></div>
+                <p>Ctrl + 1–9 assigns a group. Press its number to recall. Shift + right-click adds a waypoint.</p>
+                <strong>Orders</strong>
+                <ol id="order-list"></ol>
+              </section>
+              <span id="order-hint" role="status" hidden></span>
+            </div>
             <div id="camera-tools">
               <button id="camera-toggle" type="button" class="hud-button" aria-expanded="false" aria-controls="camera-panel" title="Camera settings">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 7h5l2-3h6l2 3h5v13H2Z"/><circle cx="12" cy="13" r="4"/></svg>
@@ -559,7 +590,8 @@
 
               <ul>
 
-                <li>While paused you can inspect the squad, but gameplay commands are rejected.</li>
+                <li>Space pauses for inspection. Use Plan (P) to freeze time and stage squad orders. Execute starts all squads together. Discard restores the previous queue. Squad plans, groups and fallback points last for this session in the current sector.</li>
+                <li>Open Tactics to choose a formation or behavior. Shift + right-click adds a waypoint. Click an order to relocate it or × to remove it. Ctrl + 1–9 assigns your selection and 1–9 recalls it. Non-compact formations move 4% faster with a teammate within 52 px and 6% slower when separated by more than 105 px.</li>
 
                 <li>Switching to another tab pauses the run; press Resume when you return.</li>
 

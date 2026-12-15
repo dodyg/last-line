@@ -1,3 +1,4 @@
+import { TacticalControls } from './tactical-controls';
 import { CameraControls } from './camera-controls';
 import { UnitMarkers } from './unit-markers';
 import { BattleRenderer3D } from '../BattleRenderer3D';
@@ -6,6 +7,7 @@ import type { Vec2 } from '../../simulation/types';
 
 /** Browser lifetime: one canvas, one RAF loop, one resize observer and input boundary. */
 export class BattleRuntime {
+  private readonly tactics: TacticalControls;
   readonly cameraTools: CameraControls;
   readonly renderer: BattleRenderer3D;
   private readonly canvas: HTMLCanvasElement;
@@ -40,6 +42,7 @@ export class BattleRuntime {
     const bounds = this.container.getBoundingClientRect();
     this.renderer = new BattleRenderer3D(this.canvas, Math.max(1, bounds.width), Math.max(1, bounds.height));
     this.cameraTools = new CameraControls(this.renderer, controller);
+    this.tactics = new TacticalControls(controller, pos => this.worldToClient(pos));
     this.controller.attachRenderer(this.renderer);
     this.markers = new UnitMarkers(container, controller, (pos, height) => this.worldToClient(pos, height));
     this.installInput();
@@ -67,6 +70,7 @@ export class BattleRuntime {
     else {
       this.controller.frame(delta);
       this.markers.update();
+      this.tactics.update();
     }
     if (!this.cameraTools.exclusive && !this.cameraTools.tracking && !this.cameraBlocked() && this.renderer.getZoom() > 1 && this.controller.prefs.edgeScrolling && this.hoverPoint && this.activePointer === null) {
       const bounds = this.canvas.getBoundingClientRect(), edge = 24;
@@ -172,6 +176,7 @@ export class BattleRuntime {
     const point = this.groundPoint(event);
     if (!point) return;
     event.preventDefault();
+    if (this.tactics.place(point)) return;
     this.controller.unlockAudio();
     this.activePointer = event.pointerId;
     this.activeButton = event.button;
@@ -187,7 +192,7 @@ export class BattleRuntime {
         && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 10;
       this.lastRightPress = moveOrder && !doubleClick
         ? { x: event.clientX, y: event.clientY, time: event.timeStamp, selection } : null;
-      this.controller.pointerRight(destination.x, destination.y, doubleClick);
+      this.controller.pointerRight(destination.x, destination.y, doubleClick, event.shiftKey);
     }
     else this.controller.pointerLeft(point.x, point.y, event.shiftKey, this.renderer.friendlyUnitAt(event.clientX, event.clientY) ?? undefined);
   };
@@ -215,6 +220,7 @@ export class BattleRuntime {
       return;
     }
     const point = this.groundPoint(event);
+    this.tactics.point(point ?? undefined);
     if (point) this.controller.pointerMove(point.x, point.y);
   };
   private onPointerUp = (event: PointerEvent): void => {
@@ -238,7 +244,7 @@ export class BattleRuntime {
   };
   private onPointerCancel = (event: PointerEvent): void => { if (this.activePointer === event.pointerId) this.clearGesture(); };
   private onLostCapture = (event: PointerEvent): void => { if (this.activePointer === event.pointerId) this.clearGesture(); };
-  private onPointerLeave = (): void => { this.hoverPoint = null; this.controller.pointerLeave(); };
+  private onPointerLeave = (): void => { this.hoverPoint = null; this.tactics.point(); this.controller.pointerLeave(); };
   private onBlur = (): void => { this.hoverPoint = null; this.clearGesture(); };
   private clearGesture(): void { this.activePointer = null; this.activeButton = null; this.panDragging = false; this.lastPanPoint = null; this.lastRightPress = null; this.canvas.classList.remove('pan-active'); this.controller.pointerCancel(); }
 
@@ -266,6 +272,7 @@ export class BattleRuntime {
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.clearGesture();
+    this.tactics.destroy();
     this.cameraTools.destroy();
     this.markers.destroy();
     this.renderer.destroy();
