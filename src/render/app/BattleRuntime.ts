@@ -1,3 +1,4 @@
+import { CameraControls } from './camera-controls';
 import { UnitMarkers } from './unit-markers';
 import { BattleRenderer3D } from '../BattleRenderer3D';
 import type { GameController } from '../../game/controller';
@@ -5,6 +6,7 @@ import type { Vec2 } from '../../simulation/types';
 
 /** Browser lifetime: one canvas, one RAF loop, one resize observer and input boundary. */
 export class BattleRuntime {
+  readonly cameraTools: CameraControls;
   readonly renderer: BattleRenderer3D;
   private readonly canvas: HTMLCanvasElement;
   private readonly observer: ResizeObserver | null;
@@ -21,6 +23,7 @@ export class BattleRuntime {
   private hoverPoint: { x: number; y: number } | null = null;
 
   private cameraBlocked(): boolean {
+    if (this.cameraTools.exclusive) return this.cameraTools.touring;
     return document.querySelector('.overlay:not([hidden]):not(.map-review-overlay)') !== null;
   }
 
@@ -36,6 +39,7 @@ export class BattleRuntime {
     this.container.replaceChildren(this.canvas);
     const bounds = this.container.getBoundingClientRect();
     this.renderer = new BattleRenderer3D(this.canvas, Math.max(1, bounds.width), Math.max(1, bounds.height));
+    this.cameraTools = new CameraControls(this.renderer, controller);
     this.controller.attachRenderer(this.renderer);
     this.markers = new UnitMarkers(container, controller, (pos, height) => this.worldToClient(pos, height));
     this.installInput();
@@ -57,9 +61,14 @@ export class BattleRuntime {
     const delta = Math.min(250, elapsed);
     this.lastFrame = time;
     if (!document.hidden) this.renderer.updateFrameTime(elapsed);
-    this.controller.frame(delta);
-    this.markers.update();
-    if (!this.cameraBlocked() && this.renderer.getZoom() > 1 && this.controller.prefs.edgeScrolling && this.hoverPoint && this.activePointer === null) {
+    this.cameraTools.update(delta, this.panDragging);
+    const frozen = this.cameraTools.exclusive && this.controller.battlefieldState;
+    if (frozen) this.renderer.frame(frozen, 1, null, [], 0);
+    else {
+      this.controller.frame(delta);
+      this.markers.update();
+    }
+    if (!this.cameraTools.exclusive && !this.cameraTools.tracking && !this.cameraBlocked() && this.renderer.getZoom() > 1 && this.controller.prefs.edgeScrolling && this.hoverPoint && this.activePointer === null) {
       const bounds = this.canvas.getBoundingClientRect(), edge = 24;
       const x = this.hoverPoint.x - bounds.left, y = this.hoverPoint.y - bounds.top;
       const dx = x < edge ? 1 - x / edge : x > bounds.width - edge ? -(x - bounds.width + edge) / edge : 0;
@@ -126,31 +135,31 @@ export class BattleRuntime {
   private onWheel = (event: WheelEvent): void => {
     if (this.cameraBlocked()) return;
     event.preventDefault();
-    this.applyZoom(this.renderer.getZoom() * Math.exp(-event.deltaY * 0.001 * this.controller.prefs.zoomSensitivity));
+    this.lastRightPress = null;
+    this.cameraTools.zoomBy(Math.exp(-event.deltaY * 0.001 * this.controller.prefs.zoomSensitivity));
   };
   private onZoomKey = (event: KeyboardEvent): void => {
     if (this.cameraBlocked()) return;
     const keys = this.controller.prefs.keys;
     if (event.code === keys.zoomIn) {
       event.preventDefault();
-      this.applyZoom(this.renderer.getZoom() * 1.2);
+      this.cameraTools.zoomBy(1.2, true);
     } else if (event.code === keys.zoomOut) {
       event.preventDefault();
-      this.applyZoom(this.renderer.getZoom() / 1.2);
+      this.cameraTools.zoomBy(1 / 1.2, true);
     } else if (event.code === keys.resetCamera) {
       event.preventDefault();
-      this.renderer.resetCamera();
+      this.cameraTools.reset();
     }
   };
-  private applyZoom(zoom: number): void {
-    this.lastRightPress = null;
-    this.renderer.setZoom(zoom);
-  }
+
   private onPointerDown = (event: PointerEvent): void => {
     if (this.cameraBlocked()) return;
     if (event.button !== 0 && event.button !== 2) return;
     if (event.button === 0) this.lastRightPress = null;
-    if (event.ctrlKey && event.button === 0) {
+    this.cameraTools.stopPan();
+    if (this.cameraTools.exclusive && event.button !== 0) return;
+    if ((event.ctrlKey || this.cameraTools.exclusive) && event.button === 0) {
       event.preventDefault();
       this.activePointer = event.pointerId;
       this.activeButton = event.button;
@@ -196,7 +205,7 @@ export class BattleRuntime {
       if (this.panDragging && this.lastPanPoint !== null) {
         event.preventDefault();
         const rect = this.canvas.getBoundingClientRect();
-        this.renderer.panByScreenPixels((event.clientX - this.lastPanPoint.x) * this.controller.prefs.panSpeed, (event.clientY - this.lastPanPoint.y) * this.controller.prefs.panSpeed, rect.width, rect.height);
+        this.cameraTools.pan((event.clientX - this.lastPanPoint.x) * this.controller.prefs.panSpeed, (event.clientY - this.lastPanPoint.y) * this.controller.prefs.panSpeed, rect.width, rect.height);
         this.lastPanPoint = { x: event.clientX, y: event.clientY };
         return;
       }
@@ -257,6 +266,7 @@ export class BattleRuntime {
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.clearGesture();
+    this.cameraTools.destroy();
     this.markers.destroy();
     this.renderer.destroy();
   }

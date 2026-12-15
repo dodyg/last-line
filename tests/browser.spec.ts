@@ -3018,6 +3018,41 @@ test.describe('Last Line smoke', () => {
     expect(errors).toEqual([]);
   });
 
+  test('camera tools focus, follow and freeze the field during photos and flyovers', async ({ page }) => {
+    await startRun(page);
+    await page.locator('.roster-soldier').first().dblclick();
+    await page.locator('#camera-toggle').click();
+    await expect(page.locator('#camera-scale')).toHaveValue('2.5');
+    await page.locator('#camera-follow').click();
+    await expect(page.locator('#camera-follow')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('#camera-reset').click();
+    await expect(page.locator('#camera-follow')).toHaveAttribute('aria-pressed', 'false');
+    const before = await gamePoint(page, 360, 360);
+    await page.locator('#camera-angle').fill('42');
+    await page.locator('#camera-heading').fill('50');
+    await expect.poll(async () => Math.abs((await gamePoint(page, 360, 360)).y - before.y)).toBeGreaterThan(10);
+    await page.locator('#camera-photo').click();
+    const ticks = (await getState(page))!.ticks;
+    await expect(page.locator('#camera-toggle')).toBeHidden();
+    await page.waitForTimeout(350);
+    expect((await getState(page))!.ticks).toBe(ticks);
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await getState(page))!.ticks).toBeGreaterThan(ticks);
+    await page.locator('#btn-pause').click();
+    await page.locator('#camera-intro').click();
+    await expect(page.locator('#camera-exit')).toHaveText('Skip flyover');
+    await page.locator('#camera-exit').click();
+    await expect(page.locator('#btn-resume')).toBeVisible();
+    await page.locator('#btn-resume').click();
+    await call<void>(page, 'setIntegrity', 1);
+    await call<void>(page, 'spawnEnemyAt', 'vehicle', 900, 700);
+    await call<void>(page, 'step', 3);
+    await page.locator('#camera-outro').click();
+    await expect(page.locator('#camera-exit')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#overlay-results')).toBeVisible();
+  });
+
   test('battlefield zoom works with the wheel and keyboard without on-screen controls', async ({ page }, testInfo) => {
     await startRun(page, 2026);
     const pointDistance = async (): Promise<number> => page.evaluate(() => {

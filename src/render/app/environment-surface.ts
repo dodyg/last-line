@@ -116,6 +116,19 @@ export function drawHabitation(ctx: CanvasRenderingContext2D, data: TerrainData)
         ctx.fillStyle = '#4d6438'; ctx.fillRect(x + 14, y + row, w - 28, 1.5);
       }
       ctx.globalAlpha = 1;
+      // Low garden borders and seasonal rows are painted into the terrain once.
+      ctx.fillStyle = '#6a5238';
+      ctx.fillRect(x + 6, y + 6, w - 12, 1.4);
+      ctx.fillRect(x + 6, y + 6, 1.4, h - 12);
+      for (let u = 7; u < w - 6; u += 9) ctx.fillRect(x + u, y + 5, 2.4, 3.4);
+      for (let u = 14; u < w - 12; u += 5) {
+        for (let v = 12; v < h - 8; v += 7) {
+          ctx.fillStyle = data.season === 'winter' ? '#d6dcd7' : v % 2 ? '#799252' : '#485e38';
+          ctx.beginPath(); ctx.arc(x + u, y + v, 1.85, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = data.season === 'winter' ? '#c9cfc7' : data.season === 'autumn' ? '#d78239' : u % 2 ? '#e1bb65' : '#bd6451';
+        ctx.fillRect(x + u, y + h - 7, 3, 2.5);
+      }
     } else if (lot.use === 'churchyard') {
       for (let row = 16; row < h - 10; row += 14) for (let col = 15; col < w - 10; col += 15) {
         ctx.fillStyle = 'rgba(63,65,48,.3)'; ctx.fillRect(x + col + 1, y + row + 1, 4, 7);

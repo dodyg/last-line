@@ -53,6 +53,26 @@
 
             <div id="game" aria-label="European campaign battlefield"></div>
 
+            <div id="camera-tools">
+              <button id="camera-toggle" type="button" class="hud-button" aria-expanded="false" aria-controls="camera-panel" title="Camera settings">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 7h5l2-3h6l2 3h5v13H2Z"/><circle cx="12" cy="13" r="4"/></svg>
+                Camera
+              </button>
+              <section id="camera-panel" hidden aria-label="Battlefield camera">
+                <div><strong>Field camera</strong><button type="button" id="camera-close" aria-label="Close camera settings">×</button></div>
+                <label>Zoom <input id="camera-scale" type="range" min="1" max="3.5" step=".05" value="1"></label>
+                <label>Tilt <input id="camera-angle" type="range" min="5" max="56" value="16"></label>
+                <label>Rotation <input id="camera-heading" type="range" min="-180" max="180" value="0"></label>
+                <div class="camera-grid">
+                  <button type="button" id="camera-follow" aria-pressed="false" disabled>Follow unit</button>
+                  <button type="button" id="camera-reset">Reset</button>
+                  <button type="button" id="camera-tour">Flyover</button>
+                  <button type="button" id="camera-photo">Photo mode</button>
+                </div>
+                <p>Double-click a squad card to focus. Drag in photo mode to pan. Esc returns to battle.</p>
+              </section>
+            </div>
+            <button id="camera-exit" class="hud-button" hidden type="button">Exit photo</button>
             <div id="combat-alert" role="alert" hidden></div>
             <div id="placement-feedback" role="status" hidden></div>
             <div id="terrain-tooltip" class="terrain-tooltip" role="status" hidden></div>
@@ -413,6 +433,7 @@
 
             <button id="btn-resume" class="menu-button primary">Resume</button>
 
+            <button id="camera-intro" class="menu-button" type="button">Scout battlefield</button>
             <button id="btn-restart" class="menu-button">Restart Run</button>
 
             <button id="btn-settings-pause" class="menu-button">Settings</button>
@@ -439,6 +460,7 @@
 
             <button id="btn-endless" class="menu-button primary" hidden>Continue Endless</button>
 
+            <button id="camera-outro" class="menu-button" type="button">Battlefield flyover</button>
             <button id="btn-results-new" class="menu-button">New Game</button>
 
             <button id="btn-results-menu" class="menu-button">Main Menu</button>
@@ -523,7 +545,7 @@
 
                 <li><strong>Space</strong> pauses/resumes (ignored while typing or a button has focus).</li>
 
-                <li>Use the mouse wheel or the keyboard <strong>+</strong>/<strong>−</strong> keys to zoom the battlefield. Hold <strong>Ctrl</strong> and left-drag to pan while zoomed in. Press <strong>0</strong> to restore the full-field view.</li>
+                <li>Use the mouse wheel or the keyboard <strong>+</strong>/<strong>−</strong> keys to zoom the battlefield. Hold <strong>Ctrl</strong> and left-drag to pan while zoomed in. Press <strong>0</strong> to restore the full-field view. Double-click a squad card to focus the camera. The Camera menu offers tilt, rotation, unit following, a flyover and photo mode. Press Escape to return.</li>
 
                 <li><strong>Esc</strong> cancels recruit/sandbag/trench/bunker/artillery targeting first, then opens the pause menu.</li>
 

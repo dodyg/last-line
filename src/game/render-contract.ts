@@ -1,4 +1,4 @@
-import type { PatrolArea, SimEvent, SimState } from '../simulation/types';
+import type { PatrolArea, SimEvent, SimState, Vec2 } from '../simulation/types';
 import type { TerrainData } from '../simulation/terrain';
 import type { Preferences } from '../persistence';
 
@@ -31,7 +31,7 @@ export interface RendererPort {
   rebuildStatic(state: SimState, terrainData: TerrainData): void;
   handleEvents(state: SimState, events: readonly SimEvent[]): void;
   frame(state: SimState, alpha: number, preview: PreviewInfo | null, selection: readonly number[], dt: number, drag?: DragRect | null): void;
-  shake(magnitude: number, duration: number): void;
+  shake(magnitude: number, duration: number, origin?: Vec2): void;
   getShakeMagnitude(): number;
   destroy(): void;
 }

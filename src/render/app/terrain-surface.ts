@@ -257,13 +257,19 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
       ctx.lineWidth = branch.halfWidth * 2 + 10; ctx.strokeStyle = palette.bank;
       ctx.stroke(polyline(branch.points));
     }
-    ctx.fillStyle = '#496967'; ctx.fill(water);
+    const [shallow, deep] = WATER_COLORS[data.season ?? 'summer'];
+    ctx.fillStyle = shallow; ctx.fill(water);
     for (const branch of data.zones.river.branches ?? []) {
-      ctx.lineWidth = branch.halfWidth * 2; ctx.strokeStyle = '#527472'; ctx.stroke(polyline(branch.points));
+      ctx.lineWidth = branch.halfWidth * 2; ctx.strokeStyle = shallow; ctx.stroke(polyline(branch.points));
     }
-    ctx.fillStyle = 'rgba(44,82,91,.32)'; ctx.fill(polygon(riverOutline(data, .76)));
+    ctx.fillStyle = deep;
+    for (let band = 0; band < 8; band++) {
+      ctx.globalAlpha = .2;
+      ctx.fill(polygon(riverOutline(data, .94 - band * .083)));
+    }
+    ctx.globalAlpha = 1;
     for (const branch of data.zones.river.branches ?? []) {
-      ctx.lineWidth = branch.halfWidth * 1.5; ctx.strokeStyle = '#3c6269'; ctx.stroke(polyline(branch.points));
+      ctx.lineWidth = branch.halfWidth * 1.5; ctx.strokeStyle = deep; ctx.stroke(polyline(branch.points));
     }
     ctx.fillStyle = 'rgba(41,75,87,.16)'; ctx.fill(polygon(riverOutline(data, .42)));
     // Fine ripples and pale rapid streaks follow the real water footprint.
@@ -320,5 +326,65 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
     }
   }
   drawGroundTransitions(ctx, data);
+  if (data.zones.river) finishRiver(ctx, data);
   return canvas;
+}
+
+
+export const WATER_COLORS = {
+  spring: ['#698f7d', '#275669'], summer: ['#7b9b7e', '#215963'],
+  autumn: ['#948961', '#39595c'], winter: ['#9cb3b5', '#405d75'],
+} as const;
+
+function finishRiver(ctx: CanvasRenderingContext2D, data: TerrainData): void {
+  const river = data.zones.river!;
+  const water = polygon(riverOutline(data));
+  const rng = deriveRng(data.seed, 0x42414e4b);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(55,42,27,.38)';
+  ctx.lineWidth = 3;
+  ctx.stroke(water);
+  ctx.save();
+  ctx.clip(water);
+  ctx.strokeStyle = 'rgba(220,236,206,.58)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([3, 5, 7, 12]);
+  ctx.stroke(water);
+  ctx.setLineDash([]);
+  for (const bridge of data.zones.bridges) {
+    ctx.save();
+    ctx.translate(bridge.x, bridge.y);
+    if (bridge.axis === 'vertical') ctx.rotate(Math.PI / 2);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 24; i++) {
+        const distance = rngRange(rng, 0, 14);
+        ctx.fillStyle = 'rgba(222,241,229,.55)';
+        ctx.beginPath();
+        ctx.ellipse(rngRange(rng, -10, 10), side * (bridge.halfWidth + distance), 1.5, .8, 0, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+  if (data.season === 'winter') {
+    ctx.fillStyle = 'rgba(220,237,240,.76)';
+    for (const p of riverOutline(data, .96)) {
+      if (rngRange(rng, 0, 1) > .24) continue;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, rngRange(rng, 3, 13), rngRange(rng, 2, 6), rngRange(rng, 0, Math.PI), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+  // The opaque terrain shader uses the texture's spare alpha channel as a water mask.
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.globalAlpha = .5;
+  ctx.fillStyle = ctx.strokeStyle = '#000';
+  ctx.fill(water);
+  ctx.lineCap = 'round';
+  for (const branch of river.branches ?? []) {
+    ctx.lineWidth = branch.halfWidth * 2;
+    ctx.stroke(polyline(branch.points));
+  }
+  ctx.restore();
 }

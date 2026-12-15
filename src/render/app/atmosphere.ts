@@ -62,7 +62,7 @@ export class GroundLights {
 }
 
 /** Sample light falloff, low mist and cloud cover on the terrain grid. */
-export function applyGroundLighting(material: THREE.MeshStandardMaterial, drift: THREE.Vector2, lights: GroundLights): void {
+export function applyGroundLighting(material: THREE.MeshStandardMaterial, drift: THREE.Vector2, lights: GroundLights, water?: THREE.Vector4): void {
   material.onBeforeCompile = shader => {
     shader.uniforms.cloudDrift = { value: drift };
     shader.uniforms.groundSources = { value: lights.sources };
@@ -93,8 +93,26 @@ export function applyGroundLighting(material: THREE.MeshStandardMaterial, drift:
       outgoingLight += (diffuseColor.rgb + .045) * min(glow, vec3(1.8));
       outgoingLight = mix(outgoingLight, vec3(.53, .58, .65), groundGlow.z);
       #include <opaque_fragment>`);
+    if (water) {
+      shader.uniforms.riverSky = { value: water };
+      shader.fragmentShader = 'uniform vec4 riverSky;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
+        #ifdef USE_MAP
+        if (diffuseColor.a < .999) {
+          float mask = min(1., 2. * (1. - diffuseColor.a));
+          vec2 uvRiver = vMapUv * vec2(40.,30.);
+          float t = riverSky.x;
+          vec2 drift = uvRiver + .24 * sin(uvRiver.yx * vec2(1.7, 2.6) - t * .4);
+          float wave = sin(drift.y * 19. + t * 2.2 + sin(drift.x * 3.7 - t));
+          float crest = smoothstep(.68, 1., wave * sin(drift.x * 8.3 - t * 1.7 + drift.y * 3.9));
+          vec3 skyTint = mix(vec3(.23,.43,.85), vec3(.46,.74,.87), riverSky.y);
+          skyTint = mix(skyTint, vec3(1.,.57,.28), riverSky.z);
+          outgoingLight += skyTint * (.026 + crest * .092) * mask * riverSky.w;
+        }
+        #endif
+        #include <opaque_fragment>`);
+    }
   };
-  material.customProgramCacheKey = () => 'terrain-lighting-v2';
+  material.customProgramCacheKey = () => water ? 'terrain-river-v1' : 'terrain-lighting-v2';
 }
 
 // Feathered edges and a brighter crown without a texture or a postprocessing pass.

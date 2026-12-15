@@ -994,14 +994,14 @@ export class GameController {
         case 'satchelDetonated':
           this.hud.notice(`Satchel charge detonated · ${ev.victims} caught in the blast.`, 'info');
           this.audio.play('explosion');
-          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(6, 0.5);
+          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(6, 0.5, ev.pos);
           break;
         case 'mineTriggered':
           this.hud.notice(ev.animalTriggered ? 'An animal triggered an AP mine.' : ev.victims > 0 ? `Mine struck - ${ev.victims} caught in the blast.` : 'Mine detonated.', ev.animalTriggered ? 'warn' : 'good');
           this.audio.play('explosion');
           // A charge going off under armour should register harder than one under
           // a man, so the shake scales with what the blast caught.
-          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(4 + Math.min(2, ev.victims) * 2, 0.3 + Math.min(2, ev.victims) * 0.1);
+          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(4 + Math.min(2, ev.victims) * 2, 0.3 + Math.min(2, ev.victims) * 0.1, ev.pos);
           break;
         case 'grenadeThrown':
           this.audio.play('ui');
@@ -1085,11 +1085,11 @@ export class GameController {
           break;
         case 'artilleryImpact':
           this.audio.play(ev.delivery === 'airSupport' ? 'airBomb' : 'artillery', (ev.pos.x / CONFIG.field.width) * 2 - 1);
-          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(6, 0.5);
+          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(6, 0.5, ev.pos);
           break;
         case 'explosion':
           this.audio.play('explosion');
-          if (this.prefs.screenShake && !this.prefs.reducedMotion && ev.radius > 40) this.renderer?.shake(3, 0.25);
+          if (this.prefs.screenShake && !this.prefs.reducedMotion && ev.radius > 40) this.renderer?.shake(3, 0.25, ev.pos);
           break;
         case 'shot': {
           if (ev.weapon === 'Flamethrower') {
@@ -1127,7 +1127,7 @@ export class GameController {
         case 'enemyChargeDetonated':
           this.hud.notice('Enemy demolition charge detonated!', 'error');
           this.audio.play('explosion');
-          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(9, .6);
+          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(9, .6, ev.pos);
           this.saveRun();
           break;
         case 'structureDemolished':
@@ -1156,12 +1156,12 @@ export class GameController {
         }
         case 'buildingHit':
           // A single round striking masonry is not news; the destruction notice is.
-          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(2, 0.15);
+          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(2, 0.15, ev.pos);
           break;
         case 'buildingDestroyed':
           this.hud.notice(`${ev.name} has been destroyed - the ground it stood on is open.`, 'warn');
           this.audio.play('explosion');
-          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(9, 0.6);
+          if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(9, 0.6, ev.pos);
           break;
         case 'victory':
           this.endRun(true);

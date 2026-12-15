@@ -1,3 +1,5 @@
+import { villageDetails } from './app/village-details';
+import { UnitMotion } from './app/unit-motion';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingAtlas, finishBuildingPart } from './app/building-surface';
 import { DETAILED_IMPACTS, ScarGeometry, scorchGeometry, VehicleTrackGeometry } from './app/battle-wear';
@@ -17,7 +19,7 @@ import { operationSector, operationTarget, OPERATION_RADIUS } from '../content/o
 import { CONFIG } from '../content/config';
 import { getContent, unitDef } from '../content/validate';
 import { equippedWeaponId, usesBackupRifle } from '../simulation/loadout';
-import { isFoliageKind, isRiverAt, riverHalfWidthAtPoint, riverPathPoints, TERRAIN_KIND, type TerrainData } from '../simulation/terrain';
+import { isFoliageKind, isRiverAt, TERRAIN_KIND, type TerrainData } from '../simulation/terrain';
 import { deriveRng, rngRange } from '../simulation/rng';
 import type { AmbushOrder, Building, GroundImpact, PatrolArea, Season, SimEvent, SimState, Terrain, Unit, Vec2, WeatherKind } from '../simulation/types';
 import { elevationAt } from '../simulation/elevation';
@@ -92,6 +94,7 @@ export class BattleRenderer3D implements RendererPort {
   private readonly unitGroup = new THREE.Group();
   private readonly animalGroup = new THREE.Group();
   private readonly animalViews: THREE.Group[] = [];
+  private readonly motion = new WeakMap<THREE.Group, UnitMotion>();
   private readonly unitBatches = new UnitBatches();
   private readonly weatherGroup = new THREE.Group();
   private readonly stateFxGroup = new THREE.Group();
@@ -119,6 +122,8 @@ export class BattleRenderer3D implements RendererPort {
   private readonly hitRaycaster = new THREE.Raycaster();
   private shakeTime = 0;
   private shakeMag = 0;
+  cleanView = false;
+  private readonly cameraOffset = new THREE.Vector3(0, 38, 10.8);
   private cameraPanX = 0;
   private cameraPanZ = 0;
   private effectTime = 0;
@@ -131,8 +136,8 @@ export class BattleRenderer3D implements RendererPort {
   private stateFxTick = -1;
   private precipitation: Precipitation | null = null;
   private blastClouds: BlastClouds | null = null;
-  private riverFlowLines: THREE.LineSegments | null = null;
-  private riverFlowBase = new Float32Array(0);
+  private readonly breeze = new THREE.Vector2();
+  private readonly water = new THREE.Vector4();
   private readonly lighting: BattleLighting;
   private readonly weatherColor = new THREE.Color();
   private readonly cloudDrift = new THREE.Vector2();
@@ -160,6 +165,7 @@ export class BattleRenderer3D implements RendererPort {
     this.renderer.setClearColor(0x20251b, 1);
     this.camera = createBattleCamera(width, height);
     this.viewportHeight = height;
+    this.positionCamera();
     this.sizeFieldMarkers();
     this.scene.background = new THREE.Color(0x20251b);
     this.lighting = new BattleLighting(this.scene);
@@ -200,7 +206,35 @@ export class BattleRenderer3D implements RendererPort {
     this.lighting.setResolutionScale(scale);
   }
 
-  resetCamera(): void { this.setZoom(1); }
+  resetCamera(): void {
+    this.setOrbit(0, 16);
+    this.setZoom(1);
+  }
+
+  /** Angles in degrees. Keep the original tactical view at the default detent. */
+  setOrbit(heading: number, tilt: number): void {
+    const yaw = THREE.MathUtils.degToRad(heading);
+    const angle = tilt === 16 ? Math.atan2(10.8, 38) : THREE.MathUtils.degToRad(THREE.MathUtils.clamp(tilt, 5, 56));
+    const radius = Math.hypot(38, 10.8), reach = radius * Math.sin(angle);
+    this.cameraOffset.set(Math.sin(yaw) * reach, Math.cos(angle) * radius, Math.cos(yaw) * reach);
+    this.positionCamera();
+  }
+
+  centerOn(pos: Vec2, amount: number): void {
+    const [x, , z] = simulationToWorld(pos.x, pos.y);
+    this.cameraPanX = THREE.MathUtils.lerp(this.cameraPanX, x, amount);
+    this.cameraPanZ = THREE.MathUtils.lerp(this.cameraPanZ, z, amount);
+    this.clampCameraPan();
+    this.positionCamera();
+  }
+
+  private positionCamera(dx = 0, dz = 0): void {
+    this.camera.position.copy(this.cameraOffset);
+    this.camera.position.x += this.cameraPanX + dx;
+    this.camera.position.z += this.cameraPanZ + dz;
+    this.camera.lookAt(this.cameraPanX + dx, 0, this.cameraPanZ + dz);
+    this.camera.updateMatrixWorld();
+  }
 
   private geometry<T extends THREE.BufferGeometry>(geometry: T): T {
     this.sharedGeometries.push(geometry);
@@ -249,7 +283,7 @@ export class BattleRenderer3D implements RendererPort {
     const mesh = new THREE.Mesh(this.geometry(heightfieldGeometry(data?.terrain)), this.fieldMaterial);
     mesh.name = 'battlefield-ground';
     this.fieldMaterial.vertexColors = true;
-    if (data?.terrain.elevation) applyGroundLighting(this.fieldMaterial, this.cloudDrift, this.groundLights);
+    if (data?.terrain.elevation) applyGroundLighting(this.fieldMaterial, this.cloudDrift, this.groundLights, data.zones.river ? this.water : undefined);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.groundMesh = mesh;
@@ -319,8 +353,9 @@ export class BattleRenderer3D implements RendererPort {
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
     const moveRight = -deltaX * (this.camera.right - this.camera.left) / (this.camera.zoom * viewportWidth);
     const moveUp = deltaY * (this.camera.top - this.camera.bottom) / (this.camera.zoom * viewportHeight);
-    this.cameraPanX += right.x * moveRight + up.x * moveUp;
-    this.cameraPanZ += right.z * moveRight + up.z * moveUp;
+    const projected = Math.max(.25, up.x ** 2 + up.z ** 2);
+    this.cameraPanX += right.x * moveRight + up.x * moveUp / projected;
+    this.cameraPanZ += right.z * moveRight + up.z * moveUp / projected;
     this.clampCameraPan();
   }
 
@@ -435,14 +470,14 @@ export class BattleRenderer3D implements RendererPort {
     this.markerLayer.replaceChildren(this.deploymentMarker);
     this.buildingViews.clear();
     this.unitHitTargets.length = 0;
-    this.riverFlowLines = null;
-    this.riverFlowBase = new Float32Array(0);
+
     // Recreate only the ground and terrain-owned geometry. Shared primitives/materials remain cached.
     this.fieldMaterial = this.material(seasonGroundColor(this.season), .98);
     this.sharedMaterials.push(this.fortificationMaterial);
     this.buildGround(data);
     this.drawTerrain(data);
     this.scatterFenceDebris(state);
+    this.propsGroup.add(villageDetails(data, (x, y) => this.groundWorld(x, y), this.breeze));
     this.propsGroup.add(riverDressing(data, (x, y) => this.groundWorld(x, y)));
     this.propsGroup.add(battlefieldDetails(data, (x, y) => this.groundWorld(x, y)));
     this.buildWetRoads(data);
@@ -633,30 +668,7 @@ export class BattleRenderer3D implements RendererPort {
         this.propsGroup.add(mesh);
       }
     }
-    const river = data.zones.river;
-    if (river !== null) {
-      const points = riverPathPoints(river, data.seed, 5).filter((point) => insideField(point.x, point.y));
-      const rng = deriveRng(data.seed, 0x57415452);
-      const count = Math.min(88, points.length);
-      this.riverFlowBase = new Float32Array(count * 5);
-      const positions = new Float32Array(count * 6);
-      for (let i = 0; i < count; i++) {
-        const index = Math.floor(rngRange(rng, 0, Math.max(1, points.length - 1)));
-        const point = points[index]!;
-        const next = points[Math.min(points.length - 1, index + 1)]!;
-        const tangent = new THREE.Vector2(next.x - point.x, next.y - point.y).normalize();
-        const offset = rngRange(rng, -.45, .45) * riverHalfWidthAtPoint(river, data.seed, point.x, point.y);
-        let px = point.x - tangent.y * offset, py = point.y + tangent.x * offset;
-        if (!isRiverAt(data.zones, data.seed, px, py)) { px = point.x; py = point.y; }
-        const [x, , z] = this.groundWorld(px, py);
-        const dirX = tangent.x, dirZ = tangent.y;
-        this.riverFlowBase.set([x, z, dirX, dirZ, rngRange(rng, 0, 3)], i * 5);
-      }
-      const flowGeo = new THREE.BufferGeometry();
-      flowGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
-      this.riverFlowLines = new THREE.LineSegments(flowGeo, new THREE.LineBasicMaterial({ color: 0xb5d5d2, transparent: true, opacity: .42 }));
-      this.terrainGroup.add(this.riverFlowLines);
-    }
+
   }
 
   private buildWetRoads(data: TerrainData): void {
@@ -790,6 +802,15 @@ export class BattleRenderer3D implements RendererPort {
       box(.18, top - height, .2, x, (height + top) / 2, z, damagedBuildingColor(0x895a44, damageStage));
       box(.24, .055, .26, x, top, z, snowRoof(0xa69379));
       box(.13, .012, .15, x, top + .03, z, 0x332c27);
+      if (damageStage === 0) {
+        // Regionally colored chimney pots and sill courses share the building batch.
+        const clay = this.country === 'italy' || this.country === 'france' ? 0xb16441 : this.region.roof;
+        for (const side of [-1, 1]) {
+          box(.067, .105, .075, x + side * .05, top + .08, z, clay);
+          box(.083, .025, .09, x + side * .05, top + .14, z, snowRoof(clay));
+          box(width * .72, .042, .058, 0, floorHeight * .27, side * depth * .49, this.region.shutter);
+        }
+      }
     }
     if (architecture.balcony) {
       const balconyZ = depth / 2 + .22, balconyWidth = width * .76;
@@ -925,7 +946,7 @@ export class BattleRenderer3D implements RendererPort {
     const bodyMat = this.material(isVehicle ? 0x626953 : color);
     if (isVehicle) {
       // Models face local -Z, the same axis used by infantry and path headings.
-      const hull = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.55, .36, unit.role === 'vehicle' ? .9 : unit.role === 'troop_transport' ? 1.45 : 1.05)), bodyMat); hull.position.y = .23; hull.castShadow = true; hull.userData.aimTarget = true; root.add(hull);
+      const hull = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.55, .36, unit.role === 'vehicle' ? .9 : unit.role === 'troop_transport' ? 1.45 : 1.05)), bodyMat); hull.userData.joint = 'chassis'; hull.position.y = .23; hull.castShadow = true; hull.userData.aimTarget = true; root.add(hull);
       if (unit.role === 'vehicle') {
         const turretRoot = new THREE.Group(); turretRoot.name = 'vehicle-turret'; turretRoot.position.y = .48; root.add(turretRoot);
         const turret = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.2, .27, .18, 8)), this.material(0x4b5144)); turret.name = 'tank-turret'; turretRoot.add(turret);
@@ -969,10 +990,21 @@ export class BattleRenderer3D implements RendererPort {
         if (unit.role === 'troop_transport') {
           for (const axle of [-.48, .12, .52]) {
             const wheel = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.13, .13, .1, 8)), this.material(0x252a24));
-            wheel.name = 'transport-wheel'; wheel.rotation.z = Math.PI / 2; wheel.position.set(side * .32, .13, axle); root.add(wheel);
+            wheel.userData.joint = 'wheel:' + side + ':' + axle; wheel.name = 'transport-wheel'; wheel.rotation.z = Math.PI / 2; wheel.position.set(side * .32, .13, axle); root.add(wheel);
           }
         } else {
           const track = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.12, .23, 1.04)), this.material(0x30352f)); track.position.set(side * .31, .12, 0); track.userData.vehicleTrack = true; root.add(track);
+          const ribs = this.cachedGeometry('tread-ribs', () => {
+            const bars = Array.from({ length: 8 }, (_, i) => new THREE.BoxGeometry(.124, .018, .04).translate(0, 0, (i - 3.5) * .12));
+            const merged = mergeGeometries(bars)!;
+            bars.forEach(bar => bar.dispose());
+            return merged;
+          });
+          const tread = new THREE.Mesh(ribs, this.material(0x494b3d));
+          tread.userData.joint = 'tread:' + side;
+          tread.userData.treads = true;
+          tread.position.set(side * .31, .24, 0);
+          root.add(tread);
         }
       }
       const lampZ = unit.role === 'vehicle' ? -.47 : unit.role === 'troop_transport' ? -.75 : -.55;
@@ -1003,8 +1035,8 @@ export class BattleRenderer3D implements RendererPort {
     const prone = stance === 'prone';
     const crouch = stance === 'crouching' ? .75 : stance === 'prone' ? .42 : 1;
     const torso = new THREE.Mesh(this.modelGeometry(new THREE.CapsuleGeometry(.105, .24 * crouch, 3, 5)), bodyMat); torso.position.y = .39 * crouch; torso.castShadow = true; torso.userData.aimTarget = true; root.add(torso);
-    torso.scale.x = 1.3;
-    const head = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.095, 7, 5)), this.material(unit.team === 'friendly' ? 0xb79c73 : 0xb28f70)); head.position.set(0, .63 * crouch, -.025); root.add(head);
+    torso.scale.x = 1.3; torso.userData.joint = 'torso';
+    const head = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.095, 7, 5)), this.material(unit.team === 'friendly' ? 0xb79c73 : 0xb28f70)); head.userData.joint = 'head'; head.position.set(0, .63 * crouch, -.025); root.add(head);
     if (prone) { torso.rotation.x = Math.PI / 2; torso.scale.y = 1.5; torso.position.set(0, .13, .02); head.position.set(0, .14, -.22); }
     const officer = unit.role === 'officer' || unit.role === 'field_officer' || unit.role === 'supply_officer';
     if (!unit.tankCrew && !officer && unit.role !== 'infiltrator') {
@@ -1013,15 +1045,15 @@ export class BattleRenderer3D implements RendererPort {
         new THREE.Vector2(0, 0), new THREE.Vector2(.145, 0), new THREE.Vector2(.14, .02),
         new THREE.Vector2(.115, .025), new THREE.Vector2(.089, .09), new THREE.Vector2(0, .105),
       ], 8)), unit.role === 'medic' ? this.material(0xe5e1c9) : bodyMat);
-      helmet.name = 'helmet';
+      helmet.name = 'helmet'; helmet.userData.joint = 'helmet';
       helmet.position.copy(head.position); helmet.position.y += .018;
       if (unit.role === 'sniper' || unit.role === 'sharpshooter') helmet.scale.set(1.18, .72, 1.18);
       root.add(helmet);
     }
     const limb = this.modelGeometry(new THREE.CapsuleGeometry(.035, .16 * crouch, 2, 4));
     for (const side of [-1, 1]) {
-      const leg = new THREE.Mesh(limb, this.material(0x3d4338)); leg.position.set(side * .065, .16 * crouch, .02); leg.userData.strideSide = side; root.add(leg);
-      const arm = new THREE.Mesh(limb, bodyMat); arm.scale.set(1.48, 1, 1.35);
+      const leg = new THREE.Mesh(limb, this.material(0x3d4338)); leg.position.set(side * .065, .16 * crouch, .02); leg.userData.strideSide = side; leg.userData.joint = 'leg:' + side; root.add(leg);
+      const arm = new THREE.Mesh(limb, bodyMat); arm.userData.armSide = side; arm.userData.joint = 'arm:' + side; arm.scale.set(1.48, 1, 1.35);
       arm.position.set(side * .145, .42 * crouch, -.105); arm.rotation.x = .65; root.add(arm);
       if (prone) { leg.rotation.x = Math.PI / 2; leg.position.set(side * .065, .07, .29); arm.rotation.x = Math.PI / 2; arm.position.set(side * .145, .12, -.2); }
     }
@@ -1170,7 +1202,7 @@ export class BattleRenderer3D implements RendererPort {
     }
   }
 
-  private updateUnits(state: SimState, alpha: number, selection: readonly number[], _dt: number): void {
+  private updateUnits(state: SimState, alpha: number, selection: readonly number[], dt: number): void {
     const unitsById = new Map(state.units.map((unit) => [unit.id, unit]));
     const night = dayNightAtTick(state.ticks, state.dayNightStartTick).night;
     const infantry = state.bunkers.length > 0 || state.mortarPits.length > 0
@@ -1200,8 +1232,10 @@ export class BattleRenderer3D implements RendererPort {
       if (!root) { root = this.makeUnit(unit); this.unitViews.set(unit.id, root); this.unitMarker(unit, root); this.unitGroup.add(root); }
       if (root.userData.weaponId !== equippedWeaponId(unit, getContent()) || root.userData.stance !== (unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing') || root.userData.pinned !== unit.pinned || root.userData.headlightsOn !== (unit.headlightsOn !== false) || root.userData.backupRifle !== usesBackupRifle(unit, getContent())) {
         const facing = root.userData.facing;
+        const previousMotion = this.motion.get(root);
         this.unitGroup.remove(root); this.clearGroup(root, true, false);
         root = this.makeUnit(unit); this.unitViews.set(unit.id, root); this.unitMarker(unit, root); this.unitGroup.add(root);
+        this.motion.set(root, new UnitMotion(root, previousMotion));
         root.userData.facing = facing;
       }
       const visual = this.visualPosition(unit, state, alpha, infantry);
@@ -1255,12 +1289,10 @@ export class BattleRenderer3D implements RendererPort {
       // Ground proxy uses the stable root anchor; selection fallback remains simulation-side.
       const proxy = root.children.find((child) => child.userData.unitId === unit.id);
       if (proxy) this.unitHitTargets.push(proxy);
-      const striding = !vehicle && !unit.pinned && unit.path.length > 0 && Math.hypot(movedX, movedY) > .001 && unit.stance !== 'prone' && !unit.terrainCrawling;
-      const stridePhase = this.effectTime * (unit.running ? 14 : 8) + unit.id;
-      if (striding) root.position.y += Math.sin(stridePhase * 2) * (unit.running ? .03 : .012);
-      if (unit.stance !== 'prone' && !unit.terrainCrawling) for (const child of root.children) {
-        if (child.userData.strideSide !== undefined) child.rotation.x = striding ? Math.sin(stridePhase) * child.userData.strideSide * (unit.running ? .85 : .35) : 0;
-      }
+      let pose = this.motion.get(root);
+      if (!pose) { pose = new UnitMotion(root); this.motion.set(root, pose); }
+      pose.update(root, unit, vehicle, Math.hypot(movedX, movedY) > .001, this.effectTime, dt,
+        this.camera.zoom > 1.15 && this.prefs.graphics !== 'low', this.prefs.reducedMotion);
       const weapon = root.getObjectByName('vehicle-weapon') ?? root.getObjectByName('infantry-weapon');
       // Slide recoil along the barrel so it never replaces the aiming pitch.
       if (weapon) weapon.position.z = -(weapon.userData.weaponLength as number) / 2 + (unit.burstRemaining > 0 ? (1 + Math.sin(this.effectTime * 60)) * .008 : 0);
@@ -1464,21 +1496,11 @@ export class BattleRenderer3D implements RendererPort {
     const budget = this.prefs.graphics === 'auto' ? this.resolution.scale : this.prefs.graphics === 'low' ? .5 : 1;
     this.precipitation?.update(this.effectTime, weatherMotion ? weatherDef.rainIntensity : 0,
       weatherMotion ? weatherDef.snowIntensity ?? 0 : 0, budget);
-    if (this.riverFlowLines) this.riverFlowLines.visible = weatherMotion;
-    if (this.riverFlowLines && weatherMotion) {
-      const attribute = this.riverFlowLines.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const count = this.riverFlowBase.length / 5;
-      for (let i = 0; i < count; i++) {
-        const j = i * 5;
-        const distance = ((this.effectTime * weatherDef.riverFlowMult * .18 + this.riverFlowBase[j + 4]!) % .9) - .45;
-        const x = this.riverFlowBase[j]! + this.riverFlowBase[j + 2]! * distance;
-        const z = this.riverFlowBase[j + 1]! + this.riverFlowBase[j + 3]! * distance;
-        const length = .16 * (1 - Math.abs(distance) / .45);
-        attribute.setXYZ(i * 2, x, .044, z);
-        attribute.setXYZ(i * 2 + 1, x + this.riverFlowBase[j + 2]! * length, .044, z + this.riverFlowBase[j + 3]! * length);
-      }
-      attribute.needsUpdate = true;
-    }
+    this.breeze.set(this.effectTime, weatherMotion && this.prefs.graphics !== 'low' && !night ? 1 : 0);
+    if (weatherMotion) this.water.x += dt * weatherDef.riverFlowMult;
+    this.water.y = time.daylight;
+    this.water.z = time.twilight;
+    this.water.w = budget * (1 - .5 * weatherDef.fogIntensity);
     this.effectTime += dt;
   }
 
@@ -2096,6 +2118,11 @@ export class BattleRenderer3D implements RendererPort {
       const [x, , z] = this.groundWorld(animal.pos.x, animal.pos.y);
       this.placeOnGround(view, x, 0, z);
       view.rotation.y = -animal.heading;
+      const gait = this.prefs.reducedMotion ? 0 : Math.sin(this.effectTime * (animal.frightenedUntil > state.ticks ? 11 : 4) + i);
+      view.children[1]!.rotation.z = .12 * gait;
+      for (let j = 2; j < view.children.length; j++) {
+        view.children[j]!.rotation.z = gait * (j === 2 || j === 5 ? .24 : -.24);
+      }
     }
   }
 
@@ -2250,8 +2277,14 @@ export class BattleRenderer3D implements RendererPort {
         this.overlayGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: 0xd8e6c6 })));
       }
     }
-    if (this.shakeTime > 0) { this.shakeTime = Math.max(0, this.shakeTime - dt); const amount = this.shakeTime * this.shakeMag * WORLD_UNITS_PER_PIXEL; this.camera.position.x = this.cameraPanX + Math.sin(this.effectTime * 83) * amount; this.camera.position.z = this.cameraPanZ + 10.8 + Math.cos(this.effectTime * 71) * amount; this.camera.lookAt(this.cameraPanX, 0, this.cameraPanZ); }
-    else { this.camera.position.set(this.cameraPanX, 38, this.cameraPanZ + 10.8); this.camera.lookAt(this.cameraPanX, 0, this.cameraPanZ); this.shakeMag = 0; }
+    if (this.shakeTime > 0 && !this.cleanView) {
+      this.shakeTime = Math.max(0, this.shakeTime - dt);
+      const amount = this.shakeTime * this.shakeMag * WORLD_UNITS_PER_PIXEL;
+      this.positionCamera(Math.sin(this.effectTime * 83) * amount, Math.cos(this.effectTime * 71) * amount);
+    } else {
+      this.positionCamera();
+      this.shakeMag = 0;
+    }
     this.unitBatches.sync(this.unitGroup);
     this.foliageWind.time.value = this.effectTime;
     const weather = CONFIG.weather[state.weather];
@@ -2278,6 +2311,7 @@ export class BattleRenderer3D implements RendererPort {
     this.aftermath.update(dt, particles, budget, this.groundLights);
     this.blastClouds?.update(dt, particles);
     this.movementEffects.update(state, this.unitViews, this.camera, dt, particles, budget, this.foliageWind);
+    this.zoneGroup.visible = this.overlayGroup.visible = !this.cleanView;
     this.renderer.render(this.scene, this.camera);
     this.updateFieldMarkers(state, selection);
   }
@@ -2321,7 +2355,16 @@ export class BattleRenderer3D implements RendererPort {
     }
   }
 
-  shake(magnitude: number, duration: number): void { if (this.prefs.reducedMotion || !this.prefs.screenShake) return; this.shakeMag = Math.max(this.shakeMag, magnitude); this.shakeTime = Math.max(this.shakeTime, duration); }
+  shake(magnitude: number, duration: number, origin?: Vec2): void {
+    if (this.prefs.reducedMotion || !this.prefs.screenShake || this.cleanView) return;
+    if (origin) {
+      const [x, , z] = simulationToWorld(origin.x, origin.y);
+      const distance = Math.hypot(x - this.cameraPanX, z - this.cameraPanZ) * this.camera.zoom;
+      magnitude *= 1 / (1 + distance * distance / 180);
+    }
+    this.shakeMag = Math.max(this.shakeMag, magnitude);
+    this.shakeTime = Math.max(this.shakeTime, duration);
+  }
   getShakeMagnitude(): number { return this.shakeMag; }
   destroy(): void {
     this.field.remove(this.movementEffects.mesh);

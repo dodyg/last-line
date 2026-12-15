@@ -52,18 +52,18 @@ export function riverDressing(data: TerrainData, ground: (x: number, y: number) 
   const group = new THREE.Group(); group.name = 'river-bank-dressing';
   if (!data.zones.river) return group;
   const rng = deriveRng(data.seed, 0x52454544);
-  const points = riverOutline(data, 1, 4).filter((point, i) => i % 7 === 0 && insideField(point.x, point.y)
+  const points = riverOutline(data, 1, 4).filter((point, i) => i % 5 === 0 && insideField(point.x, point.y)
     && !isRiverAt(data.zones, data.seed, point.x, point.y)
     && !data.zones.bridges.some((bridge) => Math.hypot(bridge.x - point.x, bridge.y - point.y) < bridge.halfLength + 18));
   if (!points.length) return group;
   const parts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 4; i++) {
-    parts.push(new THREE.ConeGeometry(.018, .16 + i * .018, 3).translate((i % 2) * .06, .08, Math.floor(i / 2) * .05));
+    parts.push(new THREE.ConeGeometry(.022, .21 + i * .035, 3).rotateZ((i - 1.5) * .19).translate((i % 2) * .06, .08, Math.floor(i / 2) * .05));
   }
   const geometry = mergeGeometries(parts)!; parts.forEach((part) => part.dispose());
   const reeds = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ color: data.season === 'winter' ? 0x99927a : 0x687546, roughness: 1 }), points.length);
   reeds.name = 'bank-reeds'; reeds.receiveShadow = true;
-  const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.05, 0), new THREE.MeshStandardMaterial({ color: 0x8a8977, roughness: 1 }), points.length);
+  const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.075, 0), new THREE.MeshStandardMaterial({ color: 0x8a8977, roughness: 1 }), points.length);
   stones.name = 'bank-stones'; stones.receiveShadow = true;
   const transform = new THREE.Object3D();
   points.forEach((point, i) => {

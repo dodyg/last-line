@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { riverOutline, mudOutline } from '../src/render/app/terrain-surface';
+import { riverOutline, mudOutline, WATER_COLORS } from '../src/render/app/terrain-surface';
 import { generateTerrain, isRiverAt, mudPatchDistance, riverPathPoints } from '../src/simulation/terrain';
 import type { Vec2 } from '../src/simulation/types';
 
@@ -50,4 +50,9 @@ describe('continuous terrain rendering', () => {
     data.zones.mud.forEach(mudOutline);
     expect(JSON.stringify(data)).toBe(before);
   });
+});
+
+it('uses distinct shallow and deep water palettes in every season', () => {
+  const palettes = Object.values(WATER_COLORS);
+  expect(new Set(palettes.flat()).size).toBe(8);
 });

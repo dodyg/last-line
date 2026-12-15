@@ -6,9 +6,9 @@ import type { FoliageWind } from './foliage-wind';
 
 export const MOVEMENT_PARTICLE_CAP = 96;
 const EMITTER_CAP = 12;
-enum Kind { Dust, Spray, Trail, Soil, Snow }
-const durations = [.55, .45, .9, 1.6, 7];
-const tints = [0xcbac7e, 0xd2e5e8, 0xb99b71, 0x634931, 0x627991];
+enum Kind { Dust, Spray, Trail, Soil, Snow, Wake, Exhaust }
+const durations = [.55, .45, .9, 1.6, 7, .75, .85];
+const tints = [0xcbac7e, 0xd2e5e8, 0xb99b71, 0x634931, 0x627991, 0xd2eceb, 0x595955];
 
 function particleGeometry() {
   const geometry = new THREE.CircleGeometry(1, 8).rotateX(-Math.PI / 2);
@@ -52,9 +52,9 @@ export class MovementEffects {
     this.kinds[i] = kind;
     this.life[i] = durations[kind]!;
     this.positions[i * 3] = origin.x - dx * back - dz * side;
-    this.positions[i * 3 + 1] = origin.y + .036;
+    this.positions[i * 3 + 1] = origin.y + (kind === Kind.Exhaust ? .32 : .036);
     this.positions[i * 3 + 2] = origin.z - dz * back + dx * side;
-    this.angle[i] = Math.atan2(dx, dz);
+    this.angle[i] = Math.atan2(dx, dz) + (kind === Kind.Wake ? Math.sign(side) * .48 : 0);
   }
 
   update(state: SimState, views: ReadonlyMap<number, THREE.Group>, camera: THREE.Camera, dt: number, enabled: boolean, budgetScale: number, wind?: FoliageWind): void {
@@ -91,7 +91,18 @@ export class MovementEffects {
           side = -step.side;
           step.x = root.position.x; step.z = root.position.z; step.side = side;
         }
-        if (wet) this.emit(Kind.Spray, root.position, dx, dz, .12, side);
+        if (vehicle && budgetScale > .9 && camera instanceof THREE.OrthographicCamera && camera.zoom > 1.2) {
+          this.emit(Kind.Exhaust, root.position, dx, dz, .62, -.21);
+          spawned = true;
+          emitted++;
+        }
+        if (wet) {
+          this.emit(Kind.Spray, root.position, dx, dz, .12, side);
+          if (kind !== TERRAIN_KIND.mud) {
+            this.emit(Kind.Wake, root.position, dx, dz, .21, -.14);
+            this.emit(Kind.Wake, root.position, dx, dz, .21, .14);
+          }
+        }
         else if (state.season === 'winter') {
           if (vehicle) continue; // Persistent paired treads are drawn by VehicleTrackGeometry.
           this.emit(Kind.Snow, root.position, dx, dz, .1, side);
@@ -116,14 +127,16 @@ export class MovementEffects {
       const kind = this.kinds[i]!, t = 1 - this.life[i]! / durations[kind]!;
       const print = kind === Kind.Snow || kind === Kind.Soil, spray = kind === Kind.Spray;
       const size = print ? .065 * Math.min(1, (1 - t) * 3)
-        : (spray ? .075 : kind === Kind.Trail ? .29 : .13) * Math.sin(Math.PI * t);
+        : (spray ? .075 : kind === Kind.Trail ? .29 : kind === Kind.Exhaust ? .18 : .13) * Math.sin(Math.PI * t);
       this.transform.position.fromArray(this.positions, i * 3);
-      if (!print) {
+      if (kind === Kind.Wake) {
+        this.transform.position.addScaledVector(this.projected.set(Math.sin(this.angle[i]!), 0, Math.cos(this.angle[i]!)), -t * .29);
+      } else if (!print) {
         this.transform.position.x += t * (spray ? .15 * Math.sin(i * 7) : .17);
         this.transform.position.y += spray ? t * (1 - t) * .54 : t * .26;
       }
       this.transform.rotation.y = this.angle[i]!;
-      this.transform.scale.set(size, 1, size * (print ? 1.95 : 1.15));
+      this.transform.scale.set(size, 1, size * (kind === Kind.Wake ? 2.6 : print ? 1.95 : 1.15));
       this.transform.updateMatrix();
       this.mesh.setColorAt(count, this.color.setHex(tints[kind]!));
       this.mesh.setMatrixAt(count++, this.transform.matrix);
