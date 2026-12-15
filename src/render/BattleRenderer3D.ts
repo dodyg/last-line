@@ -1901,8 +1901,13 @@ export class BattleRenderer3D implements RendererPort {
   private updateDamagedTrees(state: SimState): void {
     const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
     for (const tree of state.treeDamage ?? []) {
-      const stage = treeDamageStage(tree.health), old = this.damagedTreeViews.get(tree.cell);
+      const stage = tree.cleared ? 4 : treeDamageStage(tree.health), old = this.damagedTreeViews.get(tree.cell);
       if (old?.stage === stage) continue;
+      if (tree.cleared && old) {
+        old.mesh.visible = false;
+        old.stage = stage;
+        continue;
+      }
       if (old) { this.damagedTreeGroup.remove(old.mesh); old.mesh.geometry.dispose(); }
       for (const { mesh, index } of this.treeInstances.get(tree.cell) ?? []) {
         mesh.setMatrixAt(index, hidden); mesh.instanceMatrix.needsUpdate = true;
@@ -1912,6 +1917,7 @@ export class BattleRenderer3D implements RendererPort {
       const mesh = new THREE.Mesh(damagedTreeGeometry(tree, this.season, state.seed), this.fortificationMaterial);
       const [x, , z] = this.groundWorld(pos.x, pos.y); this.placeOnGround(mesh, x, .025, z);
       mesh.rotation.y = (variation % 360) * Math.PI / 180; mesh.scale.setScalar(.86 + (variation % 23) * .01);
+      mesh.visible = !tree.cleared;
       mesh.name = 'damaged-tree'; mesh.userData.treeCell = tree.cell; mesh.userData.damageStage = stage;
       mesh.castShadow = true; mesh.receiveShadow = true; this.damagedTreeGroup.add(mesh); this.damagedTreeViews.set(tree.cell, { stage, mesh });
     }

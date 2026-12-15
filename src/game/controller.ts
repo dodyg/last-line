@@ -1,3 +1,4 @@
+import { landscapeAt } from '../simulation/landscape-cover';
 import { battlePressure } from './soundscape';
 import { landmarkHint, localShelter } from '../simulation/environment';
 import { ambushShape, supportsAmbush } from '../simulation/ambush';
@@ -2044,7 +2045,7 @@ export class GameController {
       info = { title: 'Farmyard', detail: 'Open working ground beside a barn. Passable, with no cover.' };
     } else if (groundKind === TERRAIN_KIND.crops || groundKind === TERRAIN_KIND.orchard) {
       const field = terrainData.layout?.fields.find((field) => col >= field.col && col < field.col + field.cols && row >= field.row && row < field.row + field.rows);
-      const names = { wheat: 'Wheat field', ploughed: 'Ploughed field', pasture: 'Pasture', orchard: 'Orchard' };
+      const names = { corn: 'Cornfield', wheat: 'Wheat field', ploughed: 'Ploughed field', pasture: 'Pasture', orchard: 'Orchard' };
       info = { title: field ? names[field.crop] : 'Farmland', detail: groundKind === TERRAIN_KIND.orchard ? 'Planted tree rows are passable. Foliage slows and conceals soldiers, and makes shots across the row less accurate.' : 'Cultivated ground is passable. Tree cover slows and conceals soldiers, and makes shots across foliage less accurate.' };
     } else {
       const y = row * terrain.cell + terrain.cell / 2;
@@ -2056,6 +2057,15 @@ export class GameController {
         info = { title: 'Field grass', detail: 'Open ground with no cover.' };
       } else {
         info = { title: 'Open field', detail: 'Passable terrain with no cover.' };
+      }
+    }
+    const layer = landscapeAt(state, { x: worldX, y: worldY });
+    if (!terrain.blocked[idx]) {
+      if (layer.feature) info.title = layer.feature + ' · ' + info.title;
+      if (layer.cover || layer.concealment || terrain.corn?.[idx]) {
+        info.detail = 'Potential cover ' + Math.round(layer.cover * 100) + '% · Concealment ' + Math.round(layer.concealment * 100) + '%. ' +
+          (layer.feature ? 'Cover depends on the terrain and direction of contact.' :
+            terrain.corn?.[idx] ? 'Crop height varies with the season.' : info.detail);
       }
     }
     if (terrain.elevation) {

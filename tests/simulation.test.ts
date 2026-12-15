@@ -978,6 +978,9 @@ describe('enemy target selection', () => {
   it('finishes a wounded soldier rather than only ever engaging the closest', () => {
     const sim = new Simulation(42);
     sim.state.terrain.blocked.fill(0);
+    // Isolate target scoring from terrain concealment and cover.
+    sim.state.terrain.kinds?.fill(TERRAIN_KIND.open);
+    sim.state.terrain.corn?.fill(0);
     sim.state.points = 0;
     sim.state.scheduler.phase = 'prep';
     sim.state.scheduler.prepTicksLeft = 1_000_000;

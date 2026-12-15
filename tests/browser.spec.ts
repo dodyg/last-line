@@ -3022,8 +3022,9 @@ test.describe('Last Line smoke', () => {
     await startRun(page, 99);
     await page.locator('.roster-soldier').first().click();
     await page.locator('#map-toggle').click();
-    for (const value of ['morale', 'cover', 'sight']) {
+    for (const value of ['morale', 'cover', 'concealment', 'sight']) {
       await page.locator('#map-layer').selectOption(value);
+      if (value === 'concealment') await expect(page.locator('#map-key')).toContainText('Gold');
       if (value === 'morale') {
         await expect(page.locator('#map-key')).toContainText('fatigue, cohesion');
         await expect(page.locator('#sel-condition')).toContainText('Cohesion');
