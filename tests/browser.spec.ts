@@ -3037,6 +3037,12 @@ test.describe('Last Line smoke', () => {
     await page.locator('#order-advanced').check();
     await expect(page.locator('#order-link')).toContainText('delay');
     await page.locator('.order-settings summary').click();
+    const protection = page.locator('#order-protection');
+    await expect(protection).toHaveValue('adaptive');
+    await protection.selectOption('hold');
+    await expect(page.locator('#order-protection-hint')).toContainText('No cover moves');
+    await protection.selectOption('autonomous');
+    await expect(page.locator('#order-protection-hint')).toContainText('60 px');
     await page.locator('#order-care').selectOption('everyone');
     await page.locator('#order-regroup').check();
     await page.locator('#order-close').click();
@@ -3045,6 +3051,7 @@ test.describe('Last Line smoke', () => {
     await expect(page.locator('#order-open')).toHaveText('Tactics · 1');
     await expect(page.locator('#order-open')).toHaveText('Tactics');
     await page.locator('#order-open').click();
+    await expect(protection).toHaveValue('autonomous');
     await expect(page.locator('#order-care')).toHaveValue('everyone');
     await expect(page.locator('#order-regroup')).toBeChecked();
   });

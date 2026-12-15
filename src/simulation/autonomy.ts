@@ -1,3 +1,4 @@
+import { SelfPreservation } from './self-preservation';
 import { CONFIG } from '../content/config';
 import type { FieldOrders } from './tactics';
 import type { SimState, Unit, Vec2 } from './types';
@@ -15,6 +16,7 @@ export function actingLeader(units: readonly Unit[]): Unit | undefined {
 }
 
 export class SquadAutonomy {
+  readonly protection = new SelfPreservation();
   care: Calls = 'veterans';
   resupply: Calls = 'veterans';
   urgentFirst = false;

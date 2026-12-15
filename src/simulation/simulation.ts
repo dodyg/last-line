@@ -3909,7 +3909,7 @@ export class Simulation {
       unit.buildingCooldown = Math.max(0, (unit.buildingCooldown ?? 0) - 1);
       if (unit.composureTicks) unit.composureTicks--;
       if (unit.panicTicks) {
-        if (!this.isCrossing) this.shelter(unit);
+        if (!this.isCrossing && this.orders.autonomy.protection.mode !== 'hold') this.shelter(unit);
         if (--unit.panicTicks === 0) steady(unit);
         continue;
       }
@@ -3982,7 +3982,9 @@ export class Simulation {
       }
 
       // Movement along path (moving units hold fire; pinned units hold still).
-      const moved = this.advanceAlongPath(unit);
+      const sidestep = unit.team === 'friendly' && !this.isCrossing && !isVehicle(this.content, unit) && !crewTuning(unit)
+        ? this.orders.autonomy.protection.destination(s, this.orders, unit, target) : undefined;
+      const moved = this.advanceAlongPath(unit, sidestep);
       if (moved && unit.role === 'mortar_team') unit.mortarTimer = sec(CONFIG.enemy.mortarTeam.setupSeconds);
       if (moved) delete unit.roleDuty;
       if (moved) delete unit.ambush;
@@ -4106,7 +4108,7 @@ export class Simulation {
   }
 
   /** Returns true when the unit moved this tick. */
-  private advanceAlongPath(unit: Unit): boolean {
+  private advanceAlongPath(unit: Unit, sidestep?: Vec2): boolean {
     const crew = crewTuning(unit);
     if (crew && unit.path.length > 0 && unit.deployment && unit.deployment.ticks < sec(crew.setupSeconds)) {
       unit.deployment.ticks = sec(crew.setupSeconds);
@@ -4119,8 +4121,8 @@ export class Simulation {
     const terrain = this.state.terrain;
     const vehicle = isVehicle(this.content, unit);
     unit.terrainCrawling = !vehicle && !unit.buildingPosition && slopeAt(terrain, unit.pos.x, unit.pos.y) > ELEVATION.walkGrade;
-    if (unit.pinned || unit.path.length === 0) return false;
-    const wp = unit.path[0] as Vec2;
+    const wp = sidestep ?? unit.path[0];
+    if (unit.pinned || !wp) return false;
     const currentBridge = unitBridge(terrain, unit);
     if (currentBridge && unit.bridgePosition?.level === 'deck') unit.terrainCrawling = false;
     // Attackers normally walk too, but can make a short exposed bound or dash
@@ -4149,7 +4151,7 @@ export class Simulation {
     if (!finalBridge.allowed) { unit.path = []; unit.running = false; return false; }
     if (d <= speedPerTick) {
       unit.pos = destination;
-      unit.path.shift();
+      if (!sidestep) unit.path.shift();
     } else {
       unit.pos = destination;
     }
@@ -4654,7 +4656,8 @@ export class Simulation {
   private dodgeIncomingArtillery(unit: Unit): boolean {
     if (unit.pinned) return false;
     const incomingSource = unit.team === 'friendly' ? 'enemy' : 'friendly';
-    const strikes = this.state.strikes.filter((strike) => (strike.source ?? 'friendly') === incomingSource
+    const hold = unit.team === 'friendly' && this.orders.autonomy.protection.mode === 'hold';
+    const strikes = hold ? [] : this.state.strikes.filter((strike) => (strike.source ?? 'friendly') === incomingSource
       && strikeIsImminent(strike, this.state.ticks)
       && dist(unit.pos, strike.pos) <= strike.radius + 38);
     if (strikes.length === 0) {

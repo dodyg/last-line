@@ -27,11 +27,12 @@ export class TacticalControls {
   constructor(private game: GameController, private project: (pos: Vec2) => Vec2 | null) {
     const signal = this.abort.signal;
     const click = (id: string, fn: () => void) => el(id).addEventListener('click', fn, { signal });
-    for (const key of ['care','resupply','retreat','triage','regroup']) el(key).addEventListener('change', () => {
+    for (const key of ['protection','care','resupply','retreat','triage','regroup']) el(key).addEventListener('change', () => {
       const policy = game.tacticalSim?.orders.autonomy;
       if (!policy) return;
       const input = el(key) as HTMLInputElement;
-      if (key === 'regroup') policy.regroup = input.checked;
+      if (key === 'protection') policy.protection.mode = input.value as typeof policy.protection.mode;
+      else if (key === 'regroup') policy.regroup = input.checked;
       else if (key === 'retreat') policy.retreat = Number(input.value);
       else if (key === 'triage') policy.urgentFirst = input.value === 'urgent';
       else if (key === 'care' || key === 'resupply') policy[key] = input.value as typeof policy.care;
@@ -188,6 +189,11 @@ export class TacticalControls {
     (el('advanced') as HTMLInputElement).checked = orders.advanced;
     const policy = orders.autonomy;
     for (const key of ['care','resupply','retreat'] as const) (el(key) as HTMLSelectElement).value = String(policy[key]);
+    const mode = policy.protection.mode;
+    (el('protection') as HTMLSelectElement).value = mode;
+    el('protection-hint').textContent = mode === 'hold' ? 'No cover moves or shell dodges. Orders still apply.'
+      : mode === 'adaptive' ? 'Under pressure, idle infantry seek cover or foliage within 30 px.'
+      : 'Idle infantry seek cover or foliage within 60 px on contact.';
     (el('regroup') as HTMLInputElement).checked = policy.regroup;
     (el('triage') as HTMLSelectElement).value = policy.urgentFirst ? 'urgent' : 'fifo';
     el('summary').textContent = (orders.planning ? 'Time frozen' : 'Live') + ' · ' + ids.length + ' selected';
@@ -235,7 +241,7 @@ export class TacticalControls {
     const ids = this.game.selectionIds;
     if (this.panel.hidden && !this.target && !orders.list.length && !orders.planning &&
       this.game.mode.kind !== 'move' && this.signature === 'idle') return;
-    const signature = orders.revision + '/' + orders.formation + '/' + ids.join(',');
+    const signature = orders.revision + '/' + orders.formation + '/' + orders.autonomy.protection.mode + '/' + ids.join(',');
     if (signature !== this.signature) {
       this.signature = signature;
       this.refresh(orders);
