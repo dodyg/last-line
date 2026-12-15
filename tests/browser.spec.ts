@@ -3018,6 +3018,33 @@ test.describe('Last Line smoke', () => {
     expect(errors).toEqual([]);
   });
 
+  test('field map, autonomy and optional advanced command work together', async ({ page }) => {
+    await startRun(page, 99);
+    await page.locator('.roster-soldier').first().click();
+    await page.locator('#map-toggle').click();
+    for (const value of ['morale', 'cover', 'sight']) {
+      await page.locator('#map-layer').selectOption(value);
+      await expect(page.locator('#intel-layer')).toBeVisible();
+    }
+    await expect(page.locator('#wave-style')).toContainText('Classic');
+    await page.locator('#order-open').click();
+    await expect(page.locator('#map-panel')).toBeHidden();
+    await expect(page.locator('#order-advanced')).not.toBeChecked();
+    await page.locator('#order-advanced').check();
+    await expect(page.locator('#order-link')).toContainText('delay');
+    await page.locator('.order-settings summary').click();
+    await page.locator('#order-care').selectOption('everyone');
+    await page.locator('#order-regroup').check();
+    await page.locator('#order-close').click();
+    const p = await gamePoint(page, 435, 530);
+    await page.mouse.click(p.x, p.y, { button: 'right' });
+    await expect(page.locator('#order-open')).toHaveText('Tactics · 1');
+    await expect(page.locator('#order-open')).toHaveText('Tactics');
+    await page.locator('#order-open').click();
+    await expect(page.locator('#order-care')).toHaveValue('everyone');
+    await expect(page.locator('#order-regroup')).toBeChecked();
+  });
+
   test('tactical pause stages group routes, supports editing and keeps inspection pause separate', async ({ page }) => {
     await startRun(page);
     const cards = page.locator('.roster-soldier');

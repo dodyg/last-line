@@ -4055,7 +4055,10 @@ export class Simulation {
       const supported = this.state.units.some((ally) =>
         ally.id !== unit.id && ally.team === unit.team && ally.health > 0 && dist(ally.pos, unit.pos) <= tuning.cohesionRange,
       );
+      const advanced = this.orders.advanced && unit.team === 'friendly';
+      const veteran = advanced && supported && unit.xp >= CONFIG.automaticSupport.unlockXp;
       const recovery = tuning.recoveryPerSecond + (supported ? tuning.cohesionBonusPerSecond : 0)
+        + (veteran ? .75 : 0) + (advanced && officerNearby ? .75 : 0)
         + (officerNearby ? tuning.officerMoraleRecoveryBonusPerSecond : 0);
       unit.morale += recovery / CONFIG.tickRate;
     }

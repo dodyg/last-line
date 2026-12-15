@@ -1,3 +1,4 @@
+import { activeOfficer } from '../../simulation/command-link';
 import { waveStyle } from '../../simulation/wave-style';
 import { TERRAIN_KIND } from '../../simulation/terrain';
 import { CONFIG } from '../../content/config';
@@ -106,6 +107,14 @@ export class FieldMap {
       dot(record.pos, age ? '#ffbd64' : '#ff8068', 2);
     }
     ctx.globalAlpha = 1;
+    if (sim.orders.advanced) {
+      ctx.strokeStyle = '#ffe09b';
+      for (const officer of friends.filter(activeOfficer)) {
+        ctx.beginPath();
+        ctx.arc(officer.pos.x * scale, officer.pos.y * scale, CONFIG.morale.officerAuraRange * scale, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
     for (const u of friends) dot(u.pos, this.game.selectionIds.includes(u.id) ? '#ffdd70' : '#85ccff', 3.5);
     if (this.layer.hidden) { get('map-key').textContent = 'Blue · select   Amber · last seen   Tap to focus'; return; }
     const mode = this.select.value, selected = this.game.selectedUnits();

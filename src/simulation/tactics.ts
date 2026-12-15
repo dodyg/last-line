@@ -1,3 +1,4 @@
+import { commandLink } from './command-link';
 import { SquadAutonomy } from './autonomy';
 import { CONFIG } from '../content/config';
 import type { Command, CommandResult, SimState, Vec2 } from './types';
@@ -35,12 +36,13 @@ export function layout(centre: Vec2, count: number, shape: Formation): Vec2[] {
 }
 
 type SquadCommand = Extract<Command, { unitIds: readonly number[] }>;
-export interface Order { command: SquadCommand; wait: boolean }
+export interface Order { command: SquadCommand; wait: boolean; readyAt?: number }
 type Apply = (cmd: Command) => CommandResult;
 const accepted = { ok: true };
 
 /** Field orders belong to the current sector. Drafts never mutate the live route. */
 export class FieldOrders {
+  advanced = false;
   readonly autonomy = new SquadAutonomy();
   formation: Formation = 'compact';
   readonly groups = new Map<number, number[]>();
@@ -93,7 +95,7 @@ export class FieldOrders {
     const move = cmd.type === 'moveGroup';
     const append = move && !!cmd.append;
     const replaces = move || cmd.type === 'patrol' || cmd.type === 'garrison' || cmd.type === 'leaveBuilding';
-    if (this.planning || append) {
+    if (this.planning || append || this.advanced) {
       if (!cmd.unitIds.length) return { ok: false, reason: 'Select a squad first.' };
       if (this.list.length >= 48) return { ok: false, reason: 'Order list full. Remove a step first.' };
       if (replaces && !append) this.replace(cmd.unitIds, true);
@@ -128,12 +130,23 @@ export class FieldOrders {
     const members = state.units.filter(u => u.team === 'friendly' && !u.dead && u.health > 0 && !u.crossed);
     const blocked = new Set<number>();
     for (let i = 0; i < this.live.length;) {
-      const { command, wait } = this.live[i]!;
+      const step = this.live[i]!;
+      const { command, wait } = step;
       const units = members.filter(u => command.unitIds.includes(u.id));
       if (units.some(u => blocked.has(u.id) || (wait && (u.path.length > 0 || u.pinned)))) {
         for (const u of units) blocked.add(u.id);
         i++;
         continue;
+      }
+      if (this.advanced && units.length) {
+        // Sample the link when transmission starts. Changing coverage cannot
+        // repeatedly reset a command already in flight.
+        step.readyAt ??= state.ticks + commandLink(members, units).delay;
+        if (state.ticks < step.readyAt) {
+          for (const u of units) blocked.add(u.id);
+          i++;
+          continue;
+        }
       }
       this.live.splice(i, 1);
       this.revision++;

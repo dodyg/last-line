@@ -1,3 +1,5 @@
+import { commandLink } from '../../simulation/command-link';
+import { CONFIG } from '../../content/config';
 import { actingLeader } from '../../simulation/autonomy';
 import type { GameController } from '../../game/controller';
 import type { FieldOrders, Formation, Order } from '../../simulation/tactics';
@@ -33,6 +35,13 @@ export class TacticalControls {
       else if (key === 'retreat') policy.retreat = Number(input.value);
       else if (key === 'triage') policy.urgentFirst = input.value === 'urgent';
       else if (key === 'care' || key === 'resupply') policy[key] = input.value as typeof policy.care;
+    }, { signal });
+    el('advanced').addEventListener('change', () => {
+      const orders = game.tacticalSim?.orders;
+      if (!orders) return;
+      orders.advanced = (el('advanced') as HTMLInputElement).checked;
+      orders.revision++;
+      game.tacticalNotice(orders.advanced ? 'Command delays enabled for this sector. Map shows officer coverage.' : 'Instant command restored.');
     }, { signal });
     click('open', () => this.open(this.panel.hidden === true));
     click('close', () => this.open(false));
@@ -176,6 +185,7 @@ export class TacticalControls {
     el('open').textContent = 'Tactics' + (orders.list.length ? ' · ' + orders.list.length : '');
     this.shape.value = orders.formation;
     if (this.panel.hidden) return;
+    (el('advanced') as HTMLInputElement).checked = orders.advanced;
     const policy = orders.autonomy;
     for (const key of ['care','resupply','retreat'] as const) (el(key) as HTMLSelectElement).value = String(policy[key]);
     (el('regroup') as HTMLInputElement).checked = policy.regroup;
@@ -233,13 +243,21 @@ export class TacticalControls {
     }
     const preview = this.target || this.game.mode.kind === 'move' || (orders.planning && this.game.mode.kind === 'none');
     if ((!preview || !this.cursor || !ids.length) && !this.target && !el('hint').hidden) el('hint').hidden = true;
-    if (!this.panel.hidden && sim.state.ticks % 10 === 0) {
+    if (!this.panel.hidden && (performance.now() - this.lastDraw >= 50)) {
+      const selected = this.game.selectedUnits();
+      const link = commandLink(sim.state.units, selected);
+      const pending = orders.list.find(o => o.readyAt !== undefined && o.command.unitIds.some(id => ids.includes(id)));
+      const time = pending?.readyAt === undefined ? link.delay : Math.max(0, pending.readyAt - sim.state.ticks);
+      const status = !orders.advanced ? 'Instant orders. Enable for communication delays and leadership bonuses.'
+        : (selected.length ? link.label + ' · ' + (time / CONFIG.tickRate).toFixed(1) + 's' + (pending ? ' left' : ' delay')
+          + ' · ' + link.covered + '/' + selected.length + ' in range' : 'Select a squad') + ' · Radio ' + (link.radio ? 'available' : 'offline');
+      if (el('link').textContent !== status) el('link').textContent = status;
       const leaders = [];
       for (const [n, group] of orders.groups) {
         const lead = actingLeader(sim.state.units.filter(u => group.includes(u.id)));
         if (lead) leaders.push('Group ' + n + ' · ' + lead.role + ' #' + lead.id);
       }
-      el('leaders').textContent = leaders.join(' / ');
+      if (el('leaders').textContent !== leaders.join(' / ')) el('leaders').textContent = leaders.join(' / ');
     }
     const show = !!preview || !this.panel.hidden || orders.list.length > 0;
     if (!show) { this.signature = 'idle'; if (!this.layer.hidden) this.layer.hidden = true; return; }

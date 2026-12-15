@@ -1865,7 +1865,7 @@ export class GameController {
       this.hud.showTerrainTooltip(null);
       const sim = this.requireSim();
       if (!sim) return;
-      if (append || sim.orders.planning) {
+      if (append || sim.orders.planning || sim.orders.advanced) {
         const result = sim.command({ type: 'moveGroup', unitIds: targets.map(u => u.id), pos: { x: worldX, y: worldY },
           formation: sim.orders.formation, append, fast: run || undefined });
         if (!result.ok && result.reason) this.hud.notice(result.reason, 'warn');
