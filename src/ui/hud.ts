@@ -346,6 +346,7 @@ interface Elements {
 
   btnPatrol: HTMLButtonElement;
 
+  selCondition: HTMLElement;
   staminaRow: HTMLElement;
 
   selStamina: HTMLElement;
@@ -745,6 +746,7 @@ export class Hud {
 
       btnPatrol: required('btn-patrol'),
 
+      selCondition: required('sel-condition'),
       staminaRow: required('stamina-row'),
 
       selStamina: required('sel-stamina'),
@@ -1869,7 +1871,7 @@ export class Hud {
 
     const ability = primary ? ROLE_ABILITIES[primary.role] : undefined;
     this.roleAbilityButton.hidden = !ability || selection.length !== 1;
-    this.roleAbilityButton.disabled = !primary || primary.pinned || primary.crossed === true || (!primary.roleDuty && (primary.roleCooldown ?? 0) > 0);
+    this.roleAbilityButton.disabled = !primary || !!primary.panicTicks || primary.pinned || primary.crossed === true || (!primary.roleDuty && (primary.roleCooldown ?? 0) > 0);
     const duty = primary?.roleDuty;
     const remaining = duty?.ticksRemaining ? ` · ${Math.ceil(duty.ticksRemaining / CONFIG.tickRate)}s` : duty?.kind === 'supply' ? ` · ${duty.stock} items` : '';
     this.roleAbilityButton.textContent = duty ? `${duty.kind === 'observe' ? 'Stop observing' : duty.kind === 'supply' ? 'Close supply point' : duty.kind === 'repair' ? 'Stop repair detail' : duty.kind === 'suppress' ? 'Cease area fire' : 'End rally'}${remaining}` : `${ability?.label ?? ''}${(primary?.roleCooldown ?? 0) > 0 ? ` · ${Math.ceil(primary!.roleCooldown! / CONFIG.tickRate)}s` : ''}`;
@@ -2120,10 +2122,12 @@ export class Hud {
 
       this.el.selMorale.classList.toggle('critical', morale <= CONFIG.morale.rattledThreshold);
 
-      const moraleState = morale > CONFIG.morale.shakenThreshold ? 'Steady' : morale > CONFIG.morale.rattledThreshold ? 'Shaken' : 'Rattled';
+      const moraleState = selected.panicTicks ? 'Panic' : morale > CONFIG.morale.shakenThreshold ? 'Steady' : morale > CONFIG.morale.rattledThreshold ? 'Shaken' : 'Rattled';
 
       this.el.selMoraleText.textContent = `${Math.round(morale)} · ${moraleState}`;
 
+      this.el.selCondition.hidden = ['vehicle', 'gun_truck', 'troop_transport'].includes(selected.role);
+      this.el.selCondition.textContent = `Fatigue ${Math.round(selected.fatigue ?? 0)}% · Cohesion ${Math.round(selected.cohesion ?? 0)}%`;
       this.el.staminaRow.hidden = selected.role === 'gun_truck' || selected.role === 'vehicle';
 
       const stamina = Math.max(0, Math.min(1, selected.stamina ?? 1));
@@ -2510,7 +2514,7 @@ export class Hud {
 
         wounded ? 'Wounded' : '',
 
-        soldier.morale <= CONFIG.morale.rattledThreshold ? 'Rattled' : soldier.morale <= CONFIG.morale.shakenThreshold ? 'Shaken' : '',
+        soldier.panicTicks ? 'Panic' : soldier.morale <= CONFIG.morale.rattledThreshold ? 'Rattled' : soldier.morale <= CONFIG.morale.shakenThreshold ? 'Shaken' : '',
 
       ].filter(Boolean).join(' · ') || 'Ready';
 

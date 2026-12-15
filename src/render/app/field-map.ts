@@ -80,10 +80,10 @@ export class FieldMap {
       }
     }
     for (const [id, record] of this.contacts) if (s.ticks - record.tick > 8 * CONFIG.tickRate) this.contacts.delete(id);
-    this.attention = friends.find(u => u.health <= 30) ?? friends.find(u => u.pinned);
+    this.attention = friends.find(u => u.health <= 30) ?? friends.find(u => u.panicTicks) ?? friends.find(u => u.pinned);
     this.alert.hidden = !this.attention;
     if (this.attention) this.alert.textContent = soldierName(s.baseTerrainSeed, this.attention.id) +
-      (this.attention.health <= 30 ? ' · Wounded' : ' · Pinned') + ' ↗';
+      (this.attention.health <= 30 ? ' · Wounded' : this.attention.panicTicks ? ' · Panic' : ' · Pinned') + ' ↗';
     if (this.panel.hidden) return;
     get('wave-style').textContent = 'Wave ' + (s.scheduler.waveIndex + 1) + ' · ' + waveStyle(s);
     const ctx = this.map.getContext('2d')!;
@@ -107,6 +107,12 @@ export class FieldMap {
       dot(record.pos, age ? '#ffbd64' : '#ff8068', 2);
     }
     ctx.globalAlpha = 1;
+    if (this.select.value === 'morale') {
+      for (const u of friends) {
+        if (u.panicTicks || u.morale <= CONFIG.morale.shakenThreshold || (u.fatigue ?? 0) >= 70)
+          dot(u.pos, u.panicTicks ? '#ff5353' : '#ffab54', 6);
+      }
+    }
     if (sim.orders.advanced) {
       ctx.strokeStyle = '#ffe09b';
       for (const officer of friends.filter(activeOfficer)) {
@@ -119,7 +125,7 @@ export class FieldMap {
     if (this.layer.hidden) { get('map-key').textContent = 'Blue · select   Amber · last seen   Tap to focus'; return; }
     const mode = this.select.value, selected = this.game.selectedUnits();
     get('map-key').textContent = mode === 'sight' ? selected.length ? 'Blue · estimated visible ground' : 'Select an observer'
-      : mode === 'cover' ? 'Green · nearby cover and foliage' : 'Top · morale / Bottom · stamina';
+      : mode === 'cover' ? 'Green · nearby cover and foliage' : 'Top to bottom · Morale, stamina, fatigue, cohesion';
     const bounds = this.layer.getBoundingClientRect();
     this.layer.width = Math.round(bounds.width); this.layer.height = Math.round(bounds.height);
     const paint = this.layer.getContext('2d')!;
@@ -127,10 +133,16 @@ export class FieldMap {
       for (const u of friends) {
         const p = this.project(u.pos);
         if (!p) continue;
-        const x = p.x - bounds.left - 14, y = p.y - bounds.top - 26;
-        paint.fillStyle = '#10211f'; paint.fillRect(x-1, y-1, 30, 9);
+        const x = p.x - bounds.left - 14, y = p.y - bounds.top - 34;
+        const infantry = !['vehicle', 'gun_truck', 'troop_transport'].includes(u.role);
+        paint.fillStyle = u.panicTicks ? '#a52e22' : '#10211f';
+        paint.fillRect(x-1, y-1, 30, infantry ? 17 : 9);
         paint.fillStyle = u.morale < 35 ? '#ff9763' : '#81ea9f'; paint.fillRect(x,y,u.morale * .28,3);
         paint.fillStyle = '#86caff'; paint.fillRect(x,y+4,(u.stamina ?? 1) * 28,3);
+        if (infantry) {
+          paint.fillStyle = '#ffad54'; paint.fillRect(x,y+8,(u.fatigue ?? 0) * .28,3);
+          paint.fillStyle = '#d7acff'; paint.fillRect(x,y+12,(u.cohesion ?? 0) * .28,3);
+        }
       }
       return;
     }

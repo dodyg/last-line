@@ -121,6 +121,11 @@ export interface Unit {
   running?: boolean;
   /** Combat confidence from 0 (rattled) to 100 (steady). */
   morale: number;
+  /** Sector-local infantry condition, measured on a 0–100 scale. */
+  fatigue?: number;
+  cohesion?: number;
+  panicTicks?: number;
+  composureTicks?: number;
   /** Personal weapon improvements; new recruits begin at level zero. */
   weaponUpgrades: Record<WeaponUpgradeType, number>;
   /** Ticks until the weapon is reloaded and a new burst may start. */

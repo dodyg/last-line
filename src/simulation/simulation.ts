@@ -1,5 +1,6 @@
 import { waveStyle, waveCheckpoint, arrivalScale, lanePreference } from './wave-style';
 import { pointSegmentDistance } from './combat';
+import { steady, updatePsychology } from './psychology';
 import { FieldOrders, layout, type Formation } from './tactics';
 import { sapperMission, resetSapperMission, assignSapperMission, plantSapperCharge, supportDispatch, supportRequest, assignSupport, clearSupport, buildingOrderPhase, transportPhase, finishTransportUnload, smokeAssaultPhase, deploySmokeAssault } from './workflow-states';
 import { inRubble, weatherGroundEffects } from './environment';
@@ -574,6 +575,7 @@ export class Simulation {
         s.grenadeSupplyQueue = s.grenadeSupplyQueue?.filter((id) => id !== recipient.id);
         for (const officer of s.units) if (officer.supplyTargetId === recipient.id) this.cancelSupportRequest(officer);
       });
+    if (!this.isCrossing) updatePsychology(s, this.orders, u => !isVehicle(this.content, u));
     this.updateUnits();
     recordVehicleTracks(s, this.zones);
     // After movement, so a mine bites the unit that actually stepped on it.
@@ -1271,6 +1273,7 @@ export class Simulation {
       unit.pinned = false;
       unit.running = false; unit.movementPace = 'walk';
       unit.morale = Math.max(unit.morale, CONFIG.morale.initial);
+      delete unit.fatigue; delete unit.cohesion; delete unit.panicTicks; delete unit.composureTicks;
       unit.path = [];
       unit.moveGoal = null;
       unit.targetId = null;
@@ -3821,6 +3824,24 @@ export class Simulation {
     return victims;
   }
 
+  /** Stay low or edge into adjacent cover without replacing the player's route. */
+  private shelter(unit: Unit): void {
+    if (unit.pinned || unit.path.length || unit.buildingPosition || unit.buildingOrder ||
+        unit.bridgePosition || unit.ambush || this.groundCover(unit.pos) > 0) return;
+    const s = this.state;
+    let best = 52, goal: Vec2 | undefined;
+    for (const structures of [s.trenches, s.sandbags, s.bunkers]) {
+      for (const { pos } of structures) {
+        const distance = dist(unit.pos, pos);
+        if (distance < best) { best = distance; goal = pos; }
+      }
+    }
+    if (goal && best > 0) {
+      const step = 15 / CONFIG.tickRate / best;
+      this.nudge(unit, (goal.x - unit.pos.x) * step, (goal.y - unit.pos.y) * step);
+    }
+  }
+
   private updateUnits(): void {
     const s = this.state;
     for (const target of s.units) {
@@ -3874,7 +3895,7 @@ export class Simulation {
           unit.ambush.prepTicks = Math.max(0, unit.ambush.prepTicks - 1);
         }
       }
-      this.updateMorale(unit);
+      this.updateMorale(unit, officerNearby);
 
       unit.reloadTimer = Math.max(0, unit.reloadTimer - 1);
       unit.shotTimer = Math.max(0, unit.shotTimer - 1);
@@ -3886,6 +3907,12 @@ export class Simulation {
       unit.mortarTimer = Math.max(0, (unit.mortarTimer ?? 0) - 1);
       unit.upgradeTimer = Math.max(0, (unit.upgradeTimer ?? 0) - 1);
       unit.buildingCooldown = Math.max(0, (unit.buildingCooldown ?? 0) - 1);
+      if (unit.composureTicks) unit.composureTicks--;
+      if (unit.panicTicks) {
+        if (!this.isCrossing) this.shelter(unit);
+        if (--unit.panicTicks === 0) steady(unit);
+        continue;
+      }
       if (unit.tankCrew && unit.tankCrew.bailoutTicks > 0) {
         unit.tankCrew.bailoutTicks--; unit.path = []; unit.moveGoal = null; unit.targetId = null;
         unit.burstRemaining = 0; unit.movementPace = 'walk';
@@ -4044,9 +4071,8 @@ export class Simulation {
     }
   }
 
-  private updateMorale(unit: Unit): void {
+  private updateMorale(unit: Unit, officerNearby: boolean): void {
     const tuning = CONFIG.morale;
-    const officerNearby = this.nearbyOfficer(unit);
     if (unit.pinned || unit.suppression > CONFIG.suppression.recoverThreshold) {
       const pressure = Math.max(0.25, unit.suppression / CONFIG.suppression.pinThreshold);
       const moraleSupportMult = officerNearby ? 0.65 : 1;
@@ -4067,7 +4093,7 @@ export class Simulation {
 
   private nearbyOfficer(unit: Unit): boolean {
     return this.state.units.some((ally) => ally.id !== unit.id && ally.team === unit.team && ally.role === (unit.team === 'friendly' ? 'officer' : 'field_officer')
-      && ally.health > 0 && !ally.dead && !ally.pinned && ally.crossed !== true
+      && ally.health > 0 && !ally.dead && !ally.pinned && !ally.panicTicks && ally.crossed !== true
       && dist(ally.pos, unit.pos) <= CONFIG.morale.officerAuraRange);
   }
 
@@ -5200,7 +5226,7 @@ export class Simulation {
       targetInTrench: specialistShot && unit.role === 'grenadier' ? false : inTrench,
       targetInBunker: specialistShot && unit.role === 'grenadier' ? false : inBunker,
       targetInMortarPit: inMortarPit,
-      targetStance: target.terrainCrawling ? 'prone' : target.stance,
+      targetStance: target.panicTicks || target.terrainCrawling ? 'prone' : target.stance,
       targetInFoliage: this.isInFoliage(target.pos),
       lineFoliageCount: foliageAlongLine(s.terrain, this.terrainKinds, unit.pos, target.pos),
       attackerPositionAccuracyMult: (emplacement?.accuracyMult ?? 1) * (ambushBonus ? CONFIG.ambush.accuracyMult : 1),
@@ -5631,7 +5657,8 @@ export class Simulation {
     const stanceSpeed = unit.crawling || unit.terrainCrawling ? 0.38 : unit.stance === 'prone' ? 0.55 : unit.stance === 'crouching' ? 0.78 : 1;
     const paceSpeed = unit.running && canRun(unit) ? CONFIG.infantryMovement.runSpeedMult : 1;
     const walkingSpeed = isVehicle(this.content, unit) ? 1 : CONFIG.infantryMovement.walkSpeedMult;
-    return baseSpeed * this.orders.speed(unit.id) * walkingSpeed * speedFactor * this.terrainEffectsFor(unit).speedMult * specializationSpeed * nightSpeed * weatherSpeed * stanceSpeed * paceSpeed * soldierAttributeMultiplier(unit, 'speed');
+    const fatigueSpeed = 1 - .0015 * (unit.fatigue ?? 0);
+    return baseSpeed * fatigueSpeed * this.orders.speed(unit.id) * walkingSpeed * speedFactor * this.terrainEffectsFor(unit).speedMult * specializationSpeed * nightSpeed * weatherSpeed * stanceSpeed * paceSpeed * soldierAttributeMultiplier(unit, 'speed');
   }
 
   /**

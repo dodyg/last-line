@@ -1065,6 +1065,7 @@ body.clean-view { overflow: hidden; }
 #map-alert { position:absolute; top:.5rem; right:.55rem; z-index:10; font-size:.75rem; background:#352a1eeb; color:var(--accent); }
 @media(max-width:600px) {
   #map-panel { width:min(54vw,36dvh); max-height:calc(75vw - 4rem); overflow:auto; }
+  #mini-map { max-width:max(7rem, calc(100vw - 15.5rem)); margin-inline:auto; }
   #map-toggle { padding-inline:.4rem; }
   #field-orders:has(#order-plan[aria-pressed=true]) ~ #field-map { bottom:3.35rem; }
   #field-orders:has(#order-plan[aria-pressed=true]) ~ #field-map #map-panel { max-height:calc(75vw - 7rem); }

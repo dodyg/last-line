@@ -9,13 +9,13 @@ export interface LinkStatus {
 }
 
 export function activeOfficer(u: Unit): boolean {
-  return u.team === 'friendly' && u.role === 'officer' && u.health > 0 && !u.dead && !u.crossed && !u.pinned;
+  return u.team === 'friendly' && u.role === 'officer' && u.health > 0 && !u.dead && !u.crossed && !u.panicTicks && !u.pinned;
 }
 
 export function commandLink(units: readonly Unit[], receivers: readonly Unit[]): LinkStatus {
   const officers = units.filter(activeOfficer);
   const radios = units.filter(u => u.team === 'friendly' && u.role === 'radio_engineer' && !u.dead && !u.crossed && u.health > 0);
-  const radio = radios.some(u => !u.pinned);
+  const radio = radios.some(u => !u.pinned && !u.panicTicks);
   const covered = receivers.filter(u => officers.some(o =>
     Math.hypot(o.pos.x - u.pos.x, o.pos.y - u.pos.y) <= CONFIG.morale.officerAuraRange)).length;
   const direct = covered > 0 && covered === receivers.length;

@@ -3024,6 +3024,10 @@ test.describe('Last Line smoke', () => {
     await page.locator('#map-toggle').click();
     for (const value of ['morale', 'cover', 'sight']) {
       await page.locator('#map-layer').selectOption(value);
+      if (value === 'morale') {
+        await expect(page.locator('#map-key')).toContainText('fatigue, cohesion');
+        await expect(page.locator('#sel-condition')).toContainText('Cohesion');
+      }
       await expect(page.locator('#intel-layer')).toBeVisible();
     }
     await expect(page.locator('#wave-style')).toContainText('Classic');

@@ -8,7 +8,7 @@ export function actingLeader(units: readonly Unit[]): Unit | undefined {
   const score = (u: Unit) => (u.role === 'officer' ? 1e6 : 0) + u.xp;
   let leader: Unit | undefined;
   for (const u of units) {
-    if (u.dead || u.crossed || u.health <= 0 || u.team !== 'friendly') continue;
+    if (u.dead || u.panicTicks || u.crossed || u.health <= 0 || u.team !== 'friendly') continue;
     if (!leader || score(u) > score(leader) || (score(u) === score(leader) && u.id < leader.id)) leader = u;
   }
   return leader;
@@ -30,7 +30,7 @@ export class SquadAutonomy {
     if ((!this.regroup && !this.retreat) || state.ticks % CONFIG.tickRate) return;
     const members = state.units.filter(u => u.team === 'friendly' && !u.dead && !u.crossed && u.health > 0);
     const busy = new Set(orders.list.flatMap(step => step.command.unitIds));
-    const free = (u: Unit) => !busy.has(u.id) && !u.pinned && !u.path.length && !u.buildingOrder &&
+    const free = (u: Unit) => !busy.has(u.id) && !u.panicTicks && !u.pinned && !u.path.length && !u.buildingOrder &&
       !u.buildingPosition && !u.patrol && !u.ambush && !u.roleDuty && !u.dodgingStrike &&
       u.medicalTargetId === undefined && u.supplyTargetId === undefined && (this.retry.get(u.id) ?? 0) <= state.ticks;
     const dispatch = (ids: number[], pos: Vec2) => {

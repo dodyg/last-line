@@ -1,10 +1,11 @@
+import { steady } from './psychology';
 import { CONFIG } from '../content/config';
 import { getContent } from '../content/validate';
 import { dist } from './combat';
 import type { CommandResult, RoleDuty, SimEvent, SimState, Unit, Vec2 } from './types';
 
 export const ROLE_ABILITIES: Partial<Record<Unit['role'], { kind: RoleDuty['kind']; label: string; description: string }>> = {
-  officer: { kind: 'rally', label: 'Rally nearby troops', description: 'For 12s, recover nearby infantry suppression and morale within 160px. Officer must remain unpinned and stationary. 45s cooldown.' },
+  officer: { kind: 'rally', label: 'Rally nearby troops', description: 'End panic within 160px. Restore morale and reduce suppression for 12s. Officer must remain unpinned and stationary. 45s cooldown.' },
   scout: { kind: 'observe', label: 'Establish observation post', description: 'Hold fire to watch with 540px spotting range; elevated posts reach 620px. Reports remain marked for 12s after contact is lost. Movement cancels.' },
   supply_officer: { kind: 'supply', label: 'Set up forward supply', description: 'Spend 3 points for 12 ammunition items. Supplies nearby troops within 90px, one item every 2s. Officer stays here; movement abandons remaining stock.' },
   engineer: { kind: 'repair', label: 'Queue nearby repairs', description: 'Repair standing buildings within 160px, most damaged first. Each point buys 40 health over 4s. Pauses while engaged, suppressed, or constructing; movement cancels.' },
@@ -15,7 +16,7 @@ export const ROLE_ABILITIES: Partial<Record<Unit['role'], { kind: RoleDuty['kind
 export function roleAbility(state: SimState, unit: Unit | undefined, target?: Vec2): CommandResult {
   if (!unit || unit.team !== 'friendly' || unit.dead || unit.health <= 0 || unit.crossed || !ROLE_ABILITIES[unit.role]) return { ok: false, reason: 'Select an available specialist.' };
   if (unit.roleDuty) { delete unit.roleDuty; return { ok: true }; }
-  if (unit.pinned || unit.buildingOrder || (unit.upgradeTimer ?? 0) > 0) return { ok: false, reason: 'This soldier must recover before using an ability.' };
+  if (unit.panicTicks || unit.pinned || unit.buildingOrder || (unit.upgradeTimer ?? 0) > 0) return { ok: false, reason: 'This soldier must recover before using an ability.' };
   if ((unit.roleCooldown ?? 0) > 0) return { ok: false, reason: `Ability ready in ${Math.ceil(unit.roleCooldown! / CONFIG.tickRate)}s.` };
   const kind = ROLE_ABILITIES[unit.role]!.kind;
   if (kind === 'suppress' && (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y))) return { ok: false, reason: 'Mark ground to suppress.' };
@@ -44,6 +45,7 @@ export function updateRoleAbilities(state: SimState, emit: (event: SimEvent) => 
     if (unit.pinned || (unit.upgradeTimer ?? 0) > 0) continue;
     if (duty.kind === 'rally') {
       for (const ally of state.units) if (ally.team === unit.team && !ally.dead && !ally.crossed && ally.health > 0 && dist(ally.pos, unit.pos) <= 160 && !['vehicle', 'gun_truck', 'troop_transport'].includes(ally.role)) {
+        steady(ally);
         ally.suppression = Math.max(0, ally.suppression - 9 / CONFIG.tickRate);
         ally.morale = Math.min(100, ally.morale + 4 / CONFIG.tickRate);
       }

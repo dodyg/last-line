@@ -133,7 +133,7 @@ export class FieldOrders {
       const step = this.live[i]!;
       const { command, wait } = step;
       const units = members.filter(u => command.unitIds.includes(u.id));
-      if (units.some(u => blocked.has(u.id) || (wait && (u.path.length > 0 || u.pinned)))) {
+      if (units.some(u => blocked.has(u.id) || u.panicTicks || (wait && (u.path.length > 0 || u.pinned)))) {
         for (const u of units) blocked.add(u.id);
         i++;
         continue;

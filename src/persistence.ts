@@ -442,6 +442,12 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       if (!boundedNumber(u.suppression, 0, CONFIG.suppression.max)) return fail('Corrupt suppression.');
       const morale = u.morale === undefined ? CONFIG.morale.initial : u.morale;
       if (!boundedNumber(morale, 0, 100)) return fail('Corrupt morale.');
+      for (const value of [u.fatigue, u.cohesion]) {
+        if (value !== undefined && !boundedNumber(value, 0, 100)) return fail('Corrupt infantry condition.');
+      }
+      for (const value of [u.panicTicks, u.composureTicks]) {
+        if (value !== undefined && (!boundedNumber(value, 0, 12 * CONFIG.tickRate) || !Number.isInteger(value))) return fail('Corrupt panic timer.');
+      }
       const unitWeaponUpgrades = team === 'friendly'
         ? { ...legacyWeaponUpgrades }
         : { accuracy: 0, reload: 0, damage: 0 };

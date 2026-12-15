@@ -105,7 +105,7 @@
                 <canvas id="mini-map" width="240" height="180" aria-label="Select a friendly or focus a location"></canvas>
                 <select id="map-layer" aria-label="Battlefield overlay">
                   <option value="none">Overview</option><option value="sight">Visibility estimate</option>
-                  <option value="cover">Cover estimate</option><option value="morale">Morale and stamina</option>
+                  <option value="cover">Cover estimate</option><option value="morale">Squad morale</option>
                 </select>
                 <small id="map-key">Select a blue dot or tap to focus</small>
               </div>
@@ -207,6 +207,7 @@
                   <div id="stamina-row" class="bar-row" title="Running endurance. Walking recovers stamina; resting recovers it faster."><span class="bar-label">Stam.</span><div class="bar"><div id="sel-stamina" class="bar-fill stamina"></div></div><span id="sel-stamina-text" class="bar-text"></span></div>
                 </div>
 
+                <p id="sel-condition" class="subtle" hidden></p>
                 <p id="sel-xp" class="subtle"></p>
                 <section id="sel-mine-queue" class="mine-queue" aria-label="Engineer mine orders" hidden>
                   <strong class="mine-queue-title"></strong>
@@ -695,6 +696,7 @@
                 <li><strong>Axis artillery.</strong> From wave 12, an observer who can see your squad calls the enemy barrage. Kill or suppress the observer to stop new fire missions; shells already incoming will still land. The shells can hit Axis infantry too.</li>
 
                 <li>Soldiers start with individual marksmanship. Kills improve their aim and nearby allies gain confidence; nearby casualties and suppression lower morale. Low morale reduces accuracy and movement speed. Morale recovers while safe, faster near allies.</li>
+                <li>Keep numbered squads together to build cohesion. Nearby veterans help steady soldiers. Panic briefly interrupts orders and spreads alarm, as does falling back. Use an officer’s Rally to calm nearby soldiers. Rest away from combat to shed fatigue and recover movement speed. Map → Squad morale shows all four condition bars.</li>
 
                 <li>Kills improve aim and reload speed; range, cover, suppression, and morale affect every shot. Missed cannon and anti-tank rounds scatter.</li>
 
