@@ -1069,3 +1069,7 @@ body.clean-view { overflow: hidden; }
   #field-orders:has(#order-plan[aria-pressed=true]) ~ #field-map { bottom:3.35rem; }
   #field-orders:has(#order-plan[aria-pressed=true]) ~ #field-map #map-panel { max-height:calc(75vw - 7rem); }
 }
+
+.order-settings { margin: .35rem 0; padding: .4rem 0; border-block: 1px solid var(--panel-edge); }
+.order-settings summary { color: var(--accent); cursor: pointer; padding: .3rem 0; }
+.order-settings input { accent-color: var(--accent); }

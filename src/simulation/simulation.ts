@@ -580,6 +580,8 @@ export class Simulation {
     this.updateMines();
     this.updateConstruction();
     this.updateAutomaticSupportRequests();
+    if (!this.isCrossing) this.orders.autonomy.update(s, this.orders,
+      (ids, pos) => this.commandMoveGroup(ids, pos, this.orders.formation).ok);
     this.updateCampaignObjective();
     this.updateSmoke();
     this.updateFlares();
@@ -1550,10 +1552,14 @@ export class Simulation {
   private updateAutomaticSupportRequests(): void {
     const s = this.state, tuning = CONFIG.automaticSupport;
     if (s.phase !== 'running' || this.isCrossing) return;
-    for (const unit of s.units) {
-      if (unit.team !== 'friendly' || unit.dead || unit.crossed || unit.health <= 0
-        || isVehicle(this.content, unit) || unit.xp < tuning.unlockXp) continue;
-      if (this.needsMedic(unit) && s.ticks >= (unit.autoMedicCallAfter ?? 0) && this.commandCallMedic(unit.id).ok) {
+    const policy = this.orders.autonomy;
+    const candidates = policy.urgentFirst ? this.livingFriendlies().sort((a,b) => a.health - b.health || a.id - b.id) : s.units;
+    for (const unit of candidates) {
+      if (unit.team !== 'friendly' || unit.dead || unit.crossed || unit.health <= 0 || isVehicle(this.content, unit)) continue;
+      const care = policy.eligible(policy.care, unit);
+      const supply = policy.eligible(policy.resupply, unit);
+      if (!care && !supply) continue;
+      if (care && this.needsMedic(unit) && s.ticks >= (unit.autoMedicCallAfter ?? 0) && this.commandCallMedic(unit.id).ok) {
         unit.autoMedicCallAfter = s.ticks + sec(tuning.retrySeconds);
         this.emit({ type: 'automaticSupportRequested', unitId: unit.id, kind: 'medic' });
       }
@@ -1561,7 +1567,7 @@ export class Simulation {
         : unit.role === 'at' ? (unit.rockets ?? this.content.friendly.at.rockets ?? 0) <= 0
         : unit.role === 'mortarman' ? (unit.mortarBombs ?? this.content.friendly.mortarman.mortarBombs ?? 0) <= 0
         : (unit.role === 'rifleman' || unit.role === 'engineer' || unit.role === 'assault_infantry') && unit.grenades <= 0;
-      if (empty && s.ticks >= (unit.autoSupplyCallAfter ?? 0)
+      if (supply && empty && s.ticks >= (unit.autoSupplyCallAfter ?? 0)
         && (unit.role === 'rifleman' || unit.role === 'engineer' || unit.role === 'assault_infantry' || unit.role === 'at' || unit.role === 'mortarman' || unit.role === 'grenadier' || unit.role === 'flamethrower')
         && this.commandCallSupplies(unit.id, unit.role).ok) {
         unit.autoSupplyCallAfter = s.ticks + sec(tuning.retrySeconds);
@@ -1575,13 +1581,13 @@ export class Simulation {
   private cancelSupportRequest(medic: Unit): void {
     if (medic.medicalTargetId !== undefined) {
       const patient = this.findUnit(medic.medicalTargetId);
-      if (patient && patient.xp >= CONFIG.automaticSupport.unlockXp) patient.autoMedicCallAfter = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
+      if (patient && this.orders.autonomy.eligible(this.orders.autonomy.care, patient)) patient.autoMedicCallAfter = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
       this.state.medicalQueue = this.state.medicalQueue?.filter((id) => id !== medic.medicalTargetId);
       clearSupport(medic, 'medical');
     }
     if (medic.supplyTargetId !== undefined) {
       const recipient = this.findUnit(medic.supplyTargetId);
-      if (recipient && recipient.xp >= CONFIG.automaticSupport.unlockXp) recipient.autoSupplyCallAfter = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
+      if (recipient && this.orders.autonomy.eligible(this.orders.autonomy.resupply, recipient)) recipient.autoSupplyCallAfter = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
       if (recipient) delete recipient.pendingWeaponId;
       this.state.grenadeSupplyQueue = this.state.grenadeSupplyQueue?.filter((id) => id !== medic.supplyTargetId);
       clearSupport(medic, 'supply');
@@ -1685,6 +1691,8 @@ export class Simulation {
         medic.path = []; medic.moveGoal = null; medic.running = false;
       }
     }
+    if (this.orders.autonomy.urgentFirst) this.state.medicalQueue.sort((a,b) =>
+      this.findUnit(a)!.health - this.findUnit(b)!.health);
     for (const id of this.state.medicalQueue) {
       if (supportRequest(id, medics.map((u) => u.medicalTargetId)).phase === 'assigned') continue;
       const patient = this.findUnit(id)!;

@@ -79,6 +79,16 @@
                 <div class="plan-head"><span>Groups</span><button id="order-assign" aria-pressed="false">Assign</button></div>
                 <div id="order-groups"></div>
                 <p>Ctrl + 1–9 assigns a group. Press its number to recall. Shift + right-click adds a waypoint.</p>
+                <details class="order-settings">
+                  <summary>Squad autonomy</summary>
+                  <label>Medic calls <select id="order-care"><option value="veterans">Veterans</option><option value="everyone">Everyone</option><option value="manual">Manual</option></select></label>
+                  <label>Resupply <select id="order-resupply"><option value="veterans">Veterans</option><option value="everyone">Everyone</option><option value="manual">Manual</option></select></label>
+                  <label>Medic priority <select id="order-triage"><option value="fifo">First call</option><option value="urgent">Lowest HP</option></select></label>
+                  <label>Fall back at <select id="order-retreat"><option value="0">Manual</option><option value="20">20 HP</option><option value="35">35 HP</option><option value="50">50 HP</option></select></label>
+                  <label>Regroup idle members <input id="order-regroup" type="checkbox"></label>
+                  <p id="order-leaders"></p>
+                  <p>For this sector. Assign a group to regroup or set fallback points for wounded soldiers.</p>
+                </details>
                 <strong>Orders</strong>
                 <ol id="order-list"></ol>
               </section>

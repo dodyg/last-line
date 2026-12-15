@@ -1,3 +1,4 @@
+import { SquadAutonomy } from './autonomy';
 import { CONFIG } from '../content/config';
 import type { Command, CommandResult, SimState, Vec2 } from './types';
 
@@ -40,6 +41,7 @@ const accepted = { ok: true };
 
 /** Field orders belong to the current sector. Drafts never mutate the live route. */
 export class FieldOrders {
+  readonly autonomy = new SquadAutonomy();
   formation: Formation = 'compact';
   readonly groups = new Map<number, number[]>();
   readonly fallback = new Map<number, Vec2>();

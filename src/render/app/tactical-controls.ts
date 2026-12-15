@@ -1,3 +1,4 @@
+import { actingLeader } from '../../simulation/autonomy';
 import type { GameController } from '../../game/controller';
 import type { FieldOrders, Formation, Order } from '../../simulation/tactics';
 import { fireOrdersForRole, type FireOrder, type Vec2 } from '../../simulation/types';
@@ -24,6 +25,15 @@ export class TacticalControls {
   constructor(private game: GameController, private project: (pos: Vec2) => Vec2 | null) {
     const signal = this.abort.signal;
     const click = (id: string, fn: () => void) => el(id).addEventListener('click', fn, { signal });
+    for (const key of ['care','resupply','retreat','triage','regroup']) el(key).addEventListener('change', () => {
+      const policy = game.tacticalSim?.orders.autonomy;
+      if (!policy) return;
+      const input = el(key) as HTMLInputElement;
+      if (key === 'regroup') policy.regroup = input.checked;
+      else if (key === 'retreat') policy.retreat = Number(input.value);
+      else if (key === 'triage') policy.urgentFirst = input.value === 'urgent';
+      else if (key === 'care' || key === 'resupply') policy[key] = input.value as typeof policy.care;
+    }, { signal });
     click('open', () => this.open(this.panel.hidden === true));
     click('close', () => this.open(false));
     click('plan', () => this.togglePlan(true));
@@ -166,6 +176,10 @@ export class TacticalControls {
     el('open').textContent = 'Tactics' + (orders.list.length ? ' · ' + orders.list.length : '');
     this.shape.value = orders.formation;
     if (this.panel.hidden) return;
+    const policy = orders.autonomy;
+    for (const key of ['care','resupply','retreat'] as const) (el(key) as HTMLSelectElement).value = String(policy[key]);
+    (el('regroup') as HTMLInputElement).checked = policy.regroup;
+    (el('triage') as HTMLSelectElement).value = policy.urgentFirst ? 'urgent' : 'fifo';
     el('summary').textContent = (orders.planning ? 'Time frozen' : 'Live') + ' · ' + ids.length + ' selected';
     for (const key of ['move','add','set','rule']) el(key).toggleAttribute('disabled', !ids.length);
     el('return').toggleAttribute('disabled', !ids.some(id => orders.fallback.has(id)));
@@ -219,6 +233,14 @@ export class TacticalControls {
     }
     const preview = this.target || this.game.mode.kind === 'move' || (orders.planning && this.game.mode.kind === 'none');
     if ((!preview || !this.cursor || !ids.length) && !this.target && !el('hint').hidden) el('hint').hidden = true;
+    if (!this.panel.hidden && sim.state.ticks % 10 === 0) {
+      const leaders = [];
+      for (const [n, group] of orders.groups) {
+        const lead = actingLeader(sim.state.units.filter(u => group.includes(u.id)));
+        if (lead) leaders.push('Group ' + n + ' · ' + lead.role + ' #' + lead.id);
+      }
+      el('leaders').textContent = leaders.join(' / ');
+    }
     const show = !!preview || !this.panel.hidden || orders.list.length > 0;
     if (!show) { this.signature = 'idle'; if (!this.layer.hidden) this.layer.hidden = true; return; }
     const now = performance.now();
