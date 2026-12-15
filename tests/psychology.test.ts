@@ -115,7 +115,8 @@ describe('infantry psychology', () => {
     }
     const fresh = distance(0);
     expect(fresh).toBeGreaterThan(0);
-    expect(distance(100)).toBeCloseTo(fresh * .85);
+    expect(distance(70)).toBeCloseTo(fresh * .895);
+    expect(distance(100)).toBeCloseTo(fresh * .75);
   });
 
   it('preserves condition across saves and rejects invalid values', () => {

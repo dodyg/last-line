@@ -1024,9 +1024,14 @@ export interface GameConfig {
   gunfireOrder: { memorySeconds: number; retrySeconds: number };
   field: { width: number; height: number };
   tickRate: number;
+  vehicleSpeedMult: number;
   infantryMovement: {
     walkSpeedMult: number;
     runSpeedMult: number;
+    crawlSpeedMult: number;
+    fatigueThreshold: number;
+    fatiguePenalty: number;
+    exhaustionPenalty: number;
     runSeconds: number;
     walkingRecoverySeconds: number;
     restingRecoverySeconds: number;

@@ -1737,6 +1737,7 @@ test.describe('Last Line smoke', () => {
     soldier.pos = { x: 360, y: 600 }; soldier.prevPos = { ...soldier.pos };
     soldier.stance = 'standing'; soldier.crawling = false; soldier.terrainCrawling = false;
     soldier.movementPace = 'walk'; soldier.running = false; soldier.stamina = 1;
+    soldier.attributes!.endurance = 75; // 8.8 seconds at full stamina.
     soldier.path = []; soldier.moveGoal = null; soldier.reloadTimer = 100_000; soldier.grenades = 0;
     staged.scheduler.prepTicksLeft = 100_000; staged.weather = 'clear'; staged.weatherChangeTick = 100_000;
     await call<void>(page, 'pause');
@@ -1757,7 +1758,7 @@ test.describe('Last Line smoke', () => {
       .toBeGreaterThan(Math.hypot(walking.pos.x - soldier.pos.x, walking.pos.y - soldier.pos.y) / 10 * 1.5);
     await expect(page.locator('#sel-action')).toContainText('Running');
     await expect(page.locator('.roster-soldier').first()).toContainText('Running');
-    await expect(page.locator('#sel-action')).toContainText('7s stamina');
+    await expect(page.locator('#sel-action')).toContainText('8s stamina');
     await expect(page.locator('#btn-run')).toHaveAccessibleName('Switch to walking');
     await page.screenshot({ path: testInfo.outputPath('running-stamina.png') });
     await call<void>(page, 'save'); await page.reload();
@@ -1765,7 +1766,7 @@ test.describe('Last Line smoke', () => {
     await call<void>(page, 'step', 0);
     await page.locator('.roster-soldier').first().click(); await call<void>(page, 'step', 0);
     expect((await getState(page))!.units[0]!.stamina).toBe(running.stamina);
-    const remaining = Math.round(running.stamina! * CONFIG.infantryMovement.runSeconds * CONFIG.tickRate);
+    const remaining = Math.round(8.8 * CONFIG.tickRate) - 30;
     await call<void>(page, 'step', remaining);
     const exhausted = (await getState(page))!.units[0]!;
     expect(exhausted.stamina).toBe(0); expect(exhausted.running).toBe(false);

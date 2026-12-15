@@ -2433,7 +2433,9 @@ describe('marching north to the next map', () => {
     const uninterrupted = Simulation.fromSnapshot(JSON.parse(JSON.stringify(json)) as SimSnapshot);
     for (const instance of [restored, uninterrupted]) {
       let steps = 0;
-      while (instance.state.mapNumber === 1 && steps < 900) {
+      // Allow the same travel distance at the slower walking pace.
+      const marchLimit = Math.ceil(30 * CONFIG.tickRate * .75 / CONFIG.infantryMovement.walkSpeedMult);
+      while (instance.state.mapNumber === 1 && steps < marchLimit) {
         // Order whoever is left to the exit band, exactly as a player would.
         if (steps % 40 === 0) {
           const straggler = instance.state.units.find((u) => u.team === 'friendly' && u.crossed !== true);

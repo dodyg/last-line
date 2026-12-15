@@ -49,7 +49,7 @@ import { latestNightContact, nightContactFor, recordNightGunfire } from './perce
 import { BUILDING_FACINGS, buildingArchitecture, buildingLevels, buildingSlot, containsBuilding, positionCapacity, positionFacing, unitBuildingHeight, unitEyeHeight, FLOOR_HEIGHT } from './buildings';
 import type { BuildingFacing, BuildingLevel, BuildingPosition } from './types';
 import { ELEVATION, elevationAt, elevationTraversal, slopeAt } from './elevation';
-import { canRun, updateStamina } from './movement';
+import { canRun, runDuration, updateStamina } from './movement';
 import { damageTankComponent, tankImmobilized, TANK_COMPONENTS } from './tank-damage';
 import { nextSeasonalWeather, seasonForSeed, SEASON_WEATHER } from './seasons';
 import { strikeIsImminent } from './incoming-fire';
@@ -677,8 +677,8 @@ export class Simulation {
       previous = next;
     }
     if (!canRun(unit)) return 'Travel ~' + Math.ceil(seconds) + 's';
-    const endurance = CONFIG.infantryMovement.runSeconds * soldierAttributeMultiplier(unit, 'endurance');
-    const factor = CONFIG.infantryMovement.runSpeedMult;
+    const endurance = runDuration(unit);
+    const factor = CONFIG.infantryMovement.runSpeedMult / CONFIG.infantryMovement.walkSpeedMult;
     const available = (unit.stamina ?? 1) >= CONFIG.infantryMovement.minimumRunStamina ? unit.stamina ?? 1 : 0;
     const run = Math.min(seconds / factor, available * endurance);
     return 'Walk ~' + Math.ceil(seconds) + 's · Run ~' + Math.ceil(seconds - run * (factor - 1)) + 's · −' + Math.round(run / endurance * 100) + '% stamina';
@@ -5682,11 +5682,16 @@ export class Simulation {
     const weatherSpeed = CONFIG.weather[this.state.weather].movementMult;
     // Wading a river or ploughing through mud costs pace for both sides alike:
     // soft ground is a fact of the battlefield, not a weapon.
-    const stanceSpeed = unit.crawling || unit.terrainCrawling ? 0.38 : unit.stance === 'prone' ? 0.55 : unit.stance === 'crouching' ? 0.78 : 1;
-    const paceSpeed = unit.running && canRun(unit) ? CONFIG.infantryMovement.runSpeedMult : 1;
-    const walkingSpeed = isVehicle(this.content, unit) ? 1 : CONFIG.infantryMovement.walkSpeedMult;
-    const fatigueSpeed = 1 - .0015 * (unit.fatigue ?? 0);
-    return baseSpeed * fatigueSpeed * this.orders.speed(unit.id) * walkingSpeed * speedFactor * this.terrainEffectsFor(unit).speedMult * specializationSpeed * nightSpeed * weatherSpeed * stanceSpeed * paceSpeed * soldierAttributeMultiplier(unit, 'speed');
+    const tuning = CONFIG.infantryMovement;
+    const crawl = unit.crawling || unit.terrainCrawling;
+    const stance = unit.stance === 'prone' ? .55 : unit.stance === 'crouching' ? .78 : 1;
+    const pace = isVehicle(this.content, unit) ? CONFIG.vehicleSpeedMult
+      : crawl ? tuning.crawlSpeedMult
+      : unit.running && canRun(unit) ? tuning.runSpeedMult : tuning.walkSpeedMult * stance;
+    const fatigue = unit.fatigue ?? 0;
+    const exhaustion = crawl ? 0 : Math.max(0, fatigue - tuning.fatigueThreshold) / (100 - tuning.fatigueThreshold);
+    const fatigueSpeed = 1 - tuning.fatiguePenalty * fatigue / 100 - tuning.exhaustionPenalty * exhaustion;
+    return baseSpeed * fatigueSpeed * this.orders.speed(unit.id) * pace * speedFactor * this.terrainEffectsFor(unit).speedMult * specializationSpeed * nightSpeed * weatherSpeed * soldierAttributeMultiplier(unit, 'speed');
   }
 
   /**

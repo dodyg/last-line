@@ -26,6 +26,7 @@ import { fireOrdersForRole, type FireOrder, type FriendlyRole, type SimState, ty
 import { campaignGoal, sectorWaves, operationOrders } from '../content/operations';
 import type { UIMode } from '../game/controller';
 
+import { runDuration } from '../simulation/movement';
 import { SOLDIER_ATTRIBUTES, soldierAttributeMultiplier, soldierName, soldierRank } from '../simulation/soldiers';
 
 import { contactBearing, latestNightContact } from '../simulation/perception';
@@ -1999,7 +2000,7 @@ export class Hud {
 
       this.el.btnRun.title = runOrdered ? 'Return selected soldiers to walking.'
 
-        : 'Stand upright and run at 1.8× walking speed for up to 8 seconds. Needs 25% stamina; pinned soldiers and soldiers on steep ground cannot run. Arrival or exhaustion returns to walking.';
+        : 'Stand upright and run at about twice walking speed. Endurance determines how long soldiers can run. Needs 25% stamina; pinned soldiers and soldiers on steep ground cannot run. Arrival or exhaustion returns to walking.';
 
     }
 
@@ -2184,7 +2185,7 @@ export class Hud {
 
       } else if (selected.terrainCrawling) action = 'Crawling on steep ground';
 
-      else if (selected.path.length > 0 && selected.running) action = `Running · ${Math.ceil((selected.stamina ?? 1) * CONFIG.infantryMovement.runSeconds - 1e-9)}s stamina`;
+      else if (selected.path.length > 0 && selected.running) action = `Running · ${Math.ceil((selected.stamina ?? 1) * runDuration(selected) - 1e-9)}s stamina`;
 
       else if (selected.role === 'mortarman' && !usesBackupRifle(selected, getContent())) action = selected.path.length > 0
 

@@ -12,8 +12,12 @@ export const CONFIG: GameConfig = {
   gunfireOrder: { memorySeconds: 12, retrySeconds: 1 },
   field: { width: 960, height: 720 },
   tickRate: 30,
+  vehicleSpeedMult: .9,
   infantryMovement: {
-    walkSpeedMult: .75, runSpeedMult: 1.8, runSeconds: 8, walkingRecoverySeconds: 16,
+    // Independent fractions of the role speed, including the crawl posture.
+    walkSpeedMult: .6375, runSpeedMult: 1.2825, crawlSpeedMult: .285,
+    fatigueThreshold: 70, fatiguePenalty: .15, exhaustionPenalty: .10,
+    runSeconds: 8, walkingRecoverySeconds: 16,
     restingRecoverySeconds: 10, minimumRunStamina: .25, enemyRunStamina: .75,
   },
   incomingFire: { artilleryWarningSeconds: 1, mortarWarningSeconds: .6, airSupportWarningSeconds: 4 },

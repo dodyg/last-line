@@ -42,7 +42,7 @@ describe('walking and limited running', () => {
     expect(running.unit.stamina).toBe(1);
     expect(running.unit.running).toBe(false);
     walking.move(); running.move(); walking.tick(30); running.tick(30);
-    expect((running.unit.pos.x - 36) / (walking.unit.pos.x - 36)).toBeCloseTo(CONFIG.infantryMovement.runSpeedMult);
+    expect((running.unit.pos.x - 36) / (walking.unit.pos.x - 36)).toBeCloseTo(CONFIG.infantryMovement.runSpeedMult / CONFIG.infantryMovement.walkSpeedMult);
     expect(running.unit.running).toBe(true);
     expect(running.unit.stamina).toBeCloseTo(1 - 1 / CONFIG.infantryMovement.runSeconds);
   });
@@ -107,11 +107,24 @@ describe('walking and limited running', () => {
     unit.role = 'gun_truck'; expect(run().ok).toBe(false);
   });
 
-  it('keeps vehicle travel speed unchanged', () => {
+  it('slows walking by 15% and running by 5% while preserving crawl speed', () => {
+    for (const pace of ['walk', 'run', 'crawl']) {
+      const { sim, unit, move, run, tick } = fixture();
+      move();
+      if (pace === 'run') run();
+      if (pace === 'crawl') { unit.crawling = true; unit.stance = 'prone'; }
+      tick(CONFIG.tickRate);
+      const previousWalk = sim.content.friendly.rifleman.speed * .75;
+      const factor = pace === 'walk' ? .85 : pace === 'run' ? 1.8 * .95 : .38;
+      expect(unit.pos.x - 36).toBeCloseTo(previousWalk * factor);
+    }
+  });
+
+  it('slows vehicle travel by ten percent', () => {
     const { sim, unit, move, tick } = fixture();
     unit.role = 'gun_truck';
     move(); tick(CONFIG.tickRate);
-    expect(unit.pos.x - 36).toBeCloseTo(sim.content.friendly.gun_truck.speed);
+    expect(unit.pos.x - 36).toBeCloseTo(sim.content.friendly.gun_truck.speed * .9);
   });
 
   it.each([
@@ -123,7 +136,7 @@ describe('walking and limited running', () => {
     const { sim, unit, move, tick, data } = fixture(enemy);
     unit.role = 'gun_truck';
     data.zones.roads = [{ points: [{ x: 0, y: 600 }, { x: 960, y: 600 }], halfWidth: 10, surface }];
-    const baseSpeed = enemy ? sim.content.enemy.gun_truck.speed : sim.content.friendly.gun_truck.speed;
+    const baseSpeed = (enemy ? sim.content.enemy.gun_truck.speed : sim.content.friendly.gun_truck.speed) * CONFIG.vehicleSpeedMult;
     move(); tick(CONFIG.tickRate);
     expect(unit.pos.x - 36).toBeCloseTo(baseSpeed * 2);
     expect(sim.terrainEffectsFor(unit).speedMult).toBe(2);
