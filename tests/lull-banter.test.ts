@@ -89,3 +89,32 @@ describe('lull soldier banter', () => {
     expect(radio.takeBanterInterruption()).toBe(true);
   });
 });
+
+describe('relevant field chatter', () => {
+  it('uses role and team ambient chatter during a quiet lull', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const sim = new Simulation(2026);
+    sim.state.units = sim.state.units.filter((unit) => unit.team === 'friendly').slice(0, 1);
+    const unit = sim.state.units[0]!;
+    unit.role = 'rifleman'; unit.pos = { x: 492, y: 612 };
+    unit.pinned = false; unit.suppression = 0; unit.targetId = null; unit.health = 100;
+    const radio = new RadioDirector();
+    radio.consider([], sim.state.units, 0, undefined, undefined, 'prep', 0);
+    const chatter = radio.consider([], sim.state.units, 6 * CONFIG.tickRate, undefined, undefined, 'prep', 0);
+    expect(chatter?.text).toBe('Clean your sights and check the bolt.');
+    expect(chatter?.reply).toBeUndefined();
+  });
+
+  it('uses weather complaint lines when the weather changes', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+    const sim = new Simulation(2026);
+    sim.state.units = sim.state.units.filter((unit) => unit.team === 'friendly').slice(0, 1);
+    const unit = sim.state.units[0]!;
+    unit.pos = { x: 492, y: 612 };
+    unit.pinned = false; unit.suppression = 0; unit.targetId = null; unit.health = 100;
+    const radio = new RadioDirector();
+    const chatter = radio.consider([{ type: 'weatherChanged', weather: 'heavyRain' }], sim.state.units, 100, 'heavyRain', undefined, 'prep', 0);
+    expect(chatter?.text).toMatch(/rain|hedge|coat|biscuit/i);
+    expect(chatter?.cue).toBe('ambient');
+  });
+});

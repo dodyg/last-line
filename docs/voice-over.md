@@ -8,10 +8,11 @@ cached. Replies prefetch while the opening line plays. Downloaded clips play off
 The first interaction also removes this game's obsolete voice-model cache,
 preserving unrelated cached data.
 
-The combat phrase pack contains 98 clips: two American soldier voices, two variations
-for each of the 13 chatter cues, exact common event reports and support requests,
-a preview for each soldier voice, and two Control acknowledgments. The manifest
-at `src/assets/ww2/voices/soldiers/manifest.json` lists every transcript and file.
+The combat and ambient phrase pack contains 214 clips: two American soldier voices,
+two variations for each of the 13 chatter cues, exact common event reports and
+support requests, a preview for each soldier voice, two Control acknowledgments,
+and 58 weather, food and role complaint lines recorded in both soldier voices. The
+manifest at `src/assets/ww2/voices/soldiers/manifest.json` lists every transcript and file.
 Speaker IDs select a consistent soldier voice; Control has its own voice.
 
 All 102 lull conversations have prerecorded openings and replies in both voice slots,
