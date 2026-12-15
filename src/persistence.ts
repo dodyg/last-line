@@ -275,12 +275,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   // v26 preserves bullet and blast damage to individual tree cells.
   // v30 preserves prepared ambush arcs and remaining opening-burst bonuses.
   // v31 preserves comfort-item requests and delivery cooldowns during lulls.
+  // v32 preserves supply stock, weather exposure and poncho state, fortification health, and counter-battery windows.
   // v29 preserves sapper missions, enemy demolition fuses, and demolished bridges.
   // v28 preserves barbed wire and enemy cutting progress.
   // v27 preserves planted satchel charges and their remaining fuse time.
   // Older vehicles resume with their lights on and old infantry do not gain vehicle lighting.
   // Each older version loads with the features it knew.
-  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
   if (typeof obj.schemaVersion !== 'number' || !supportedVersions.includes(obj.schemaVersion)) {
     return { error: `Unsupported save version (found ${String(obj.schemaVersion)}).` };
   }
@@ -625,6 +626,10 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         || !canIssueWeapon({ team, role: role as UnitRole }, u.assignedWeaponId) || !content.weapons[u.assignedWeaponId])) return fail('Corrupt issued weapon.');
       if (u.pendingWeaponId !== undefined && (typeof u.pendingWeaponId !== 'string'
         || !canIssueWeapon({ team, role: role as UnitRole }, u.pendingWeaponId) || !content.weapons[u.pendingWeaponId])) return fail('Corrupt weapon delivery.');
+      if (u.supplyStock !== undefined && (team !== 'friendly' || role !== 'supply_officer'
+        || !boundedNumber(u.supplyStock, 0, CONFIG.supplyStock.max) || !Number.isInteger(u.supplyStock))) return fail('Corrupt supply stock.');
+      if (u.poncho !== undefined && typeof u.poncho !== 'boolean') return fail('Corrupt poncho state.');
+      if (u.weatherExposure !== undefined && !boundedNumber(u.weatherExposure, 0, 100)) return fail('Corrupt weather exposure.');
       if (u.comfortItem !== undefined && (team !== 'friendly' || ['vehicle', 'gun_truck', 'troop_transport', 'supply_officer'].includes(role as string)
         || !isComfortItem(u.comfortItem))) return fail('Corrupt comfort supply request.');
       if (u.comfortReadyAt !== undefined && (!boundedNumber(u.comfortReadyAt, 0, Number.MAX_SAFE_INTEGER) || !Number.isSafeInteger(u.comfortReadyAt))) return fail('Corrupt comfort supply timer.');
@@ -796,7 +801,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (typeof raw !== 'object' || raw === null) return null;
     const target = raw as Record<string, unknown>;
     if (target.kind === 'bridge' && validBridgeKey(target.key)) return { kind: 'bridge', key: target.key };
-    if ((target.kind === 'building' || target.kind === 'bunker') && Number.isSafeInteger(target.id) && (target.id as number) > 0) {
+    if ((target.kind === 'building' || target.kind === 'bunker' || target.kind === 'sandbag' || target.kind === 'trench')
+      && Number.isSafeInteger(target.id) && (target.id as number) > 0) {
       return { kind: target.kind, id: target.id as number };
     }
     return null;
@@ -914,7 +920,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt sandbag position.');
     const pp = pos as Record<string, unknown>;
     if (!boundedNumber(pp.x, 0, CONFIG.field.width) || !boundedNumber(pp.y, 0, CONFIG.field.height)) return fail('Sandbag out of bounds.');
-    sandbags.push(b as unknown as SimSnapshot['sandbags'][number]);
+    if (b.health !== undefined && !boundedNumber(b.health, 0, CONFIG.fortification.sandbagHealth)) return fail('Corrupt sandbag health.');
+    sandbags.push({ id: b.id as number, pos: { x: pp.x as number, y: pp.y as number }, ...(b.health === undefined ? {} : { health: b.health as number }) });
   }
 
   // Trenches were added after the original save schema shipped. Older saves
@@ -930,7 +937,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt trench position.');
     const pp = pos as Record<string, unknown>;
     if (!boundedNumber(pp.x, 0, CONFIG.field.width) || !boundedNumber(pp.y, 0, CONFIG.field.height)) return fail('Trench out of bounds.');
-    trenches.push(trench as unknown as SimSnapshot['trenches'][number]);
+    if (trench.health !== undefined && !boundedNumber(trench.health, 0, CONFIG.fortification.trenchHealth)) return fail('Corrupt trench health.');
+    trenches.push({ id: trench.id as number, pos: { x: pp.x as number, y: pp.y as number }, ...(trench.health === undefined ? {} : { health: trench.health as number }) });
   }
 
   const bunkersRaw = obj.bunkers ?? [];
@@ -1096,6 +1104,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   // battery that is ready, exactly as they would with a cooldown of zero.
   const enemyArtilleryCooldown = obj.enemyArtilleryCooldown ?? 0;
   if (!boundedNumber(enemyArtilleryCooldown, 0, 1e6)) return fail('Corrupt enemy artillery cooldown.');
+  const enemyArtilleryExposedUntil = obj.enemyArtilleryExposedUntil ?? 0;
+  if (!boundedNumber(enemyArtilleryExposedUntil, 0, 1e12) || !Number.isSafeInteger(enemyArtilleryExposedUntil)) return fail('Corrupt enemy counter-battery window.');
   const foodSupplyCooldown = obj.foodSupplyCooldown ?? 0;
   if (!boundedNumber(foodSupplyCooldown, 0, 1e6)) return fail('Corrupt food supply cooldown.');
   if (typeof obj.endless !== 'boolean') return fail('Corrupt endless flag.');
@@ -1216,7 +1226,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   }
 
   const snap: SimSnapshot = {
-    schemaVersion: 31,
+    schemaVersion: 32,
     ...(obj.runMode === 'operation' || obj.runMode === 'campaign' || obj.runMode === 'assault' ? { runMode: obj.runMode } : {}),
     season,
     ...(isCampaignCountry(obj.campaignCountry) ? { campaignCountry: obj.campaignCountry } : {}),
@@ -1279,6 +1289,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     airSupportCooldown: airSupportCooldown as number,
     flareCooldown: flareCooldown as number,
     enemyArtilleryCooldown: enemyArtilleryCooldown as number,
+    enemyArtilleryExposedUntil: enemyArtilleryExposedUntil as number,
     foodSupplyCooldown: foodSupplyCooldown as number,
     endless: obj.endless as boolean,
     phase: obj.phase as SimSnapshot['phase'],

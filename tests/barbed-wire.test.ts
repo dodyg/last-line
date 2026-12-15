@@ -165,7 +165,7 @@ describe('barbed wire and breach lanes', () => {
     const old = sim.snapshot(); old.schemaVersion = 27; delete old.barbedWire;
     const migrated = validateSnapshot(old);
     if ('error' in migrated) throw new Error(migrated.error);
-    expect(migrated.snap.schemaVersion).toBe(31);
+    expect(migrated.snap.schemaVersion).toBe(32);
     expect(migrated.snap.barbedWire).toEqual([]);
   });
 

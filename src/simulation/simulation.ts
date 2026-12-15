@@ -6,7 +6,7 @@ import { FieldOrders, layout, type Formation } from './tactics';
 import { sapperMission, resetSapperMission, assignSapperMission, plantSapperCharge, supportDispatch, supportRequest, assignSupport, clearSupport, buildingOrderPhase, transportPhase, finishTransportUnload, smokeAssaultPhase, deploySmokeAssault } from './workflow-states';
 import { inRubble, weatherGroundEffects } from './environment';
 import { roleAbility, updateRoleAbilities } from './role-abilities';
-import { applyComfort, canRequestComfort, comfortItemFor, needsComfort } from './comfort';
+import { applyComfort, canRequestComfort, comfortItemFor, needsComfort, needsPoncho } from './comfort';
 import { crewTuning, crewArcContains, updateCrew } from './specialists';
 import { MAX_WRECKS, recordVehicleTracks } from './battle-wear';
 import { AMBUSH_ARCS, ambushShape, insideAmbushArc, supportsAmbush } from './ambush';
@@ -189,7 +189,7 @@ export class Simulation {
     const squad = CONFIG.start.squad;
     const state: SimState = {
       season: terrain.season,
-      schemaVersion: 31,
+      schemaVersion: 32,
       ...(terrain.campaignCountry === undefined ? {} : { campaignCountry: terrain.campaignCountry }),
       seed,
       rng: { s: seed >>> 0 },
@@ -251,6 +251,7 @@ export class Simulation {
       // The Axis battery starts silent: no barrage is possible before the wave
       // configured in CONFIG.enemyArtillery.firstWaveWithBarrage.
       enemyArtilleryCooldown: 0,
+      enemyArtilleryExposedUntil: 0,
       foodSupplyCooldown: 0,
       endless: false,
       phase: 'running',
@@ -332,6 +333,7 @@ export class Simulation {
       rockets: u.rockets ?? (u.team === 'friendly' && u.role === 'at' ? content.friendly.at.rockets ?? 0 : 0),
       specialistAmmo: u.specialistAmmo ?? (u.team === 'friendly' ? content.friendly[u.role as FriendlyRole]?.specialistAmmo ?? 0 : 0),
       mortarBombs: u.mortarBombs ?? (u.role === 'mortar_team' ? CONFIG.enemy.mortarTeam.bombs : u.team === 'friendly' && u.role === 'mortarman' ? content.friendly.mortarman.mortarBombs ?? 0 : 0),
+      ...(u.team === 'friendly' && u.role === 'supply_officer' && u.supplyStock === undefined ? { supplyStock: CONFIG.supplyStock.starting } : {}),
     });
     // Replace generated defaults with snapshot data (deep-copied to detach).
     s.rng = { s: snap.rng.s >>> 0 };
@@ -419,6 +421,7 @@ export class Simulation {
       ? snap.dayNightStartTick
       : s.wavesCompleted >= CONFIG.dayNight.startAfterWaves ? snap.ticks : null;
     s.enemyArtilleryCooldown = snap.enemyArtilleryCooldown ?? 0;
+    s.enemyArtilleryExposedUntil = snap.enemyArtilleryExposedUntil ?? 0;
     s.foodSupplyCooldown = snap.foodSupplyCooldown ?? 0;
     s.endless = snap.endless;
     s.phase = snap.phase;
@@ -507,6 +510,7 @@ export class Simulation {
       wavesCompleted: s.wavesCompleted,
       dayNightStartTick: s.dayNightStartTick,
       enemyArtilleryCooldown: s.enemyArtilleryCooldown,
+      enemyArtilleryExposedUntil: s.enemyArtilleryExposedUntil ?? 0,
       foodSupplyCooldown: s.foodSupplyCooldown,
       endless: s.endless,
       phase: s.phase,
@@ -573,18 +577,19 @@ export class Simulation {
     this.updateEnemyDemolitionCharges();
     this.updateSapperTeams();
     this.updateMedicalQueue();
-    this.updateGrenadeSupplyQueue();
-    this.updateComfortSupplyQueue();
+    this.updateSupplyQueues();
     this.updateEnemySmokeAssaults();
     updateRoleAbilities(s, (event) => this.emit(event), (observer, target) => observer.role === 'scout'
       ? this.scoutCanObserve(observer, target) : this.supportInRange(observer, target, 90) && hasLineOfSight(s.terrain, observer.pos, target.pos, unitEyeHeight(s.terrain, observer), unitEyeHeight(s.terrain, target), [observer.buildingPosition?.buildingId, target.buildingPosition?.buildingId].filter((id): id is number => id !== undefined)), (recipient) => {
         if (recipient.pendingWeaponId !== undefined) return;
         s.grenadeSupplyQueue = s.grenadeSupplyQueue?.filter((id) => id !== recipient.id);
-        if (recipient.comfortItem !== undefined) return;
+        if (this.hasActiveComfort(recipient)) return;
         for (const officer of s.units) if (officer.supplyTargetId === recipient.id) this.cancelSupportRequest(officer);
       });
     if (!this.isCrossing) updatePsychology(s, this.orders, u => !isVehicle(this.content, u));
     this.updateUnits();
+    this.updateWeatherExposure();
+    this.updateFortificationPressure();
     recordVehicleTracks(s, this.zones);
     // After movement, so a mine bites the unit that actually stepped on it.
     this.updateAnimals();
@@ -1013,6 +1018,7 @@ export class Simulation {
     // battery starts quiet and the first barrage waits for the new map's wave
     // gate like every other wave-10 feature.
     s.enemyArtilleryCooldown = 0;
+    s.enemyArtilleryExposedUntil = 0;
     s.foodSupplyCooldown = 0;
     const credited = s.sectorCaptured;
     if (credited) s.mapsCleared += 1;
@@ -1052,7 +1058,10 @@ export class Simulation {
       endlessWavesCleared: s.scheduler.endlessWavesCleared,
       cleanStreak: s.scheduler.cleanStreak ?? 0,
     };
-    for (const unit of squad) { delete unit.comfortItem; delete unit.comfortReadyAt; }
+    for (const unit of squad) {
+      delete unit.comfortItem; delete unit.comfortReadyAt; delete unit.weatherExposure;
+      if (unit.team === 'friendly' && unit.role === 'supply_officer') unit.supplyStock = CONFIG.supplyStock.starting;
+    }
     this.deployArrivals(squad);
     if (s.runMode === 'assault' && !s.endless && s.mapsCleared < campaignGoal(s)) this.setupAssault();
     this.emit({
@@ -1571,7 +1580,7 @@ export class Simulation {
     const policy = this.orders.autonomy;
     const candidates = policy.urgentFirst ? this.livingFriendlies().sort((a,b) => a.health - b.health || a.id - b.id) : s.units;
     // Comfort calls are for every infantry soldier, not just veterans, but only in a lull.
-    const lull = s.scheduler.phase === 'prep' && !s.units.some((unit) => unit.team === 'enemy' && !unit.dead && unit.health > 0);
+    const lull = this.isComfortLull();
     for (const unit of candidates) {
       if (unit.team !== 'friendly' || unit.dead || unit.crossed || unit.health <= 0 || isVehicle(this.content, unit)) continue;
       const care = policy.eligible(policy.care, unit);
@@ -1595,17 +1604,23 @@ export class Simulation {
     }
   }
 
+  private isComfortLull(): boolean {
+    const s = this.state;
+    return s.scheduler.phase === 'prep' && !s.units.some((unit) => unit.team === 'enemy' && !unit.dead && unit.health > 0);
+  }
+
   private tryComfortRequest(unit: Unit): void {
     const s = this.state;
-    if (!canRequestComfort(unit) || !needsComfort(unit)) return;
+    const stormNeed = needsPoncho(unit, s.weather);
+    if (!canRequestComfort(unit) || (!stormNeed && !needsComfort(unit))) return;
     if (unit.comfortItem !== undefined || s.comfortSupplyQueue?.includes(unit.id)) return;
     if (s.ticks < (unit.comfortReadyAt ?? 0)) return;
-    if (!s.units.some((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0)) return;
-    const item = comfortItemFor(unit, s.wavesCompleted ?? 0);
+    if (!s.units.some((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0 && this.supplyStockOf(u) > 0)) return;
+    const item = comfortItemFor(unit, s.wavesCompleted ?? 0, s.weather);
     unit.comfortItem = item;
     (s.comfortSupplyQueue ??= []).push(unit.id);
     this.emit({ type: 'comfortRequested', unitId: unit.id, item });
-    this.updateComfortSupplyQueue();
+    this.updateSupplyQueues();
   }
 
   /** A player's replacement order cancels the unit's current support call. */
@@ -1621,13 +1636,16 @@ export class Simulation {
       if (recipient && this.orders.autonomy.eligible(this.orders.autonomy.resupply, recipient)) recipient.autoSupplyCallAfter = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
       if (recipient) {
         delete recipient.pendingWeaponId;
-        if (recipient.comfortItem !== undefined) {
+        if (this.hasActiveComfort(recipient)) {
           delete recipient.comfortItem;
           recipient.comfortReadyAt = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
         }
       }
       this.state.grenadeSupplyQueue = this.state.grenadeSupplyQueue?.filter((id) => id !== medic.supplyTargetId);
-      this.state.comfortSupplyQueue = this.state.comfortSupplyQueue?.filter((id) => id !== medic.supplyTargetId);
+      // Completing a separate manual order must leave a suspended comfort request intact.
+      if (recipient?.comfortItem === undefined) {
+        this.state.comfortSupplyQueue = this.state.comfortSupplyQueue?.filter((id) => id !== medic.supplyTargetId);
+      }
       clearSupport(medic, 'supply');
     }
   }
@@ -1639,14 +1657,45 @@ export class Simulation {
         || (unit.role === 'mortarman' && (unit.mortarBombs ?? this.content.friendly.mortarman.mortarBombs ?? 0) < (this.content.friendly.mortarman.mortarBombs ?? 0)));
   }
 
+  private hasActiveComfort(unit: Unit): boolean {
+    return this.orders.autonomy.resupply !== 'manual' && unit.comfortItem !== undefined && canRequestComfort(unit);
+  }
+
+  private hasSupplyOrder(unit: Unit): boolean {
+    return this.state.grenadeSupplyQueue?.includes(unit.id) === true && this.needsSupplies(unit);
+  }
+
+  private supplyStockOf(officer: Unit): number {
+    return officer.supplyStock ?? CONFIG.supplyStock.starting;
+  }
+
+  private spendSupplyStock(officer: Unit): boolean {
+    const stock = this.supplyStockOf(officer);
+    if (stock <= 0) return false;
+    officer.supplyStock = stock - 1;
+    return true;
+  }
+
+  private replenishSupplyStock(amount: number): void {
+    for (const unit of this.state.units) {
+      if (unit.team !== 'friendly' || unit.role !== 'supply_officer' || unit.dead || unit.crossed || unit.health <= 0) continue;
+      unit.supplyStock = Math.min(CONFIG.supplyStock.max, this.supplyStockOf(unit) + amount);
+    }
+  }
+
+  private releaseSupplyAssignment(officer: Unit): void {
+    delete officer.supplyTargetId;
+    officer.path = []; officer.moveGoal = null; officer.running = false;
+  }
+
   private supplyTargetNeeded(unit: Unit | undefined): boolean {
-    return !!unit && (this.needsSupplies(unit) || unit.comfortItem !== undefined);
+    return !!unit && (this.hasSupplyOrder(unit) || this.hasActiveComfort(unit));
   }
 
   private supplyRange(recipient: Unit): number {
     const ranges = [
-      ...(this.needsSupplies(recipient) ? [CONFIG.grenadeSupplies.range] : []),
-      ...(recipient.comfortItem !== undefined ? [CONFIG.comfortSupplies.range] : []),
+      ...(this.hasSupplyOrder(recipient) ? [CONFIG.grenadeSupplies.range] : []),
+      ...(this.hasActiveComfort(recipient) ? [CONFIG.comfortSupplies.range] : []),
     ];
     return ranges.length > 0 ? Math.min(...ranges) : CONFIG.grenadeSupplies.range;
   }
@@ -1655,51 +1704,43 @@ export class Simulation {
     const recipient = this.findUnit(unitId);
     if (recipient?.role !== role || !this.needsSupplies(recipient)) return { ok: false, reason: role === 'grenadier' || role === 'flamethrower' ? 'Select a specialist who needs ammunition.' : role === 'mortarman' ? 'Select a mortarman who needs bombs.' : role === 'at' ? 'Select an anti-tank soldier who needs rockets.' : 'Select a rifleman or engineer who needs grenades.' };
     if (this.state.grenadeSupplyQueue?.includes(unitId)) return { ok: false, reason: 'Ammunition supplies have already been requested.' };
-    if (!this.state.units.some((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0)) {
-      return { ok: false, reason: 'No Supply Officer available. Recruit one first.' };
-    }
+    const officers = this.state.units.filter((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0);
+    if (officers.length === 0) return { ok: false, reason: 'No Supply Officer available. Recruit one first.' };
+    if (!officers.some((u) => this.supplyStockOf(u) > 0)) return { ok: false, reason: 'The Supply Officer has no crates left.' };
     (this.state.grenadeSupplyQueue ??= []).push(unitId);
-    this.updateGrenadeSupplyQueue();
+    this.updateSupplyQueues();
     return { ok: true };
   }
 
-  private updateGrenadeSupplyQueue(): void {
-    this.state.grenadeSupplyQueue = (this.state.grenadeSupplyQueue ?? []).filter((id) => this.needsSupplies(this.findUnit(id)));
-    const officers = this.state.units.filter((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0);
-    for (const officer of officers) {
-      if (officer.supplyTargetId !== undefined && !this.supplyTargetNeeded(this.findUnit(officer.supplyTargetId))) {
-        delete officer.supplyTargetId; delete officer.buildingOrder;
-        officer.path = []; officer.moveGoal = null; officer.running = false;
-      }
-    }
-    for (const id of this.state.grenadeSupplyQueue) {
-      if (supportRequest(id, officers.map((u) => u.supplyTargetId)).phase === 'assigned') continue;
-      const recipient = this.findUnit(id)!;
-      const available = officers.filter((u) => u.id !== id && !u.pinned && u.supplyTargetId === undefined)
-        .sort((a, b) => dist(a.pos, recipient.pos) - dist(b.pos, recipient.pos) || a.id - b.id);
-      const dispatched = available.find((u) => this.routeSupport(u, recipient, CONFIG.grenadeSupplies.range));
-      if (!dispatched) break;
-      assignSupport(dispatched, 'supply', id);
-    }
-  }
-
-  private updateComfortSupplyQueue(): void {
+  private updateSupplyQueues(): void {
     const s = this.state;
-    s.comfortSupplyQueue = (s.comfortSupplyQueue ?? []).filter((id) => {
+    s.grenadeSupplyQueue = (s.grenadeSupplyQueue ?? []).filter(id => this.needsSupplies(this.findUnit(id)));
+    s.comfortSupplyQueue = (s.comfortSupplyQueue ?? []).filter(id => {
       const unit = this.findUnit(id);
-      return !!unit && unit.team === 'friendly' && !unit.dead && !unit.crossed && unit.health > 0 && unit.comfortItem !== undefined;
+      return unit && canRequestComfort(unit) && unit.comfortItem !== undefined;
     });
     const officers = s.units.filter((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0);
+    const lull = this.isComfortLull();
     for (const officer of officers) {
-      if (officer.supplyTargetId !== undefined && !this.supplyTargetNeeded(this.findUnit(officer.supplyTargetId))) {
+      if (officer.supplyTargetId === undefined) continue;
+      const recipient = this.findUnit(officer.supplyTargetId);
+      if (!recipient || !this.supplyTargetNeeded(recipient) || this.supplyStockOf(officer) <= 0 || (!lull && !this.hasSupplyOrder(recipient))) {
         delete officer.supplyTargetId; delete officer.buildingOrder;
         officer.path = []; officer.moveGoal = null; officer.running = false;
       }
     }
-    for (const id of s.comfortSupplyQueue) {
+    this.dispatchSupplies(officers, s.grenadeSupplyQueue);
+    if (lull && this.orders.autonomy.resupply !== 'manual') this.dispatchSupplies(officers, s.comfortSupplyQueue);
+  }
+
+  private dispatchSupplies(officers: Unit[], queue: number[]): void {
+    for (const id of queue) {
       if (supportRequest(id, officers.map((u) => u.supplyTargetId)).phase === 'assigned') continue;
       const recipient = this.findUnit(id)!;
-      const available = officers.filter((u) => u.id !== id && !u.pinned && u.supplyTargetId === undefined)
+      // Routing replaces the officer's path, so wait for existing orders to finish.
+      const available = officers.filter((u) => u.id !== id && !u.pinned && u.supplyTargetId === undefined
+        && this.supplyStockOf(u) > 0
+        && !u.path.length && !u.buildingOrder && !u.patrol && !u.dodgingStrike && !u.gunfirePursuit)
         .sort((a, b) => dist(a.pos, recipient.pos) - dist(b.pos, recipient.pos) || a.id - b.id);
       const dispatched = available.find((u) => this.routeSupport(u, recipient, this.supplyRange(recipient)));
       if (!dispatched) break;
@@ -1713,6 +1754,7 @@ export class Simulation {
     const range = recipient ? this.supplyRange(recipient) : CONFIG.grenadeSupplies.range;
     const dispatch = supportDispatch(officer.supplyTargetId, officer.pinned, !!recipient && this.supportInRange(officer, recipient, range));
     if (dispatch.phase === 'idle' || dispatch.phase === 'paused' || !recipient || !this.supplyTargetNeeded(recipient)) return;
+    if (this.supplyStockOf(officer) <= 0) { this.releaseSupplyAssignment(officer); return; }
     if (dispatch.phase === 'approaching') {
       if (!officer.path.length || !officer.moveGoal || dist(officer.moveGoal, recipient.pos) > this.state.terrain.cell) {
         if (!this.routeSupport(officer, recipient, range)) {
@@ -1729,6 +1771,7 @@ export class Simulation {
       if (!issue || !canIssueWeapon(recipient, weaponId)) { this.cancelSupportRequest(officer); return; }
       if (recipient.pinned || recipient.buildingOrder || recipient.clearBuilding || (recipient.upgradeTimer ?? 0) > 0
         || this.state.points < issue.cost) return;
+      if (!this.spendSupplyStock(officer)) { this.releaseSupplyAssignment(officer); return; }
       this.state.points -= issue.cost;
       recipient.assignedWeaponId = weaponId;
       recipient.upgradeTimer = sec(WEAPON_ISSUE_SECONDS);
@@ -1736,12 +1779,12 @@ export class Simulation {
       recipient.burstRemaining = 0; recipient.shotTimer = 0; recipient.targetId = null;
       delete recipient.aim; delete recipient.ambush; delete recipient.pendingWeaponId;
       // Firearm ammunition is unlimited; the new weapon arrives with a fresh load.
-      if (!this.needsSupplies(recipient) && recipient.comfortItem === undefined) {
+      if (!this.supplyTargetNeeded(recipient)) {
         this.cancelSupportRequest(officer);
         return;
       }
     }
-    if (this.needsSupplies(recipient)) {
+    if (this.hasSupplyOrder(recipient) && this.spendSupplyStock(officer)) {
       const rockets = recipient.role === 'at';
       const mortar = recipient.role === 'mortarman';
       const specialist = recipient.role === 'grenadier' || recipient.role === 'flamethrower';
@@ -1754,14 +1797,15 @@ export class Simulation {
       else recipient.grenades += amount;
       this.emit({ type: specialist ? 'specialistResupplied' : mortar ? 'mortarBombsResupplied' : rockets ? 'rocketsResupplied' : 'grenadesResupplied', officerId: officer.id, targetId: recipient.id, amount });
     }
-    if (recipient.comfortItem !== undefined) {
+    if (this.isComfortLull() && recipient.comfortItem !== undefined && this.hasActiveComfort(recipient) && this.spendSupplyStock(officer)) {
       const item = recipient.comfortItem;
       const gained = applyComfort(recipient, item);
       delete recipient.comfortItem;
       recipient.comfortReadyAt = this.state.ticks + sec(CONFIG.comfortSupplies.cooldownSeconds);
       this.emit({ type: 'comfortSupplied', officerId: officer.id, targetId: recipient.id, item, morale: gained.morale, stamina: gained.stamina });
     }
-    this.cancelSupportRequest(officer);
+    if (!this.supplyTargetNeeded(recipient)) this.cancelSupportRequest(officer);
+    else this.releaseSupplyAssignment(officer);
   }
 
   /** Dispatch in request order, independent of unit order or distance to later callers. */
@@ -2901,9 +2945,9 @@ export class Simulation {
         s.barbedWire.push({ id: site.id, pos: { ...site.pos }, cutTicks: 0 });
         this.rerouteForWire();
       } else if (site.kind === 'sandbag') {
-        s.sandbags.push({ id: site.id, pos: { ...site.pos } });
+        s.sandbags.push({ id: site.id, pos: { ...site.pos }, health: CONFIG.fortification.sandbagHealth });
       } else if (site.kind === 'trench') {
-        s.trenches.push({ id: site.id, pos: { ...site.pos } });
+        s.trenches.push({ id: site.id, pos: { ...site.pos }, health: CONFIG.fortification.trenchHealth });
       } else if (site.kind === 'bunker') {
         s.bunkers.push({ id: site.id, pos: { ...site.pos }, health: CONFIG.bunker.health });
       } else if (site.kind === 'mortarPit') {
@@ -2960,6 +3004,7 @@ export class Simulation {
       source: 'friendly',
     };
     this.state.strikes.push(strike);
+    this.provokeCounterBattery();
     this.emit({ type: 'artilleryOrdered', pos: clamped, landTick: strike.landTick });
     return { ok: true };
   }
@@ -3004,6 +3049,7 @@ export class Simulation {
     const points = CONFIG.foodSupply.points;
     this.state.points += points;
     this.state.foodSupplyCooldown = sec(CONFIG.foodSupply.cooldownSeconds);
+    this.replenishSupplyStock(CONFIG.supplyStock.rationCrates);
     return { ok: true };
   }
 
@@ -3261,7 +3307,7 @@ export class Simulation {
     }
     unit.pendingWeaponId = weaponId;
     if (!(this.state.grenadeSupplyQueue ??= []).includes(unitId)) this.state.grenadeSupplyQueue.push(unitId);
-    this.updateGrenadeSupplyQueue();
+    this.updateSupplyQueues();
     return { ok: true };
   }
 
@@ -3530,6 +3576,7 @@ export class Simulation {
       for (const unit of s.units) trainSoldierAttributes(unit);
       this.emit({ type: 'waveCleared', wave, reward, cleanBonus, streak: sched.cleanStreak });
       s.wavesCompleted++;
+      this.replenishSupplyStock(CONFIG.supplyStock.waveClearCrates);
       if (s.dayNightStartTick === null && s.wavesCompleted >= CONFIG.dayNight.startAfterWaves) {
         s.dayNightStartTick = s.ticks;
         this.emit({ type: 'dayNightStarted' });
@@ -3573,6 +3620,12 @@ export class Simulation {
    * lands is the same shell: it does not care whose side called it in, so an
    * Axis barrage that catches its own advancing infantry kills them too.
    */
+  private provokeCounterBattery(): void {
+    const s = this.state;
+    const until = s.ticks + sec(CONFIG.enemyArtillery.counterBattery.windowSeconds);
+    s.enemyArtilleryExposedUntil = Math.max(s.enemyArtilleryExposedUntil ?? 0, until);
+  }
+
   private updateEnemyArtillery(): void {
     const s = this.state;
     const tuning = CONFIG.enemyArtillery;
@@ -3596,7 +3649,12 @@ export class Simulation {
     if (wave < tuning.firstWaveWithBarrage) return;
 
     const escalation = wave - tuning.firstWaveWithBarrage + 1;
-    const chance = Math.min(tuning.maxChancePerSecond, tuning.chancePerWave * escalation) / CONFIG.tickRate;
+    const baseChance = Math.min(tuning.maxChancePerSecond, tuning.chancePerWave * escalation);
+    const exposed = s.ticks < (s.enemyArtilleryExposedUntil ?? 0);
+    const chancePerSecond = exposed
+      ? Math.min(tuning.counterBattery.maxChancePerSecond, baseChance * tuning.counterBattery.chanceMult)
+      : baseChance;
+    const chance = chancePerSecond / CONFIG.tickRate;
     // The battery's own stream: whether the guns are ready is a property of the
     // run, not of the combat randomness, so it cannot be nudged by how the
     // firefight happens to be rolling.
@@ -3619,7 +3677,8 @@ export class Simulation {
     // later ones are observed fire that lands on the position.
     const span = Math.max(1, tuning.scatterWave - tuning.firstWaveWithBarrage);
     const progress = Math.min(1, Math.max(0, (wave - tuning.firstWaveWithBarrage) / span));
-    const scatter = tuning.scatterAtFirstWave + (tuning.scatterAtLastWave - tuning.scatterAtFirstWave) * progress;
+    const scatterScale = s.ticks < (s.enemyArtilleryExposedUntil ?? 0) ? tuning.counterBattery.scatterMult : 1;
+    const scatter = (tuning.scatterAtFirstWave + (tuning.scatterAtLastWave - tuning.scatterAtFirstWave) * progress) * scatterScale;
 
     const rolls = tuning.shellsMax - tuning.shellsMin + 1;
     let shells = tuning.shellsMin + rngInt(battery, 0, rolls - 1);
@@ -3901,6 +3960,7 @@ export class Simulation {
         this.emit({ type: 'structureDemolished', kind: 'bunker', pos: { ...bunker.pos } });
       }
     }
+    this.blastFortifications(pos, radius, damage);
     for (const unit of [...s.units]) {
       if (unit.health <= 0) continue;
       if (friendlyFire === false && unit.team === 'friendly') continue;
@@ -3925,6 +3985,81 @@ export class Simulation {
       }
     }
     return victims;
+  }
+
+  private damageFortification(kind: 'sandbag' | 'trench', id: number, amount: number): void {
+    if (!(amount > 0)) return;
+    const s = this.state;
+    const max = kind === 'sandbag' ? CONFIG.fortification.sandbagHealth : CONFIG.fortification.trenchHealth;
+    const target = (kind === 'sandbag' ? s.sandbags : s.trenches).find((item) => item.id === id);
+    if (!target) return;
+    const health = (target.health ?? max) - amount;
+    if (health > 0) { target.health = health; return; }
+    if (kind === 'sandbag') s.sandbags = s.sandbags.filter((item) => item.id !== id);
+    else s.trenches = s.trenches.filter((item) => item.id !== id);
+    this.emit({ type: 'structureDemolished', kind, pos: { ...target.pos } });
+  }
+
+  private blastFortifications(pos: Vec2, radius: number, damage: number): void {
+    const blast = damage * CONFIG.fortification.blastDamageMult;
+    if (!(blast > 0)) return;
+    const s = this.state;
+    for (const bag of [...s.sandbags]) {
+      const reach = radius + 16, distance = dist(pos, bag.pos);
+      if (distance > reach) continue;
+      this.damageFortification('sandbag', bag.id, blast * (0.45 + 0.55 * (1 - distance / reach)));
+    }
+    for (const trench of [...s.trenches]) {
+      const dx = Math.max(0, Math.abs(pos.x - trench.pos.x) - CONFIG.trench.halfLength);
+      const reach = radius + CONFIG.trench.coverDepth, distance = Math.hypot(dx, pos.y - trench.pos.y);
+      if (distance > reach) continue;
+      this.damageFortification('trench', trench.id, blast * (0.35 + 0.35 * (1 - distance / reach)));
+    }
+  }
+
+  private updateFortificationPressure(): void {
+    const s = this.state;
+    const crush = CONFIG.fortification.vehicleCrushPerSecond / CONFIG.tickRate;
+    for (const unit of s.units) {
+      if (unit.team !== 'enemy' || unit.dead || unit.health <= 0 || !isVehicle(this.content, unit)) continue;
+      const radius = unitRadius(this.content, unit);
+      for (const bag of [...s.sandbags]) if (dist(unit.pos, bag.pos) <= radius + 8) this.damageFortification('sandbag', bag.id, crush);
+      for (const trench of [...s.trenches]) {
+        const dx = Math.max(0, Math.abs(unit.pos.x - trench.pos.x) - CONFIG.trench.halfLength);
+        const dy = Math.max(0, Math.abs(unit.pos.y - trench.pos.y) - CONFIG.trench.coverDepth);
+        if (Math.hypot(dx, dy) <= radius) this.damageFortification('trench', trench.id, crush);
+      }
+    }
+  }
+
+  private weatherSheltered(unit: Unit): boolean {
+    const s = this.state;
+    if (unit.buildingPosition || unit.poncho) return true;
+    if (isInTrench(s.trenches, unit.pos, CONFIG)) return true;
+    if (s.bunkers.some((bunker) => dist(bunker.pos, unit.pos) <= CONFIG.bunker.occupyRadius)) return true;
+    if (s.mortarPits.some((pit) => dist(pit.pos, unit.pos) <= CONFIG.mortarPit.occupyRadius)) return true;
+    return s.campfires.some((fire) => fire.ticksRemaining > 0 && dist(fire.pos, unit.pos) <= fire.radius);
+  }
+
+  private updateWeatherExposure(): void {
+    const s = this.state, tuning = CONFIG.weatherExposure;
+    const rate = tuning.rates[s.weather ?? 'clear'] ?? 0;
+    for (const unit of s.units) {
+      if (unit.dead || unit.health <= 0 || unit.crossed || isVehicle(this.content, unit)) continue;
+      const current = unit.weatherExposure ?? 0;
+      if (rate > 0 && !this.weatherSheltered(unit)) {
+        const exposure = Math.min(100, current + rate / CONFIG.tickRate);
+        unit.weatherExposure = exposure;
+        const chill = Math.max(0, Math.min(1, (exposure - tuning.threshold) / Math.max(1, 100 - tuning.threshold)));
+        if (chill > 0) {
+          unit.morale = Math.max(0, unit.morale - tuning.moraleDrainPerSecond * chill / CONFIG.tickRate);
+          if ((unit.stamina ?? 1) > 0) unit.stamina = Math.max(0, (unit.stamina ?? 1) - tuning.staminaDrainPerSecond * chill / CONFIG.tickRate);
+        }
+      } else if (current > 0) {
+        const exposure = Math.max(0, current - tuning.recoveryPerSecond / CONFIG.tickRate);
+        if (exposure <= 0) delete unit.weatherExposure; else unit.weatherExposure = exposure;
+      }
+    }
   }
 
   /** Stay low or edge into adjacent cover without replacing the player's route. */
@@ -5244,6 +5379,7 @@ export class Simulation {
     unit.mortarTimer = sec(mortar.intervalSeconds * (unit.team === 'enemy' ? CONFIG.enemy.mortarTeam.intervalMult : 1) * (inMortarPit ? CONFIG.mortarPit.reloadTimeMult : 1));
     s.strikes.push(strike);
     recordNightGunfire(s, unit, this.terrainKinds);
+    if (unit.team === 'friendly') this.provokeCounterBattery();
     this.emit({ type: 'mortarFired', unitId: unit.id, from: { ...unit.pos }, pos: { ...pos }, landTick: strike.landTick, radius: strike.radius });
     return true;
   }
@@ -5673,6 +5809,7 @@ export class Simulation {
       rockets: team === 'friendly' && role === 'at' ? (this.content.friendly.at.rockets ?? 0) : 0,
       mortarBombs: role === 'mortar_team' ? CONFIG.enemy.mortarTeam.bombs : team === 'friendly' && role === 'mortarman' ? (this.content.friendly.mortarman.mortarBombs ?? 0) : 0,
       smokeGrenades: (team === 'friendly' && (role === 'rifleman' || role === 'engineer')) || (team === 'enemy' && role === 'assault') ? CONFIG.smoke.startingGrenades : 0,
+      ...(team === 'friendly' && role === 'supply_officer' ? { supplyStock: CONFIG.supplyStock.starting } : {}),
       grenadeTimer: 0,
       xp: 0,
       accuracySkill: this.initialAccuracySkill(team, role),

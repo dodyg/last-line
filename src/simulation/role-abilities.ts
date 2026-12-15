@@ -7,8 +7,8 @@ import type { CommandResult, RoleDuty, SimEvent, SimState, Unit, Vec2 } from './
 export const ROLE_ABILITIES: Partial<Record<Unit['role'], { kind: RoleDuty['kind']; label: string; description: string }>> = {
   officer: { kind: 'rally', label: 'Rally nearby troops', description: 'End panic within 160px. Restore morale and reduce suppression for 12s. Officer must remain unpinned and stationary. 45s cooldown.' },
   scout: { kind: 'observe', label: 'Establish observation post', description: 'Hold fire to watch with 540px spotting range; elevated posts reach 620px. Reports remain marked for 12s after contact is lost. Movement cancels.' },
-  supply_officer: { kind: 'supply', label: 'Set up forward supply', description: 'Spend 3 points for 12 ammunition items. Supplies nearby troops within 90px, one item every 2s. Officer stays here; movement abandons remaining stock.' },
-  engineer: { kind: 'repair', label: 'Queue nearby repairs', description: 'Repair standing buildings within 160px, most damaged first. Each point buys 40 health over 4s. Pauses while engaged, suppressed, or constructing; movement cancels.' },
+  supply_officer: { kind: 'supply', label: 'Set up forward supply', description: 'Spend 3 points and one supply crate for 12 ammunition items. Supplies nearby troops within 90px, one item every 2s. Officer stays here; movement abandons remaining stock.' },
+  engineer: { kind: 'repair', label: 'Queue nearby repairs', description: 'Repair buildings, sandbags, trenches and bunkers within 160px, most damaged first. Each point buys 40 health over 4s. Pauses while engaged, suppressed, or constructing; movement cancels.' },
   mg: { kind: 'suppress', label: 'Suppress an area', description: 'Mark visible ground within weapon range. Suppress infantry within 55px for 10s, using suppression-only fire. Movement or pinning cancels. 20s cooldown.' },
   heavy_mg: { kind: 'suppress', label: 'Suppress an area', description: 'Mark visible ground within weapon range. Suppress infantry within 55px for 10s once deployed. Movement or pinning cancels. 20s cooldown.' },
 };
@@ -21,7 +21,11 @@ export function roleAbility(state: SimState, unit: Unit | undefined, target?: Ve
   const kind = ROLE_ABILITIES[unit.role]!.kind;
   if (kind === 'suppress' && (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y))) return { ok: false, reason: 'Mark ground to suppress.' };
   if (kind === 'supply' && state.points < 3) return { ok: false, reason: 'Forward supply costs 3 points.' };
-  if (kind === 'supply') state.points -= 3;
+  if (kind === 'supply' && (unit.supplyStock ?? CONFIG.supplyStock.starting) <= 0) return { ok: false, reason: 'The Supply Officer has no crates left.' };
+  if (kind === 'supply') {
+    state.points -= 3;
+    unit.supplyStock = (unit.supplyStock ?? CONFIG.supplyStock.starting) - 1;
+  }
   unit.roleDuty = { kind, origin: { ...unit.pos }, ticksRemaining: kind === 'rally' ? 12 * CONFIG.tickRate : kind === 'suppress' ? 10 * CONFIG.tickRate : 0, stock: kind === 'supply' ? 12 : 0, ...(kind === 'suppress' && target ? { target: { ...target } } : {}) };
   unit.roleCooldown = kind === 'rally' ? 45 * CONFIG.tickRate : kind === 'suppress' ? 20 * CONFIG.tickRate : 0;
   unit.path = []; unit.moveGoal = null; delete unit.patrol; delete unit.ambush; delete unit.gunfirePursuit;
@@ -72,12 +76,32 @@ export function updateRoleAbilities(state: SimState, emit: (event: SimEvent) => 
         break;
       }
     } else if (duty.kind === 'repair' && unit.targetId === null && !state.constructionSites.some((site) => site.builderId === unit.id) && unit.suppression <= CONFIG.suppression.recoverThreshold) {
-      const building = state.buildings.filter((b) => !b.destroyed && b.health < b.maxHealth && dist(unit.pos, { x: b.pos.x + b.cols * state.terrain.cell / 2, y: b.pos.y + b.rows * state.terrain.cell / 2 }) <= 160)
-        .sort((a, b) => a.health / a.maxHealth - b.health / b.maxHealth || a.id - b.id)[0];
-      if (!building) continue;
+      const cell = state.terrain.cell;
+      const targets = [
+        ...state.buildings.filter((building) => !building.destroyed).map((building) => ({
+          kind: 'building' as const, id: building.id, health: building.health, max: building.maxHealth,
+          pos: { x: building.pos.x + building.cols * cell / 2, y: building.pos.y + building.rows * cell / 2 },
+          repair: (amount: number) => { building.health += amount; },
+        })),
+        ...state.sandbags.map((sandbag) => ({
+          kind: 'sandbag' as const, id: sandbag.id, health: sandbag.health ?? CONFIG.fortification.sandbagHealth, max: CONFIG.fortification.sandbagHealth,
+          pos: sandbag.pos, repair: (amount: number) => { sandbag.health = (sandbag.health ?? CONFIG.fortification.sandbagHealth) + amount; },
+        })),
+        ...state.trenches.map((trench) => ({
+          kind: 'trench' as const, id: trench.id, health: trench.health ?? CONFIG.fortification.trenchHealth, max: CONFIG.fortification.trenchHealth,
+          pos: trench.pos, repair: (amount: number) => { trench.health = (trench.health ?? CONFIG.fortification.trenchHealth) + amount; },
+        })),
+        ...state.bunkers.map((bunker) => ({
+          kind: 'bunker' as const, id: bunker.id, health: bunker.health ?? CONFIG.bunker.health, max: CONFIG.bunker.health,
+          pos: bunker.pos, repair: (amount: number) => { bunker.health = (bunker.health ?? CONFIG.bunker.health) + amount; },
+        })),
+      ].filter((target) => target.health < target.max && dist(unit.pos, target.pos) <= 160)
+        .sort((a, b) => a.health / a.max - b.health / b.max || a.kind.localeCompare(b.kind) || a.id - b.id);
+      const target = targets[0];
+      if (!target) continue;
       if (duty.stock <= 0) { if (state.points < 1) continue; state.points--; duty.stock = 40; }
-      const amount = Math.min(10 / CONFIG.tickRate, duty.stock, building.maxHealth - building.health);
-      building.health += amount; duty.stock -= amount;
+      const amount = Math.min(10 / CONFIG.tickRate, duty.stock, target.max - target.health);
+      target.repair(amount); duty.stock -= amount;
     }
   }
 }

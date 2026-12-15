@@ -119,6 +119,10 @@ export interface Unit {
   movementPace?: 'walk' | 'run';
   /** Fraction of running endurance remaining. Older saves start fully rested. */
   stamina?: number;
+  /** Wearing a poncho shelters this soldier from weather exposure permanently. */
+  poncho?: boolean;
+  /** 0–100 weather exposure built while unsheltered; absent at zero. */
+  weatherExposure?: number;
   /** True only while actually running this simulation tick. */
   running?: boolean;
   /** Combat confidence from 0 (rattled) to 100 (steady). */
@@ -169,6 +173,8 @@ export interface Unit {
   medicalTargetId?: number;
   /** Soldier awaiting ammunition from this Supply Officer. */
   supplyTargetId?: number;
+  /** Field supply crates carried by this Supply Officer on the current map. */
+  supplyStock?: number;
   /** Comfort item requested from or being delivered by a Supply Officer. */
   comfortItem?: ComfortItem;
   /** Earliest tick for another automatic comfort request. */
@@ -374,11 +380,15 @@ export interface Strike {
 export interface Sandbag {
   id: number;
   pos: Vec2;
+  /** Remaining integrity; absent in older saves and before first damage. */
+  health?: number;
 }
 
 export interface Trench {
   id: number;
   pos: Vec2;
+  /** Remaining integrity; absent in older saves and before first damage. */
+  health?: number;
 }
 
 /** A compact, all-round defensive position built by a Combat Support Engineer. */
@@ -461,7 +471,7 @@ export interface BarbedWire {
   cutTicks: number;
 }
 
-export type DemolitionTarget = { kind: 'bunker'; id: number } | { kind: 'building'; id: number } | { kind: 'bridge'; key: string };
+export type DemolitionTarget = { kind: 'bunker'; id: number } | { kind: 'building'; id: number } | { kind: 'bridge'; key: string } | { kind: 'sandbag'; id: number } | { kind: 'trench'; id: number };
 
 export interface EnemySapperTeam {
   id: number;
@@ -723,6 +733,8 @@ export interface SimSnapshot {
    * else happens and gates the next barrage.
    */
   enemyArtilleryCooldown: number;
+  /** Ticks until the player's last indirect-fire exposure stops inviting counter-battery fire. */
+  enemyArtilleryExposedUntil?: number;
   foodSupplyCooldown: number;
   endless: boolean;
   phase: RunPhase;
@@ -811,6 +823,8 @@ export interface SimState {
   dayNightStartTick: number | null;
   /** Ticks until the Axis battery may shell the line again. */
   enemyArtilleryCooldown: number;
+  /** Ticks until the player's last indirect-fire exposure stops inviting counter-battery fire. */
+  enemyArtilleryExposedUntil?: number;
   /** Ticks until another radioed food supply delivery can be requested. */
   foodSupplyCooldown: number;
   /** True when the run continues past the authored wave list. */
@@ -912,7 +926,7 @@ export type SimEvent =
   | { type: 'sapperTargeted'; teamId: number; label: string; pos: Vec2 }
   | { type: 'enemyChargePlanted'; unitId: number; pos: Vec2 }
   | { type: 'enemyChargeDetonated'; pos: Vec2; radius: number; victims: number }
-  | { type: 'structureDemolished'; kind: 'bunker' | 'bridge'; pos: Vec2 }
+  | { type: 'structureDemolished'; kind: 'bunker' | 'bridge' | 'sandbag' | 'trench'; pos: Vec2 }
   | { type: 'wireCutStarted'; unitId: number; wireId: number; pos: Vec2 }
   | { type: 'wireConstructionStarted'; pos: Vec2 }
   | { type: 'wireBreached'; unitId: number; wireId: number; pos: Vec2 }
@@ -1237,6 +1251,12 @@ export interface GameConfig {
     /** A shell is never walked north of this, where the Axis are advancing. */
     minLandY: number;
     observationRange: number;
+    counterBattery: {
+      windowSeconds: number;
+      chanceMult: number;
+      maxChancePerSecond: number;
+      scatterMult: number;
+    };
   };
   foodSupply: { points: number; cooldownSeconds: number };
   weaponUpgrades: {
@@ -1293,6 +1313,12 @@ export interface GameConfig {
     lineVisibilityMult: number;
   };
   bunker: { occupyRadius: number; minSpacing: number; accuracyMult: number; health: number };
+  fortification: {
+    sandbagHealth: number;
+    trenchHealth: number;
+    vehicleCrushPerSecond: number;
+    blastDamageMult: number;
+  };
   mortarPit: { occupyRadius: number; minSpacing: number; accuracyMult: number; artilleryDamageMult: number; artillerySuppressionMult: number; reloadTimeMult: number };
   /**
    * Enemy movement policy. The Axis advance as a body of troops rather than a
@@ -1407,6 +1433,20 @@ export interface GameConfig {
     moraleThreshold: number;
     staminaThreshold: number;
     items: Record<ComfortItem, { morale: number; stamina: number }>;
+  };
+  supplyStock: {
+    starting: number;
+    max: number;
+    waveClearCrates: number;
+    rationCrates: number;
+  };
+  weatherExposure: {
+    rates: Partial<Record<WeatherKind, number>>;
+    ponchoWeather: WeatherKind[];
+    threshold: number;
+    recoveryPerSecond: number;
+    moraleDrainPerSecond: number;
+    staminaDrainPerSecond: number;
   };
   smoke: { radius: number; durationSeconds: number; throwRange: number; startingGrenades: number };
   automaticSupport: { unlockXp: number; retrySeconds: number };

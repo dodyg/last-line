@@ -2500,6 +2500,12 @@ export class Hud {
 
         soldier.comfortItem !== undefined ? assignedSupplies.has(soldier.id) ? `${COMFORT_LABELS[soldier.comfortItem]} incoming` : `Waiting for ${COMFORT_LABELS[soldier.comfortItem]} · #${waitingComforts.indexOf(soldier.id) + 1}` : '',
 
+        soldier.role === 'supply_officer' ? `Crates ${soldier.supplyStock ?? CONFIG.supplyStock.starting}/${CONFIG.supplyStock.max}` : '',
+
+        soldier.poncho ? 'Poncho' : '',
+
+        soldier.weatherExposure !== undefined && soldier.weatherExposure >= CONFIG.weatherExposure.threshold ? `Exposed ${Math.round(soldier.weatherExposure)}%` : '',
+
         usesBackupRifle(soldier, getContent()) ? `Using rifle · Out of ${soldier.role === 'flamethrower' ? 'fuel' : soldier.role === 'grenadier' ? 'rifle grenades' : soldier.role === 'at' ? 'rockets' : 'mortar bombs'}` : '',
 
         assignedPatients.has(soldier.id) ? 'Medic assigned'

@@ -214,6 +214,16 @@ export const CONFIG: GameConfig = {
      */
     minLandY: 280,
     observationRange: 520,
+    /**
+     * Player artillery and mortar fire gives the Axis battery a firing point to
+     * answer. This is a temporary response window, not a permanent escalation.
+     */
+    counterBattery: {
+      windowSeconds: 12,
+      chanceMult: 2,
+      maxChancePerSecond: 0.5,
+      scatterMult: 0.8,
+    },
   },
   foodSupply: {
     points: 5,
@@ -353,6 +363,7 @@ export const CONFIG: GameConfig = {
     bridgeSeconds: 8,
   },
   bunker: { occupyRadius: 24, minSpacing: 64, accuracyMult: 0.3, health: 260 },
+  fortification: { sandbagHealth: 90, trenchHealth: 180, vehicleCrushPerSecond: 60, blastDamageMult: 1 },
   mortarPit: {
     occupyRadius: 18,
     minSpacing: 58,
@@ -404,6 +415,15 @@ export const CONFIG: GameConfig = {
       food: { morale: 4, stamina: 0.25 },
       chocolate: { morale: 6, stamina: 0.1 },
     },
+  },
+  supplyStock: { starting: 20, max: 30, waveClearCrates: 5, rationCrates: 5 },
+  weatherExposure: {
+    rates: { lightRain: .15, rain: .35, heavyRain: .7, lightFog: .08, fog: .15, heavyFog: .3, lightSnow: .2, snow: .45, heavySnow: .9 },
+    ponchoWeather: ['lightRain', 'rain', 'heavyRain', 'lightSnow', 'snow', 'heavySnow'],
+    threshold: 55,
+    recoveryPerSecond: 4,
+    moraleDrainPerSecond: 4,
+    staminaDrainPerSecond: .2,
   },
   smoke: {
     radius: 72,

@@ -62,7 +62,7 @@ describe('snapshot validation', () => {
     expect(migrated).toHaveProperty('snap');
     if ('error' in migrated) throw new Error(migrated.error);
     expect(migrated.snap.mines).toEqual([]);
-    expect(migrated.snap.schemaVersion).toBe(31);
+    expect(migrated.snap.schemaVersion).toBe(32);
     // v1 also predates the northern march: it restores on map 1 with nobody across.
     expect(migrated.snap.mapNumber).toBe(1);
     expect(migrated.snap.mapsCleared).toBe(0);

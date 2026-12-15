@@ -138,7 +138,7 @@ describe('enemy smoke-screen assaults', () => {
   it('loads older saves without inventing a pending assault', () => {
     const { sim } = fixture(); const old = sim.snapshot(); old.schemaVersion = 22; delete old.enemySmokeAssaults;
     const checked = validateSnapshot(JSON.parse(JSON.stringify(old))); if ('error' in checked) throw new Error(checked.error);
-    expect(checked.snap.schemaVersion).toBe(31); expect(checked.snap.enemySmokeAssaults).toEqual([]);
+    expect(checked.snap.schemaVersion).toBe(32); expect(checked.snap.enemySmokeAssaults).toEqual([]);
   });
 
   it.each(['badPosition', 'badTicks', 'duplicateSquad', 'duplicatePlans', 'badLeader', 'badFlag'] as const)('rejects malformed saved plans: %s', (condition) => {

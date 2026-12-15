@@ -196,7 +196,7 @@ describe('prepared ambush orders', () => {
   it('migrates v29 without ambushes and rejects corrupt arcs, timers, bonuses, and unsupported roles', () => {
     const { sim, unit, arm } = fixture(); const old = sim.snapshot(); old.schemaVersion = 29;
     const migrated = validateSnapshot(old); if ('error' in migrated) throw new Error(migrated.error);
-    expect(migrated.snap.schemaVersion).toBe(31); expect(migrated.snap.units[0]!.ambush).toBeUndefined();
+    expect(migrated.snap.schemaVersion).toBe(32); expect(migrated.snap.units[0]!.ambush).toBeUndefined();
     arm();
     for (const change of [{ facing: NaN }, { facing: 4 }, { range: 361 }, { range: 0 }, { arcDegrees: 360 }, { prepTicks: 91 }, { prepTicks: .5 }, { bonusShots: 1 }, { triggered: true }]) {
       const bad = sim.snapshot(); Object.assign(bad.units[0]!.ambush!, change);

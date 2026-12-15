@@ -126,7 +126,7 @@ describe('combat engineer satchel charges', () => {
     const old = sim.snapshot(); old.schemaVersion = 26; delete old.satchelCharges;
     const migrated = validateSnapshot(old);
     if ('error' in migrated) throw new Error(migrated.error);
-    expect(migrated.snap.schemaVersion).toBe(31);
+    expect(migrated.snap.schemaVersion).toBe(32);
     expect(Simulation.fromSnapshot(migrated.snap).state.satchelCharges).toEqual([]);
     plant();
     for (const change of [{ ticksRemaining: 0 }, { ticksRemaining: 301 }, { ticksRemaining: 1.5 }, { unitId: -1 }, { id: 1.5 }, { pos: { x: Infinity, y: 500 } }]) {

@@ -121,6 +121,67 @@ describe('comfort supplies from the Supply Officer', () => {
     expect(sim.step().some((event) => event.type === 'comfortRequested')).toBe(true);
   });
 
+  it('finishes a replacement move before dispatching the next waiting request', () => {
+    const { sim, soldier, officer } = fixture();
+    const second = sim.spawnFriendly('rifleman', { x: 300, y: 612 });
+    soldier.morale = second.morale = 50;
+    sim.step();
+    expect(sim.state.comfortSupplyQueue).toEqual([soldier.id, second.id]);
+    const pos = { x: 560, y: 540 };
+    expect(sim.command({ type: 'move', unitId: officer.id, pos }).ok).toBe(true);
+    const goal = { ...officer.moveGoal! };
+    sim.step();
+    expect(officer.supplyTargetId).toBeUndefined();
+    expect(officer.moveGoal).toEqual(goal);
+    for (let i = 0; i < 300 && officer.supplyTargetId === undefined; i++) sim.step();
+    expect(officer.supplyTargetId).toBe(second.id);
+    expect(Math.hypot(officer.pos.x - goal.x, officer.pos.y - goal.y)).toBeLessThan(5);
+  });
+
+  it.each([true, false])('suspends comfort in Manual and resumes later (already assigned: %s)', (assigned) => {
+    const { sim, soldier, officer, tick } = fixture();
+    soldier.morale = 50;
+    officer.pinned = !assigned;
+    if (!assigned) officer.suppression = CONFIG.suppression.max;
+    sim.step();
+    expect(sim.state.comfortSupplyQueue).toEqual([soldier.id]);
+    expect(officer.supplyTargetId).toBe(assigned ? soldier.id : undefined);
+    sim.orders.autonomy.resupply = 'manual';
+    officer.pinned = false;
+    officer.suppression = 0;
+    expect(tick(5).some(e => e.type === 'comfortSupplied')).toBe(false);
+    expect(officer.supplyTargetId).toBeUndefined();
+    expect(sim.state.comfortSupplyQueue).toEqual([soldier.id]);
+    sim.orders.autonomy.resupply = 'veterans';
+    expect(tick(5).filter(e => e.type === 'comfortSupplied')).toHaveLength(1);
+  });
+
+  it('honors a manual ammunition order while a comfort request is suspended', () => {
+    const { sim, soldier, tick } = fixture();
+    soldier.morale = 50;
+    sim.step();
+    sim.orders.autonomy.resupply = 'manual';
+    soldier.grenades = 0;
+    expect(sim.command({ type: 'callGrenadeSupplies', unitId: soldier.id }).ok).toBe(true);
+    const events = tick(5);
+    expect(events.some(e => e.type === 'grenadesResupplied')).toBe(true);
+    expect(events.some(e => e.type === 'comfortSupplied')).toBe(false);
+    expect(sim.state.comfortSupplyQueue).toEqual([soldier.id]);
+    expect(soldier.comfortItem).toBeDefined();
+  });
+
+  it('delivers only comfort to a rookie without an ammunition request under Veterans', () => {
+    const { sim, soldier, tick } = fixture();
+    soldier.morale = 50;
+    soldier.grenades = 0;
+    expect(soldier.xp).toBe(0);
+    expect(sim.orders.autonomy.resupply).toBe('veterans');
+    const events = tick(5);
+    expect(events.some(e => e.type === 'comfortSupplied')).toBe(true);
+    expect(events.some(e => e.type === 'grenadesResupplied')).toBe(false);
+    expect(soldier.grenades).toBe(0);
+  });
+
   it('waits for the cooldown before asking again', () => {
     const { sim, soldier, tick } = fixture();
     soldier.morale = 50; soldier.stamina = 0.3;
@@ -144,7 +205,7 @@ describe('comfort supplies from the Supply Officer', () => {
     sim.step();
     const checked = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
     if ('error' in checked) throw new Error(checked.error);
-    expect(checked.snap.schemaVersion).toBe(31);
+    expect(checked.snap.schemaVersion).toBe(32);
     expect(checked.snap.comfortSupplyQueue).toEqual([soldier.id]);
     expect(checked.snap.units.find((unit) => unit.id === soldier.id)?.comfortItem).toBe(soldier.comfortItem);
     const restored = Simulation.fromSnapshot(checked.snap);
@@ -155,7 +216,7 @@ describe('comfort supplies from the Supply Officer', () => {
     for (const unit of old.units as Unit[]) delete unit.comfortItem, unit.comfortReadyAt;
     const migrated = validateSnapshot(old);
     if ('error' in migrated) throw new Error(migrated.error);
-    expect(migrated.snap.schemaVersion).toBe(31);
+    expect(migrated.snap.schemaVersion).toBe(32);
     expect(migrated.snap.comfortSupplyQueue).toEqual([]);
   });
 

@@ -1153,7 +1153,10 @@ export class GameController {
           this.saveRun();
           break;
         case 'structureDemolished':
-          this.hud.notice(ev.kind === 'bridge' ? 'Bridge demolished! The crossing is now water. Engineers can build a replacement pontoon.' : 'Bunker demolished! Its occupants have lost their cover.', 'error');
+          this.hud.notice(ev.kind === 'bridge' ? 'Bridge demolished! The crossing is now water. Engineers can build a replacement pontoon.'
+            : ev.kind === 'sandbag' ? 'Sandbags destroyed! The position has lost its cover.'
+              : ev.kind === 'trench' ? 'Trench collapsed! The position has lost its protection.'
+                : 'Bunker demolished! Its occupants have lost their cover.', 'error');
           if (ev.kind === 'bridge' && this.sim) this.terrainData = this.sim.terrainData();
           this.saveRun();
           break;

@@ -93,8 +93,7 @@ describe('Supply Officer grenade deliveries', () => {
   it('reassigns the oldest delivery if its officer dies and drops callers who leave', () => {
     const { sim, officer, rifleman, call, tick } = fixture();
     expect(call().ok).toBe(true); officer.dead = true;
-    const replacement = structuredClone(officer); replacement.id = sim.state.nextEntityId++; replacement.dead = false;
-    delete replacement.supplyTargetId; sim.state.units.push(replacement);
+    const replacement = sim.spawnFriendly('supply_officer', { ...officer.pos });
     tick(1); expect(replacement.supplyTargetId).toBe(rifleman.id);
     rifleman.crossed = true; tick(1); expect(replacement.supplyTargetId).toBeUndefined(); expect(sim.state.grenadeSupplyQueue).toEqual([]);
   });
