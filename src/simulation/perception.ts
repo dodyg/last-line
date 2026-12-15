@@ -2,7 +2,8 @@ import { CONFIG } from '../content/config';
 import { dayNightAtTick } from './daynight';
 import { elevationAt } from './elevation';
 import { unitEyeHeight } from './buildings';
-import { foliageAlongLine, hasLineOfSight, isFoliageKind } from './terrain';
+import { sightFactor } from './landscape-cover';
+import { hasLineOfSight } from './terrain';
 import type { NightContact, SimState, Unit, Vec2, WeaponStats } from './types';
 
 const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -21,8 +22,6 @@ export function recordNightGunfire(state: SimState, source: Unit, kinds: Uint8Ar
   const tuning = CONFIG.dayNight.gunfire, weather = CONFIG.weather[state.weather];
   const loudness = source.role === 'mortarman' || weapon?.kind === 'explosive' ? 1.4 : (weapon?.burstShots ?? 1) > 1 ? 1.1 : 1;
   const soundMult = Math.max(.4, 1 - weather.rainIntensity * .5 - (weather.snowIntensity ?? 0) * .3);
-  const cell = state.terrain.cell;
-  const index = Math.floor(source.pos.y / cell) * state.terrain.cols + Math.floor(source.pos.x / cell);
   for (const observer of state.units) {
     if (observer.team === source.team || observer.dead || observer.health <= 0 || observer.crossed) continue;
     const range = distance(observer.pos, source.pos);
@@ -33,8 +32,7 @@ export function recordNightGunfire(state: SimState, source: Unit, kinds: Uint8Ar
       }];
     }
     if (!night) continue;
-    const foliage = (isFoliageKind(kinds[index] ?? 0) ? CONFIG.treeCover.visibilityMult : 1)
-      * CONFIG.treeCover.lineVisibilityMult ** Math.min(8, foliageAlongLine(state.terrain, kinds, observer.pos, source.pos));
+    const foliage = sightFactor(state, kinds, observer.pos, source.pos);
     const visualMult = weather.visibilityMult * foliage;
     const flash = range <= tuning.flashRadius * visualMult;
     const tracer = weapon !== undefined && range <= tuning.tracerRadius * visualMult;

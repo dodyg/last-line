@@ -328,10 +328,10 @@ export interface BattleRecord {
 export type StrikeSource = 'friendly' | 'enemy';
 export type GroundImpactKind = 'artillery' | 'airSupport' | 'mortar';
 /** Only damaged trees are stored. A cell keeps its identity after its crown is gone. */
-export interface TreeDamage { cell: number; kind: number; health: number; }
+export interface TreeDamage { cell: number; kind: number; health: number; cleared?: boolean; }
 export const MAX_GROUND_IMPACTS = 256;
 
-/** Persistent presentation history. These marks do not change combat or navigation. */
+/** Recent craters provide local cover without changing navigation. */
 export interface GroundImpact {
   id: number;
   kind: GroundImpactKind;
@@ -544,6 +544,8 @@ export interface Terrain {
   blocked: Uint8Array;
   /** Per-cell visual kind, used to distinguish low fences from sight-blocking walls. */
   kinds?: Uint8Array;
+  /** Generated crop mask excludes pasture, orchards and ploughed fields. */
+  corn?: Uint8Array;
   /**
    * Row-major floor plan of the map as generated: the same blocked layout with
    * every building treated as a ruin. Buildings are destructible, so the live

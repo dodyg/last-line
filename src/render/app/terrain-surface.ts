@@ -117,20 +117,32 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
     const w = field.cols * data.terrain.cell, h = field.rows * data.terrain.cell;
     const shape = fieldBoundary(x, y, w, h, fieldRng);
     ctx.save();
-    ctx.fillStyle = field.crop === 'ploughed' ? palette.ploughed : field.crop === 'wheat' ? palette.wheat : field.crop === 'orchard' ? palette.orchard : palette.pasture;
+    const corn = field.crop === 'corn' && data.season !== 'winter';
+    ctx.fillStyle = corn ? (data.season === 'summer' ? '#7e883e' : data.season === 'autumn' ? '#b99851' : '#8d995b')
+      : field.crop === 'ploughed' ? palette.ploughed : field.crop === 'wheat' ? palette.wheat : field.crop === 'orchard' ? palette.orchard : palette.pasture;
     ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 5 * scale;
     ctx.fill(shape); ctx.shadowBlur = 0;
     ctx.clip(shape);
     ctx.strokeStyle = 'rgba(201,171,104,.17)';
     ctx.lineWidth = 9; ctx.stroke(shape);
     ctx.strokeStyle = field.crop === 'ploughed' ? 'rgba(40,32,24,.24)' : 'rgba(49,57,29,.16)';
-    ctx.lineWidth = .8;
+    ctx.lineWidth = corn ? 2.4 : .8;
+    if (corn) ctx.strokeStyle = 'rgba(48,65,22,.38)';
     for (let row = 4; row < (field.vertical ? w : h); row += field.crop === 'orchard' ? 18 : 5) {
       ctx.globalAlpha = rngRange(fieldRng, .72, 1);
       ctx.beginPath();
       if (field.vertical) { ctx.moveTo(x + row, y); ctx.lineTo(x + row, y + h); }
       else { ctx.moveTo(x, y + row); ctx.lineTo(x + w, y + row); }
       ctx.stroke();
+      if (corn) {
+        ctx.save();
+        ctx.translate(field.vertical ? 1.5 : 0, field.vertical ? 0 : 1.5);
+        ctx.strokeStyle = 'rgba(255,227,126,.46)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2.5]);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
     ctx.restore();
   }

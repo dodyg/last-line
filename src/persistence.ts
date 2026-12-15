@@ -715,7 +715,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const tree = raw as Record<string, unknown>;
     if (!Number.isSafeInteger(tree.cell) || !boundedNumber(tree.cell, 0, cells - 1) || treeCells.has(tree.cell as number)
       || typeof tree.kind !== 'number' || !isTreeKind(tree.kind) || !boundedNumber(tree.health, 0, TREE_HEALTH) || tree.health === TREE_HEALTH) return fail('Corrupt tree damage.');
-    treeCells.add(tree.cell as number); treeDamage.push({ cell: tree.cell as number, kind: tree.kind, health: tree.health as number });
+    if (tree.cleared !== undefined && (tree.cleared !== true || tree.health !== 0)) return fail('Corrupt fallen timber.');
+    treeCells.add(tree.cell as number); treeDamage.push({ cell: tree.cell as number, kind: tree.kind, health: tree.health as number, ...(tree.cleared ? { cleared: true } : {}) });
   }
 
   const smokesRaw = obj.smokes ?? [];

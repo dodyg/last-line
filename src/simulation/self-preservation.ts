@@ -1,7 +1,8 @@
 import { CONFIG } from '../content/config';
 import { dist, hasDirectionalCover, isInTrench } from './combat';
 import { elevationTraversal } from './elevation';
-import { cellCenter, isCellBlocked, isFoliageKind, posToCol, posToRow, TERRAIN_KIND } from './terrain';
+import { landscapeAt } from './landscape-cover';
+import { cellCenter, isCellBlocked, posToCol, posToRow, TERRAIN_KIND } from './terrain';
 import type { FieldOrders } from './tactics';
 import type { SimState, Unit, Vec2 } from './types';
 
@@ -33,8 +34,10 @@ function protectionAt(s: SimState, p: Vec2, target: Unit | null): number {
   const t = s.terrain;
   if (s.bunkers.some(b => dist(b.pos, p) <= CONFIG.bunker.occupyRadius) || isInTrench(s.trenches, p, CONFIG)) return 3;
   if (target && hasDirectionalCover(s.sandbags, p, target.pos, CONFIG, s.trenches, t)) return 2;
-  const kind = t.kinds?.[posToRow(t, p.y) * t.cols + posToCol(t, p.x)];
-  return kind !== undefined && isFoliageKind(kind) ? 1 : 0;
+  const layer = landscapeAt(s, p, target?.pos);
+  // Only substantial hard cover outranks ordinary vegetation.
+  if (layer.cover >= .5) return 2;
+  return layer.concealment > 0 ? 1 : 0;
 }
 
 interface Sidestep { goal: Vec2; mode: Initiative; expires: number }

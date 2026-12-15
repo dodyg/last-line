@@ -125,7 +125,8 @@ export class FieldMap {
     if (this.layer.hidden) { get('map-key').textContent = 'Blue · select   Amber · last seen   Tap to focus'; return; }
     const mode = this.select.value, selected = this.game.selectedUnits();
     get('map-key').textContent = mode === 'sight' ? selected.length ? 'Blue · estimated visible ground' : 'Select an observer'
-      : mode === 'cover' ? 'Green · nearby cover and foliage' : 'Top to bottom · Morale, stamina, fatigue, cohesion';
+      : mode === 'cover' ? 'Green · potential cover, varies by direction'
+      : mode === 'concealment' ? 'Gold · vegetation concealment' : 'Top to bottom · Morale, stamina, fatigue, cohesion';
     const bounds = this.layer.getBoundingClientRect();
     this.layer.width = Math.round(bounds.width); this.layer.height = Math.round(bounds.height);
     const paint = this.layer.getContext('2d')!;
@@ -149,11 +150,13 @@ export class FieldMap {
     const o = this.project({x:0,y:0}), a = this.project({x:480,y:0}), b = this.project({x:0,y:360});
     if (!o || !a || !b) return;
     paint.setTransform((a.x-o.x)/480,(a.y-o.y)/480,(b.x-o.x)/360,(b.y-o.y)/360,o.x-bounds.left,o.y-bounds.top);
-    paint.fillStyle = mode === 'cover' ? '#68f498' : '#83d4ff';
-    for (let x=15; x<960; x+=30) for (let y=15; y<720; y+=30) {
+    paint.fillStyle = mode === 'cover' ? '#68f498' : mode === 'concealment' ? '#ffcd55' : '#83d4ff';
+    const spacing = mode === 'sight' ? 30 : s.terrain.cell;
+    for (let x=spacing/2; x<CONFIG.field.width; x+=spacing) for (let y=spacing/2; y<CONFIG.field.height; y+=spacing) {
       const pos = {x,y};
-      const amount = mode === 'cover' ? sim.groundCover(pos) : selected.some(u => sim.visibleGround(u,pos)) ? .56 : 0;
-      if (amount) { paint.globalAlpha = amount * .43; paint.fillRect(x-15,y-15,30,30); }
+      const amount = mode === 'cover' ? sim.groundCover(pos)
+        : mode === 'concealment' ? sim.groundConcealment(pos) * 3 : selected.some(u => sim.visibleGround(u,pos)) ? .56 : 0;
+      if (amount) { paint.globalAlpha = amount * .43; paint.fillRect(x-spacing/2,y-spacing/2,spacing,spacing); }
     }
   }
 

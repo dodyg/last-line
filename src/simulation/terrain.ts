@@ -139,7 +139,7 @@ export interface LandscapeField {
   row: number;
   cols: number;
   rows: number;
-  crop: 'wheat' | 'ploughed' | 'pasture' | 'orchard';
+  crop: 'corn' | 'wheat' | 'ploughed' | 'pasture' | 'orchard';
   vertical: boolean;
 }
 
@@ -1316,7 +1316,7 @@ function planLandscape(seed: number, zones: TerrainData['zones'], terrain: Terra
       for (const [top, bottom] of yRanges) {
         if (right! - left! < 3 || bottom! - top! < 3) continue;
         const crop: LandscapeField['crop'] = setting === 1 && index % 2 === variant % 2 ? 'orchard'
-          : archetype === 'bocage' && index % 2 === 0 ? 'pasture' : (index + variant) % 2 === 0 ? 'wheat' : 'ploughed';
+          : archetype === 'bocage' && index % 2 === 0 ? 'pasture' : (index + variant) % 2 === 0 ? ((index + variant) % 4 === 0 ? 'corn' : 'wheat') : 'ploughed';
         fields.push({ col: left!, row: top!, cols: right! - left!, rows: bottom! - top!, crop, vertical: rngNext(rng) < 0.5 });
         index++;
       }
@@ -1503,6 +1503,7 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
       for (let col = field.col; col < field.col + field.cols; col++) {
         const index = row * cols + col;
         if (terrain.blocked[index] || reserved[index] || buildingBuffer[index]) continue;
+        if (field.crop === 'corn') (terrain.corn ??= new Uint8Array(kinds.length))[index] = 1;
         kinds[index] = field.crop === 'orchard' ? TERRAIN_KIND.orchard : TERRAIN_KIND.crops;
         const rowPhase = (row - field.row + orchardRowOffset) % orchardSpacing;
         const colPhase = (col - field.col + orchardColOffset + (row % 2)) % orchardSpacing;
@@ -1760,7 +1761,7 @@ export function hasLineOfSight(terrain: Terrain, from: Vec2, to: Vec2, fromEye =
 }
 
 /** Count unique foliage cells crossed by a shot; a single tree row only obscures. */
-export function foliageAlongLine(terrain: Terrain, kinds: Uint8Array, from: Vec2, to: Vec2): number {
+export function foliageAlongLine(terrain: Terrain, kinds: Uint8Array, from: Vec2, to: Vec2, weight?: (kind: number, index: number) => number): number {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const distance = Math.hypot(dx, dy);
@@ -1770,14 +1771,19 @@ export function foliageAlongLine(terrain: Terrain, kinds: Uint8Array, from: Vec2
   const startRow = posToRow(terrain, from.y);
   const endCol = posToCol(terrain, to.x);
   const endRow = posToRow(terrain, to.y);
-  const seen = new Set<number>();
+  // Each cell is convex, so a straight segment can only enter it once.
+  let last = -1, total = 0;
   for (let step = 1; step < steps; step++) {
     const t = step / steps;
     const col = posToCol(terrain, from.x + dx * t);
     const row = posToRow(terrain, from.y + dy * t);
     if ((col === startCol && row === startRow) || (col === endCol && row === endRow)) continue;
     const index = row * terrain.cols + col;
-    if (isFoliageKind(kinds[index] ?? TERRAIN_KIND.open)) seen.add(index);
+    if (index === last) continue;
+    last = index;
+    const kind = kinds[index] ?? TERRAIN_KIND.open;
+    total += weight ? weight(kind, index) : Number(isFoliageKind(kind));
+    if (weight && total >= 8) return 8;
   }
-  return seen.size;
+  return total;
 }

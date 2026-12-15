@@ -1,3 +1,4 @@
+import { landscapeAt, sightFactor, vegetationAt, vegetationLine } from './landscape-cover';
 import { waveStyle, waveCheckpoint, arrivalScale, lanePreference } from './wave-style';
 import { pointSegmentDistance } from './combat';
 import { steady, updatePsychology } from './psychology';
@@ -30,7 +31,7 @@ import {
   hasLineOfSight,
   nearestOpenCell,
   TERRAIN_KIND,
-  foliageAlongLine,
+
   isFoliageKind,
   isBridgeAt,
   isRiverAt,
@@ -616,9 +617,7 @@ export class Simulation {
 
   /** Headlights and fires expose either army; flares help only the Allied squad. */
   private visibilityMultiplierFor(shooter: Unit, target: Unit): number {
-    const crossedFoliage = foliageAlongLine(this.state.terrain, this.terrainKinds, shooter.pos, target.pos);
-    const foliageVisibility = (this.isInFoliage(target.pos) ? CONFIG.treeCover.visibilityMult : 1)
-      * CONFIG.treeCover.lineVisibilityMult ** Math.min(8, crossedFoliage);
+    const foliageVisibility = sightFactor(this.state, this.terrainKinds, shooter.pos, target.pos);
     const night = dayNightAtTick(this.state.ticks, this.state.dayNightStartTick).night;
     if (night) {
       const litByFlare = shooter.team === 'friendly' && target.team === 'enemy' && this.isIlluminated(target.pos);
@@ -648,8 +647,7 @@ export class Simulation {
     const range = observer.role === 'scout' ? observer.roleDuty?.kind === 'observe' ? observer.buildingPosition ? 620 : 540 : 420 : 300;
     const limit = range * this.visibilityMultiplier() * (this.isIlluminated(point) ? 2 : 1);
     if (dist(observer.pos, point) > limit || smokes.some(c => pointSegmentDistance(c.pos, observer.pos, point) <= c.radius)) return false;
-    const foliage = foliageAlongLine(terrain, this.terrainKinds, observer.pos, point);
-    return dist(observer.pos, point) <= limit * CONFIG.treeCover.lineVisibilityMult ** Math.min(8, foliage)
+    return dist(observer.pos, point) <= limit * sightFactor(this.state, this.terrainKinds, observer.pos, point)
       && hasLineOfSight(terrain, observer.pos, point, unitEyeHeight(terrain, observer), 12,
         observer.buildingPosition ? [observer.buildingPosition.buildingId] : []);
   }
@@ -659,7 +657,11 @@ export class Simulation {
     if (s.buildings.some(b => containsBuilding(b, point, s.terrain.cell))) return .9;
     if (s.bunkers.some(b => dist(b.pos, point) < 24) || s.trenches.some(t => dist(t.pos, point) < 32)) return 1;
     if (s.sandbags.some(b => dist(b.pos, point) < 30)) return .7;
-    return this.isInFoliage(point) ? .42 : 0;
+    return landscapeAt(s, point).cover;
+  }
+
+  groundConcealment(point: Vec2): number {
+    return vegetationAt(this.state, point).concealment;
   }
 
   travelEstimate(unit: Unit, point: Vec2): string {
@@ -3772,6 +3774,11 @@ export class Simulation {
     this.frightenAnimals(pos, radius + 150);
     s.animals = (s.animals ?? []).filter((animal) => dist(animal.pos, pos) > radius);
     const terrain = s.terrain;
+    for (const tree of s.treeDamage ?? []) {
+      if (tree.health || tree.cleared) continue;
+      const distance = dist(pos, treeCellPosition(terrain, tree.cell));
+      if (distance <= radius && damage * (1 - distance / Math.max(radius, 1)) >= 35) tree.cleared = true;
+    }
     for (let row = Math.max(0, Math.floor((pos.y - radius) / terrain.cell)); row <= Math.min(terrain.rows - 1, Math.floor((pos.y + radius) / terrain.cell)); row++) {
       for (let col = Math.max(0, Math.floor((pos.x - radius) / terrain.cell)); col <= Math.min(terrain.cols - 1, Math.floor((pos.x + radius) / terrain.cell)); col++) {
         const cell = row * terrain.cols + col;
@@ -5230,15 +5237,17 @@ export class Simulation {
       targetInBunker: specialistShot && unit.role === 'grenadier' ? false : inBunker,
       targetInMortarPit: inMortarPit,
       targetStance: target.panicTicks || target.terrainCrawling ? 'prone' : target.stance,
-      targetInFoliage: this.isInFoliage(target.pos),
-      lineFoliageCount: foliageAlongLine(s.terrain, this.terrainKinds, unit.pos, target.pos),
+      landscapeCover: weapon.kind === 'hitscan' && !isVehicle(this.content, target)
+        ? landscapeAt(s, target.pos, unit.pos).cover : vegetationAt(s, target.pos).cover,
+      lineFoliageCount: vegetationLine(s, this.terrainKinds, unit.pos, target.pos, 'obstruction'),
       attackerPositionAccuracyMult: (emplacement?.accuracyMult ?? 1) * (ambushBonus ? CONFIG.ambush.accuracyMult : 1),
       attackerGroundAccuracyMult: this.terrainEffectsFor(unit).accuracyMult
         * (nightContactFor(s, unit, target)?.kind === 'sound' && distance > weapon.range * this.visibilityMultiplier()
           ? CONFIG.dayNight.gunfire.heardAccuracyMult : 1),
       config: CONFIG,
     });
-    const hit = rngNext(s.rng) < chance;
+    const roll = rngNext(s.rng);
+    let hit = roll < chance;
     if (ambushBonus && unit.ambush && --unit.ambush.bonusShots <= 0) delete unit.ambush;
 
     if (wall !== null) {
@@ -5267,11 +5276,12 @@ export class Simulation {
       }
       this.emit({ type: 'shot', shooterId: unit.id, shooterTeam: unit.team, from: { ...unit.pos }, to: { ...target.pos }, hit: true, weapon: weapon.name, targetId: target.id });
     } else if (weapon.kind === 'hitscan') {
-      // A missed round can lodge in a nearby trunk or branch along its path.
-      const treeCell = hit ? null : treeOnShot(s.terrain, this.terrainKinds, unit.pos, target.pos,
+      // Reuse the event roll so interception adds no extra random draws.
+      const treeCell = hit && roll < chance * .92 ? null : treeOnShot(s.terrain, this.terrainKinds, unit.pos, target.pos,
         elevationAt(s.terrain, unit.pos.x, unit.pos.y) + unitEyeHeight(s.terrain, unit),
         elevationAt(s.terrain, target.pos.x, target.pos.y) + unitEyeHeight(s.terrain, target));
       if (treeCell !== null) {
+        hit = false;
         this.damageTree(treeCell, this.weaponDamage(unit, weapon.damage) * .35, false);
         this.emit({ type: 'shot', shooterId: unit.id, shooterTeam: unit.team, from: { ...unit.pos }, to: treeCellPosition(s.terrain, treeCell), hit: false, weapon: weapon.name, targetId: null });
       }

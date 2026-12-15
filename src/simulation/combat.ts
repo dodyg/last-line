@@ -100,6 +100,7 @@ export interface HitContext {
   /** Lower silhouettes are harder to hit in the open. */
   targetStance?: Unit['stance'];
   targetInFoliage?: boolean;
+  landscapeCover?: number;
   /** Accuracy multiplier for each foliage tile between shooter and target. */
   lineFoliageCount?: number;
   /** Multiplier from fighting out of a prepared position, e.g. a trench. */
@@ -127,7 +128,9 @@ export function hitChance(ctx: HitContext): number {
   const suppFactor = 1 - 0.6 * Math.min(1, ctx.attackerSuppression / config.suppression.pinThreshold);
   const coverFactor = ctx.targetInMortarPit ? config.mortarPit.accuracyMult : ctx.targetInBunker ? config.bunker.accuracyMult : ctx.targetInTrench ? config.trench.accuracyMult : ctx.targetInCover ? config.cover.accuracyMult : 1;
   const stanceFactor = ctx.targetInMortarPit || ctx.targetInBunker ? 1 : ctx.targetStance === 'prone' ? 0.72 : ctx.targetStance === 'crouching' ? 0.88 : 1;
-  const foliageTargetFactor = ctx.targetInFoliage ? config.treeCover.targetAccuracyMult : 1;
+  const foliageTargetFactor = ctx.landscapeCover === undefined
+    ? (ctx.targetInFoliage ? config.treeCover.targetAccuracyMult : 1)
+    : Math.min(1, (1 - ctx.landscapeCover) / coverFactor);
   const foliageLineFactor = config.treeCover.lineAccuracyMult ** Math.min(8, ctx.lineFoliageCount ?? 0);
   const chance = weapon.accuracy * rangeFactor * skillFactor * positionFactor * groundFactor * moraleFactor * xpFactor * suppFactor * coverFactor * stanceFactor * foliageTargetFactor * foliageLineFactor;
   return Math.min(0.95, Math.max(0.03, chance));
