@@ -48,7 +48,7 @@ export const CONFIG: GameConfig = {
     rowSpacing: 22,
     campaignMaps: 100,
     /** A full preparation period on arrival, so the new line can be sited. */
-    arrivalSeconds: 12,
+    arrivalSeconds: 30,
     /** The campaign map is secured after this many waves; then march north. */
     captureAfterWaves: 15,
     captureSeconds: 8,
@@ -72,9 +72,12 @@ export const CONFIG: GameConfig = {
       { role: 'rifleman', pos: { x: 530, y: 620 } },
       { role: 'rifleman', pos: { x: 630, y: 600 } },
     ],
-    prepSeconds: 10,
+    prepSeconds: 30,
     // Give medics, Supply Officers, and repositioning orders time between attacks.
-    breakSeconds: 30,
+    breakSeconds: 45,
+    heavyLosses: 2, recoverySeconds: 60,
+    majorWaveInterval: 5, majorBreakSeconds: 75,
+    finalPrepSeconds: 90,
   },
   caps: {
     friendly: 14,

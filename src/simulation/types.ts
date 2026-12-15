@@ -606,6 +606,8 @@ export interface WaveScheduler {
   phase: WavePhase;
   /** Ticks left in the current preparation period (prep phase only). */
   prepTicksLeft: number;
+  /** Original duration for the preparation progress bar, absent in legacy saves. */
+  prepTotalTicks?: number;
   /** Suggested destination during untimed first-run deployment. */
   deploymentCell?: number;
   /** Archetypes still to spawn this wave, in order. */
@@ -1104,6 +1106,11 @@ export interface GameConfig {
     squad: Array<{ role: FriendlyRole; pos: Vec2 }>;
     prepSeconds: number;
     breakSeconds: number;
+    heavyLosses: number;
+    recoverySeconds: number;
+    majorWaveInterval: number;
+    majorBreakSeconds: number;
+    finalPrepSeconds: number;
   };
   caps: { friendly: number; liveEnemies: number };
   costs: {

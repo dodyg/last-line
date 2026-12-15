@@ -1147,6 +1147,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   const wavePhases: readonly string[] = ['prep', 'spawning', 'active', 'advance', 'crossing'];
   if (typeof phase !== 'string' || !wavePhases.includes(phase)) return fail('Corrupt wave phase.');
   if (!boundedNumber(sched.prepTicksLeft, 0, 1e6)) return fail('Corrupt prep timer.');
+  if (sched.prepTotalTicks !== undefined && (!Number.isInteger(sched.prepTotalTicks) || !boundedNumber(sched.prepTotalTicks, 1, 1e6)))
+    return fail('Corrupt preparation duration.');
+  for (const [key, max] of [['startCasualties', battleRecord.casualties], ['startBreakthroughs', battleRecord.breakthroughs], ['cleanStreak', 1e6]] as const) {
+    if (sched[key] !== undefined && (!Number.isInteger(sched[key]) || !boundedNumber(sched[key], 0, max)))
+      return fail('Corrupt wave history.');
+  }
+  if (sched.calledEarly !== undefined && typeof sched.calledEarly !== 'boolean') return fail('Corrupt early call flag.');
   const deploymentCell = sched.deploymentCell;
   if (deploymentCell !== undefined && (!Number.isInteger(deploymentCell) || !boundedNumber(deploymentCell, 0, cells - 1))) return fail('Invalid deployment position.');
   if (!Array.isArray(sched.spawnQueue)) return fail('Corrupt spawn queue.');
@@ -1251,6 +1258,11 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       phase: phase as WavePhase,
       ...(deploymentCell !== undefined && phase === 'prep' && mapNumber === 1 && sched.waveIndex === 0 ? { deploymentCell: deploymentCell as number } : {}),
       prepTicksLeft: sched.prepTicksLeft as number,
+      prepTotalTicks: sched.prepTotalTicks as number | undefined,
+      startCasualties: sched.startCasualties as number | undefined,
+      startBreakthroughs: sched.startBreakthroughs as number | undefined,
+      cleanStreak: sched.cleanStreak as number | undefined,
+      calledEarly: sched.calledEarly as boolean | undefined,
       spawnQueue: (sched.spawnQueue as EnemyArchetype[]).slice(),
       spawnTimer: sched.spawnTimer as number,
       rewardGranted: sched.rewardGranted as boolean,

@@ -86,7 +86,7 @@ export class BattlePaceHud {
     const reward = earlyWaveReward(sched.prepTicksLeft);
     this.call.textContent = `Call wave now · +${reward} pts`;
     this.call.title = 'Skip the remaining preparation time and gain supply points: 1 per 10 seconds skipped, up to 3. Enemies attack immediately.';
-    this.root.style.setProperty('--prep-progress', `${Math.min(100, sched.prepTicksLeft / (CONFIG.tickRate * CONFIG.start.breakSeconds) * 100)}%`);
+    this.root.style.setProperty('--prep-progress', `${Math.min(100, sched.prepTicksLeft / (sched.prepTotalTicks ?? CONFIG.tickRate * CONFIG.start.breakSeconds) * 100)}%`);
     this.root.classList.toggle('preparing', prep);
   }
 }

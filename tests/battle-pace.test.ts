@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation, sec } from '../src/simulation/simulation';
 import { CONFIG } from '../src/content/config';
+import { validateSnapshot } from '../src/persistence';
 import { earlyWaveReward } from '../src/simulation/waves';
 
 function clearWave(sim: Simulation) {
@@ -9,6 +10,51 @@ function clearWave(sim: Simulation) {
   sim.state.units = sim.state.units.filter((u) => u.team === 'friendly');
   return sim.step();
 }
+
+describe('adaptive preparation', () => {
+  it.each([
+    [1, 0, 45], [2, 1, 45], [3, 2, 60], [5, 0, 75], [10, 3, 75], [14, 2, 90],
+  ])('after wave %i with %i losses allows %i seconds', (wave, losses, duration) => {
+    const sim = new Simulation(2026);
+    expect(sim.state.scheduler.prepTicksLeft).toBe(sec(30));
+    sim.state.scheduler.waveIndex = wave - 1;
+    sim.state.battleRecord.casualties = 4;
+    sim.command({ type: 'callWave' });
+    sim.state.battleRecord.casualties += losses;
+    expect(clearWave(sim)).toContainEqual(expect.objectContaining({ type: 'wavePhase', phase: 'prep', prepTicksLeft: sec(duration) }));
+    expect(sim.state.scheduler.prepTotalTicks).toBe(sec(duration));
+    expect(sim.command({ type: 'callWave' }).ok).toBe(true);
+  });
+
+  it('uses sector length for operations and skips the final countdown in endless play', () => {
+    const sim = new Simulation(2026);
+    sim.state.runMode = 'operation';
+    sim.state.scheduler.waveIndex = 1;
+    sim.command({ type: 'callWave' });
+    clearWave(sim);
+    expect(sim.state.scheduler.prepTicksLeft).toBe(sec(90));
+    sim.state.endless = true;
+    sim.state.scheduler.waveIndex = 1;
+    sim.command({ type: 'callWave' });
+    clearWave(sim);
+    expect(sim.state.scheduler.prepTicksLeft).toBe(sec(45));
+  });
+
+  it('retains wave losses and the countdown through validated saves', () => {
+    const restore = (sim: Simulation) => {
+      const result = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
+      if ('error' in result) throw Error(result.error);
+      return Simulation.fromSnapshot(result.snap);
+    };
+    const sim = new Simulation(2026);
+    sim.command({ type: 'callWave' });
+    sim.state.battleRecord.casualties += 2;
+    const restored = restore(sim);
+    clearWave(restored);
+    restored.step();
+    expect(restore(restored).state.scheduler).toMatchObject({ prepTicksLeft: sec(60) - 1, prepTotalTicks: sec(60) });
+  });
+});
 
 describe('battle initiative and clean defense', () => {
   it('starts an early wave immediately and pays only once', () => {

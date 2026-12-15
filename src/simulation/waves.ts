@@ -8,6 +8,15 @@ import { rngShuffle, type RngState } from './rng';
  * reuses the authored archetypes past wave 15.
  */
 
+/** The longest applicable break wins. Endless play has no final wave. */
+export function recoverySeconds(cleared: number, losses: number, finalApproaching: boolean): number {
+  const tuning = CONFIG.start;
+  return Math.max(tuning.breakSeconds,
+    losses >= tuning.heavyLosses ? tuning.recoverySeconds : 0,
+    cleared % tuning.majorWaveInterval === 0 ? tuning.majorBreakSeconds : 0,
+    finalApproaching ? tuning.finalPrepSeconds : 0);
+}
+
 export function waveNumber(scheduler: WaveScheduler): number {
   return scheduler.waveIndex + 1;
 }

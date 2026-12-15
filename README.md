@@ -9,6 +9,8 @@ Choose a country and a length when starting a new game:
 - **Campaign:** 100 secured sectors, with 15 waves per sector.
 - **Operation:** three sectors and 13 waves total. Repel three waves and hold a bridgehead or forward position for ten seconds; repel four and hold the next marked position for eight seconds; then repel six and extract the squad. Capture requires an unpinned soldier inside the gold ring and no enemies in the area. Leaving resets the timer.
 
+Timed preparation lasts 30 seconds at the start and on sector arrival. Between waves, you have 45 seconds to regroup, 60 after two or more friendly losses in one wave, 75 after every fifth wave, and 90 before a sector’s final wave. The longest applicable break wins. First-time deployment remains untimed.
+
 The battle strip scouts the next wave and lists its composition. **Call wave now** starts the attack immediately and grants 1 supply point per 10 seconds of preparation skipped (rounded up, maximum 3). Call a wave early and hold it without casualties or breakthroughs to earn a **Clean defense** bonus: +1 point, then +2, then +3 per consecutive early, clean wave. A casualty, breakthrough, or waiting out preparation resets the streak. The streak and active-wave tracking survive saves and sector transitions. During combat, the strip shows enemies on the field and still inbound. Toggle **1× / 2× speed** to fast-forward quiet stretches, combat, or the march north; pause stops either speed. New and restored runs begin at normal speed.
 
 March every survivor through the north exit after completing a sector. Leaving early evacuates the squad without earning sector credit. Both lengths support automatic saves, Continue, and endless play after victory.

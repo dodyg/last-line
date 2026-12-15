@@ -74,7 +74,7 @@ import {
   trenchBonusFor,
   unitRadius,
 } from './combat';
-import { earlyWaveReward, buildSpawnQueue, currentWaveDef, endlessWaveNumber } from './waves';
+import { recoverySeconds, earlyWaveReward, buildSpawnQueue, currentWaveDef, endlessWaveNumber } from './waves';
 import { dayNightAtTick } from './daynight';
 import { FIRE_ORDERS, fireOrdersForRole, MAX_GROUND_IMPACTS } from './types';
 import type {
@@ -230,6 +230,7 @@ export class Simulation {
         waveIndex: 0,
         phase: 'prep',
         prepTicksLeft: sec(CONFIG.start.prepSeconds),
+        prepTotalTicks: sec(CONFIG.start.prepSeconds),
         spawnQueue: [],
         spawnTimer: 0,
         rewardGranted: false,
@@ -1037,6 +1038,7 @@ export class Simulation {
       waveIndex: 0,
       phase: 'prep',
       prepTicksLeft: sec(CONFIG.crossing.arrivalSeconds),
+      prepTotalTicks: sec(CONFIG.crossing.arrivalSeconds),
       spawnQueue: [],
       spawnTimer: 0,
       rewardGranted: false,
@@ -3243,7 +3245,8 @@ export class Simulation {
     this.state.phase = 'running';
     this.state.scheduler.waveIndex += 1;
     this.state.scheduler.phase = 'prep';
-    this.state.scheduler.prepTicksLeft = sec(CONFIG.start.breakSeconds);
+    this.state.scheduler.prepTicksLeft = this.state.scheduler.prepTotalTicks =
+      sec(recoverySeconds(this.state.scheduler.waveIndex, 0, false));
     this.state.scheduler.spawnQueue = [];
     this.state.scheduler.rewardGranted = false;
     this.emit({ type: 'wavePhase', wave: this.state.scheduler.waveIndex + 1, phase: 'prep', prepTicksLeft: this.state.scheduler.prepTicksLeft, endless: true });
@@ -3469,7 +3472,9 @@ export class Simulation {
       if (s.endless) sched.endlessWavesCleared += 1;
       sched.waveIndex++;
       sched.phase = 'prep';
-      sched.prepTicksLeft = sec(CONFIG.start.breakSeconds);
+      const losses = s.battleRecord.casualties - (sched.startCasualties ?? s.battleRecord.casualties);
+      const cleared = s.endless ? sched.endlessWavesCleared : wave;
+      sched.prepTicksLeft = sched.prepTotalTicks = sec(recoverySeconds(cleared, losses, !s.endless && wave + 1 === authored));
       sched.rewardGranted = false;
       this.emit({ type: 'wavePhase', wave: sched.waveIndex + 1, phase: 'prep', prepTicksLeft: sched.prepTicksLeft, endless: s.endless });
     }
