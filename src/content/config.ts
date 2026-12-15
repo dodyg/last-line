@@ -85,6 +85,14 @@ export const CONFIG: GameConfig = {
   },
   costs: {
     recruit: { rifleman: 4, mg: 7, medic: 6, supply_officer: 6, at: 8, sniper: 10, engineer: 6, radio_engineer: 6, officer: 10, mortarman: 10, gun_truck: 25, scout: 6, heavy_mg: 12, assault_infantry: 8, at_gun: 18, grenadier: 9, flamethrower: 12 },
+    duplicateRole: {
+      /** The first three living soldiers in a role cost the base price. */
+      includedCopies: 3,
+      /** Each further living copy adds 10% of the base cost. */
+      perDuplicate: 0.1,
+      /** No role becomes more than 1.5 times its base recruit cost. */
+      maxMultiplier: 1.5,
+    },
     sandbag: 3,
     barbedWire: 4,
     trench: 6,

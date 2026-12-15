@@ -1,7 +1,7 @@
 import { ARMORY, weaponChoices } from '../content/armory';
 import { CONFIG } from '../content/config';
 import { getContent } from '../content/validate';
-import { recruitBuild } from '../simulation/recruit-build';
+import { recruitBuild, recruitRoleCost } from '../simulation/recruit-build';
 import { fireOrdersForRole, type FriendlyRole, type RecruitBuild } from '../simulation/types';
 
 /** A paused equipment desk, used before committing a recruit to the battlefield. */
@@ -9,6 +9,7 @@ export class RecruitmentScreen {
   readonly root = document.createElement('div');
   private role: FriendlyRole = 'rifleman';
   private points = 0;
+  private existingSameRole = 0;
   private confirm: ((build: RecruitBuild) => void) | null = null;
   private cancelled: (() => void) | null = null;
   private returnFocus: HTMLElement | null = null;
@@ -38,7 +39,7 @@ export class RecruitmentScreen {
     this.root.addEventListener('change', () => this.render());
     this.get<HTMLFormElement>('form').addEventListener('submit', (event) => {
       event.preventDefault();
-      const result = recruitBuild(getContent(), this.role, this.read());
+      const result = recruitBuild(getContent(), this.role, this.read(), this.existingSameRole);
       if ('error' in result || result.cost > this.points) return;
       const callback = this.confirm; this.hide(); callback?.(result.build);
     });
@@ -56,8 +57,8 @@ export class RecruitmentScreen {
   private get<T extends HTMLElement = HTMLElement>(selector: string): T { return this.root.querySelector<T>(selector)!; }
   get open(): boolean { return !this.root.hidden; }
 
-  show(role: FriendlyRole, points: number, confirm: (build: RecruitBuild) => void, cancel: () => void): void {
-    this.role = role; this.points = points; this.confirm = confirm; this.cancelled = cancel;
+  show(role: FriendlyRole, points: number, confirm: (build: RecruitBuild) => void, cancel: () => void, existingSameRole = 0): void {
+    this.role = role; this.points = points; this.existingSameRole = existingSameRole; this.confirm = confirm; this.cancelled = cancel;
     this.returnFocus = document.activeElement as HTMLElement | null;
     const content = getContent(), def = content.friendly[role];
     this.get('#recruit-heading').textContent = `Prepare ${def.label}`;
@@ -112,11 +113,19 @@ export class RecruitmentScreen {
       ['Base firing cycle', `${(weapon.reloadTicks / CONFIG.tickRate).toFixed(1)}s`],
       ['Shots per burst', `${weapon.burstShots}`],
     ] : [['Equipment', this.role === 'mortarman' ? 'Indirect fire mortar' : 'Medical treatment']]);
-    const result = recruitBuild(content, this.role, build);
-    const base = CONFIG.costs.recruit[this.role], cost = 'cost' in result ? result.cost : base;
+    const result = recruitBuild(content, this.role, build, this.existingSameRole);
+    const base = CONFIG.costs.recruit[this.role];
+    const roleCost = recruitRoleCost(this.role, this.existingSameRole);
+    const cost = 'cost' in result ? result.cost : roleCost;
+    const duplicateCost = roleCost - base;
     const weaponCost = build.weaponId && build.weaponId !== content.friendly[this.role].weapon ? issue?.cost ?? 0 : 0;
-    this.rows('#recruit-cost-breakdown', [['Recruit', `${base} pt`], ['Weapon change', `${weaponCost} pt`], ['Total / available', `${cost} / ${this.points} pt`]]);
-    const error = 'error' in result ? result.error : cost > this.points ? `Need ${cost - this.points} more points. Choose another weapon.` : 'Build ready. Choose a position next.';
+    this.rows('#recruit-cost-breakdown', [
+      ['Recruit', `${base} pt`],
+      ...(duplicateCost > 0 ? [['Duplicate role', `+${duplicateCost} pt`]] : []),
+      ['Weapon change', `${weaponCost} pt`],
+      ['Total / available', `${cost} / ${this.points} pt`],
+    ]);
+    const error = 'error' in result ? result.error : cost > this.points ? `Need ${cost - this.points} more points.` : 'Build ready. Choose a position next.';
     this.get('#recruit-build-status').textContent = error;
     this.get<HTMLButtonElement>('#btn-recruit-deploy').disabled = 'error' in result || cost > this.points;
   }

@@ -9,6 +9,8 @@ Four friendly roles are available in Army recruitment. Five enemy specialists re
 | Assault Infantry | 8 | Thompson SMG and six resuppliable grenades. Issue a building movement/garrison order against hostile occupants to approach an entrance, conduct close combat and occupy the requested position once cleared. Movement orders cancel clearing. |
 | Anti-Tank Gun Crew | 18 | Long-range 57 mm gun prioritizing vehicles. Packs for 3 seconds, deploys for 4 seconds and covers a 50-degree arc. Slower traverse than a machine gun. Cannot run or garrison. |
 
+Costs are base prices. The first three living soldiers in a role cost its base price; each further living copy adds 10% of the base cost, up to 1.5×.
+
 Weapon crews deploy automatically when stationary and unpinned. Selected crews show their firing arcs, packing and deployment status. They cannot run or use Run to Gunfire. Smoke and flanking remain effective counters to machine guns.
 
 | Enemy role | First wave | Behavior and counter |

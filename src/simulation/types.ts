@@ -1146,6 +1146,15 @@ export interface GameConfig {
   caps: { friendly: number; liveEnemies: number };
   costs: {
     recruit: Record<FriendlyRole, number>;
+    /** Escalating prices for fielding several soldiers in the same role. */
+    duplicateRole: {
+      /** Living soldiers in a role that still cost its base price. */
+      includedCopies: number;
+      /** Added to the cost multiplier per living copy beyond the included count. */
+      perDuplicate: number;
+      /** Ceiling on the multiplier, so repeat recruits stay affordable. */
+      maxMultiplier: number;
+    };
     sandbag: number;
     barbedWire: number;
     trench: number;

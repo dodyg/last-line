@@ -1,17 +1,37 @@
 import { ARMORY, canIssueWeapon } from '../content/armory';
 import { CONFIG } from '../content/config';
 import type { Content } from '../content/validate';
-import { fireOrdersForRole, type FriendlyRole, type RecruitBuild, type WeaponUpgradeType } from './types';
+import { fireOrdersForRole, type FriendlyRole, type RecruitBuild, type Unit, type WeaponUpgradeType } from './types';
 
 export const RECRUIT_UPGRADES: readonly WeaponUpgradeType[] = ['accuracy', 'reload', 'damage'];
 
+type SquadUnit = Pick<Unit, 'team' | 'role' | 'health' | 'dead' | 'crossed'>;
+
+/** Living friendlies currently in the same role; dead, crossed and enemy units do not count. */
+export function friendlyRoleCount(units: readonly SquadUnit[], role: FriendlyRole): number {
+  let count = 0;
+  for (const unit of units) {
+    if (unit.team === 'friendly' && unit.role === role && unit.health > 0 && !unit.dead && unit.crossed !== true) count++;
+  }
+  return count;
+}
+
+/** Recruit price before equipment and upgrades, including the duplicate-role surcharge. */
+export function recruitRoleCost(role: FriendlyRole, existingSameRole = 0): number {
+  const base = CONFIG.costs.recruit[role];
+  const existing = Number.isFinite(existingSameRole) ? Math.max(0, Math.floor(existingSameRole)) : 0;
+  const { includedCopies, perDuplicate, maxMultiplier } = CONFIG.costs.duplicateRole;
+  const duplicates = Math.max(0, existing - Math.max(1, Math.floor(includedCopies)) + 1);
+  return Math.ceil(base * Math.min(maxMultiplier, 1 + duplicates * perDuplicate));
+}
+
 /** Shared by the build screen and recruitment command; no mutation or randomness. */
-export function recruitBuild(content: Content, role: FriendlyRole, raw: RecruitBuild = {}):
+export function recruitBuild(content: Content, role: FriendlyRole, raw: RecruitBuild = {}, existingSameRole = 0):
   { build: RecruitBuild; cost: number } | { error: string } {
   const def = content.friendly[role];
   if (!def || !raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Invalid recruit build.' };
   const weaponId = raw.weaponId ?? def.weapon ?? undefined;
-  let cost = CONFIG.costs.recruit[role];
+  let cost = recruitRoleCost(role, existingSameRole);
   if (raw.weaponId !== undefined && (typeof raw.weaponId !== 'string' || !content.weapons[raw.weaponId]
     || raw.weaponId !== def.weapon && !canIssueWeapon({ team: 'friendly', role }, raw.weaponId))) return { error: 'This role cannot carry that weapon.' };
   if (weaponId !== def.weapon && weaponId !== undefined) cost += ARMORY.find((issue) => issue.id === weaponId)!.cost;

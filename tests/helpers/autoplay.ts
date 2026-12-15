@@ -2,6 +2,7 @@ import { Simulation, waveTelegraph } from '../../src/simulation/simulation';
 import { getContent } from '../../src/content/validate';
 import { CONFIG } from '../../src/content/config';
 import type { FriendlyRole } from '../../src/simulation/types';
+import { friendlyRoleCount, recruitRoleCost } from '../../src/simulation/recruit-build';
 
 /**
  * Heuristic autoplay used by the balance smoke checks. It plays like a
@@ -119,7 +120,7 @@ export function autoplay(seed: number, maxTicks = 40 * 30 * 60, indirectSupport 
       else if ((medicsAlive === 0 && friendlies.length >= 6) || (medicsAlive === 1 && friendlies.length >= 10)) want = 'medic';
       else if (recruitCounter % 4 === 3 && mgAlive < 3) want = 'mg';
 
-      const cost = CONFIG.costs.recruit[want];
+      const cost = recruitRoleCost(want, friendlyRoleCount(s.units, want));
       if (s.points >= cost) {
         const slot = want === 'at' && indirectSupport ? [96, 480, 864][atAlive % 3]! : SLOT_XS[recruitCounter % SLOT_XS.length] as number;
         const pos = { x: slot + ((recruitCounter % 3) - 1) * 16, y: 610 + (recruitCounter % 2) * 8 };

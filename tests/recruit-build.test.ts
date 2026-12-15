@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONFIG } from '../src/content/config';
 import { getContent } from '../src/content/validate';
 import { validateSnapshot } from '../src/persistence';
-import { recruitBuild } from '../src/simulation/recruit-build';
+import { friendlyRoleCount, recruitBuild, recruitRoleCost } from '../src/simulation/recruit-build';
 import { Simulation } from '../src/simulation/simulation';
 import { generateTerrain } from '../src/simulation/terrain';
 import type { RecruitBuild } from '../src/simulation/types';
@@ -30,9 +30,10 @@ describe('custom recruitment', () => {
   it('issues the complete build in one transaction and preserves it in saves', () => {
     const sim = fixture();
     const build: RecruitBuild = { weaponId: 'm3', upgrades: { accuracy: 2, reload: 1, damage: 1 }, stance: 'crouching', fireOrder: 'holdGrenades' };
+    const expectedCost = recruitRoleCost('rifleman', friendlyRoleCount(sim.state.units, 'rifleman')) + 2 + 5 + 8 + 5 + 6;
     expect(sim.command({ type: 'recruit', role: 'rifleman', pos: { x: 400, y: 660 }, build }).ok).toBe(true);
     const soldier = sim.state.units.at(-1)!;
-    expect(sim.state.points).toBe(70);
+    expect(sim.state.points).toBe(100 - expectedCost);
     expect(sim.weaponOf(soldier)?.name).toBe('M3 Grease Gun');
     expect(soldier).toMatchObject({ weaponUpgrades: { accuracy: 2, reload: 1, damage: 1 }, stance: 'crouching', fireOrder: 'holdGrenades', upgradeTimer: 0 });
     expect(soldier.attributes).toBeDefined();
@@ -52,7 +53,7 @@ describe('custom recruitment', () => {
   });
 
   it('rejects a build that only has enough points for the base recruit', () => {
-    const sim = fixture(); sim.state.points = 4; const before = sim.snapshot();
+    const sim = fixture(); sim.state.points = recruitRoleCost('rifleman', friendlyRoleCount(sim.state.units, 'rifleman')); const before = sim.snapshot();
     expect(sim.command({ type: 'recruit', role: 'rifleman', pos: { x: 400, y: 660 }, build: { weaponId: 'm3' } }).ok).toBe(false);
     expect(sim.snapshot()).toEqual(before);
   });

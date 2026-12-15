@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { SimSnapshot } from '../src/simulation/types';
 import { soldierName } from '../src/simulation/soldiers';
 import { CONFIG } from '../src/content/config';
+import { recruitRoleCost } from '../src/simulation/recruit-build';
 import { CAMPAIGN_COUNTRIES, CAMPAIGNS } from '../src/content/campaigns';
 import { buildingArchitecture, buildingSlot } from '../src/simulation/buildings';
 import { generateTerrain, isBridgeAt, riverPathPoints, TERRAIN_KIND } from '../src/simulation/terrain';
@@ -172,8 +173,12 @@ test.describe('Last Line smoke', () => {
     page.on('pageerror', (error) => errors.push(error.message));
     await page.addInitScript(() => localStorage.setItem('lastline/prefs/v1', JSON.stringify({ graphics: 'low', shadows: false, particles: false, muted: true, renderScale: .6 })));
     await startRun(page, 7); await call<void>(page, 'givePoints', 100);
+    const startingRiflemen = CONFIG.start.squad.filter((member) => member.role === 'rifleman').length;
+    const riflemanCost = recruitRoleCost('rifleman', startingRiflemen);
     await page.locator('#tab-army').click();
     const recruit = page.locator('.recruit-button[data-role="rifleman"]');
+    await expect(recruit.locator('.role-cost')).toHaveText(`${riflemanCost} pts`);
+    await expect(recruit).toHaveAttribute('title', /duplicate-role surcharge/);
     await recruit.click();
     const dialog = page.getByRole('dialog', { name: 'Prepare Rifleman' });
     await expect(dialog).toBeVisible(); expect(await call<boolean>(page, 'paused')).toBe(true);
@@ -182,7 +187,7 @@ test.describe('Last Line smoke', () => {
     await expect(dialog.getByText('Starting upgrades', { exact: true })).toHaveCount(0);
     await page.locator('#recruit-stance').selectOption('crouching');
     await page.locator('#recruit-fire-order').selectOption('holdGrenades');
-    await expect(page.locator('#recruit-cost-breakdown')).toContainText('6 / 100 pt');
+    await expect(page.locator('#recruit-cost-breakdown')).toContainText(`${riflemanCost + 2} / 100 pt`);
     expect((await getState(page))!.ticks).toBe(ticks);
     await page.screenshot({ path: testInfo.outputPath('recruit-build-desktop.png') });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -200,7 +205,7 @@ test.describe('Last Line smoke', () => {
     expect(await call<string>(page, 'mode')).toBe('recruit'); expect((await getState(page))!.points).toBe(100);
     const spot = await gamePoint(page, 520, 680); await page.mouse.click(spot.x, spot.y);
     const state = (await getState(page))!;
-    expect(state.points).toBe(94);
+    expect(state.points).toBe(100 - riflemanCost - 2);
     expect(state.units.filter((unit) => unit.team === 'friendly')).toHaveLength(5);
     expect(state.units.at(-1)).toMatchObject({ assignedWeaponId: 'm3', weaponUpgrades: { accuracy: 0, reload: 0, damage: 0 }, stance: 'crouching', fireOrder: 'holdGrenades' });
     expect(await call<string>(page, 'mode')).toBe('none');
@@ -2550,7 +2555,8 @@ test.describe('Last Line smoke', () => {
     await page.mouse.click(spot.x, spot.y);
     const state = await getState(page);
     expect(state!.units.filter((u) => u.team === 'friendly')).toHaveLength(5);
-    expect(state!.points).toBe(8);
+    const startingRiflemen = CONFIG.start.squad.filter((member) => member.role === 'rifleman').length;
+    expect(state!.points).toBe(CONFIG.start.points - recruitRoleCost('rifleman', startingRiflemen));
     expect(await call<string>(page, 'mode')).toBe('none');
   });
 

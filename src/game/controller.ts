@@ -42,7 +42,7 @@ import { SEASON_NAMES, seasonForSeed } from '../simulation/seasons';
 import { isPatrolRole, patrolArea, validPatrolArea } from '../simulation/patrol';
 import { satchelError } from '../simulation/satchels';
 import { fenceDemolitionError, FENCE_DEMOLITION_RANGE } from '../simulation/fence-demolition';
-import { recruitBuild } from '../simulation/recruit-build';
+import { friendlyRoleCount, recruitBuild } from '../simulation/recruit-build';
 import type { RecruitBuild } from '../simulation/types';
 import type { BuildingFacing, BuildingLevel } from '../simulation/types';
 
@@ -1518,12 +1518,13 @@ export class GameController {
       sim.paused = false; this.accumulator = 0; this.overlayOpen = false;
       this.hud.setPausedBadge(false);
     };
+    const existingSameRole = friendlyRoleCount(sim.state.units, role);
     this.menus.recruitment.show(role, sim.state.points, (build) => {
       close();
       if (this.sim !== sim) return;
       this.setMode({ kind: 'recruit', role, build });
       this.hud.notice('Build prepared. Click the southern deployment zone to issue this soldier. Esc cancels without spending points.', 'info');
-    }, close);
+    }, close, existingSameRole);
   }
 
   withdrawSoldier(unitId: number): void {
@@ -2135,7 +2136,7 @@ export class GameController {
     }
     if (this.mode.kind === 'recruit') {
       const check = sim.validatePlacement('recruit', pos, this.mode.role);
-      const prepared = recruitBuild(sim.content, this.mode.role, this.mode.build);
+      const prepared = recruitBuild(sim.content, this.mode.role, this.mode.build, friendlyRoleCount(sim.state.units, this.mode.role));
       const reason = 'error' in prepared ? prepared.error : sim.state.points < prepared.cost ? `Costs ${prepared.cost} points` : check.reason;
       return { kind: 'recruit', role: this.mode.role, pos, cost: 'cost' in prepared ? prepared.cost : undefined, valid: check.ok && reason === '', reason };
     }

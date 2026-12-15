@@ -12,6 +12,7 @@ import { cellCenter } from '../simulation/terrain';
 import { campfireError } from '../simulation/campfires';
 
 import { satchelError } from '../simulation/satchels';
+import { friendlyRoleCount, recruitRoleCost } from '../simulation/recruit-build';
 
 import { isPatrolRole } from '../simulation/patrol';
 
@@ -1615,7 +1616,9 @@ export class Hud {
 
 
 
-    // Affordability states.
+    // Affordability states; duplicate-role prices change as the squad grows.
+
+    const content = getContent();
 
     const costs = CONFIG.costs.recruit;
 
@@ -1625,7 +1628,24 @@ export class Hud {
 
       const role = (btn.dataset.role ?? 'rifleman') as FriendlyRole;
 
-      btn.classList.toggle('unaffordable', state.points < costs[role]);
+      const existing = friendlyRoleCount(state.units, role);
+
+      const cost = recruitRoleCost(role, existing);
+
+      const costLabel = btn.querySelector<HTMLElement>('.role-cost');
+
+      if (costLabel && costLabel.textContent !== `${cost} pts`) costLabel.textContent = `${cost} pts`;
+
+      const def = content.friendly[role];
+
+      const duplicate = cost > costs[role]
+        ? ` Includes a ${cost - costs[role]}-point duplicate-role surcharge because ${existing} already serve.` : '';
+
+      const title = `${def.blurb} Cost ${cost} pts.${duplicate} Click, then left-click a spot in the southern zone.`;
+
+      if (btn.title !== title) btn.title = title;
+
+      btn.classList.toggle('unaffordable', state.points < cost);
 
     }
 

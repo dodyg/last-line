@@ -19,7 +19,7 @@ import type { EnemySapperTeam } from './types';
 import { wireContains, wireDistance } from './barbed-wire';
 import { equippedWeaponId, usesBackupRifle } from './loadout';
 import { ARMORY, canIssueWeapon, WEAPON_ISSUE_SECONDS } from '../content/armory';
-import { recruitBuild } from './recruit-build';
+import { friendlyRoleCount, recruitBuild, recruitRoleCost } from './recruit-build';
 import type { RecruitBuild } from './types';
 import { generateSoldierAttributes, soldierAttributeMultiplier, trainSoldierAttributes } from './soldiers';
 import { isTreeKind, TREE_HEALTH, treeCellPosition, treeOnShot } from './tree-damage';
@@ -2251,7 +2251,7 @@ export class Simulation {
   private commandRecruit(role: FriendlyRole, pos: Vec2, build?: RecruitBuild): CommandResult {
     const def = this.content.friendly[role];
     if (!def) return { ok: false, reason: 'Unknown role.' };
-    const prepared = recruitBuild(this.content, role, build);
+    const prepared = recruitBuild(this.content, role, build, friendlyRoleCount(this.state.units, role));
     if ('error' in prepared) return { ok: false, reason: prepared.error };
     const { cost } = prepared;
     if (this.state.points < cost) return { ok: false, reason: `Not enough points for a ${def.label} (${cost}).` };
@@ -3411,7 +3411,7 @@ export class Simulation {
   validatePlacement(kind: 'recruit' | 'barbedWire' | 'sandbag' | 'trench' | 'bunker' | 'bridge' | 'mortarPit' | 'mine' | 'artillery' | 'airSupport' | 'flare', pos: Vec2, role?: FriendlyRole, mineKind?: MineKind): { ok: boolean; reason: string } {
     const s = this.state;
     if (kind === 'recruit' && role) {
-      const cost = CONFIG.costs.recruit[role];
+      const cost = recruitRoleCost(role, friendlyRoleCount(s.units, role));
       if (s.points < cost) return { ok: false, reason: `Costs ${cost} points` };
       const friendlies = this.livingFriendlies().length;
       if (friendlies >= CONFIG.caps.friendly) return { ok: false, reason: 'Squad at capacity' };
