@@ -38,6 +38,16 @@ describe('landscape protection and concealment', () => {
     expect(vegetationLine(s, kinds, from, to, 'sight')).toBe(1.3);
   });
 
+  it('separates vehicle visibility from local infantry concealment', () => {
+    const { s, cell, pos, kinds, t } = fixture();
+    const from = treeCellPosition(t, cell - 2);
+    kinds[cell] = K.tallGrass;
+    expect(sightFactor(s, kinds, from, pos)).toBeLessThan(1);
+    expect(sightFactor(s, kinds, from, pos, true)).toBe(1);
+    kinds[cell - 1] = K.oak;
+    expect(sightFactor(s, kinds, from, pos, true)).toBeLessThan(1);
+  });
+
   it('distinguishes seasonal corn from adjacent bare farmland', () => {
     const { s, t, pos, cell, kinds, sim } = fixture();
     kinds[cell] = K.crops;
@@ -72,6 +82,29 @@ describe('landscape protection and concealment', () => {
     expect(landscapeAt(s, pos).feature).toBe('Crater');
     s.groundImpacts[0] = { id: 2, pos: treeCellPosition(t, cell - 2), kind: 'mortar', tick: 1 };
     expect(landscapeAt(s, pos).cover).toBe(0);
+  });
+
+  it('retires only the last immobilized unit after 90 quiet seconds without kill credit', () => {
+    const { sim, s } = fixture();
+    s.scheduler.phase = 'active';
+    s.scheduler.spawnQueue = [];
+    sim.spawnEnemy('vehicle', { x: 120, y: 36 });
+    const last = s.units.at(-1)!;
+    last.tankDamage = { tracks: true, turret: false, machineGun: false };
+    last.isolatedTicks = 2699;
+    last.revealedUntil = s.ticks + 10;
+    sim.step();
+    expect(last.isolatedTicks).toBeUndefined();
+    expect(s.units).toContain(last);
+    last.revealedUntil = 0;
+    last.isolatedTicks = 2698;
+    sim.step();
+    expect(s.units).toContain(last);
+    expect(validateSnapshot(sim.snapshot())).toHaveProperty('snap');
+    const events = sim.step();
+    expect(s.units).not.toContain(last);
+    expect(events.some(e => e.type === 'unitDied')).toBe(false);
+    expect(sim.step().some(e => e.type === 'waveCleared')).toBe(true);
   });
 
   it('keeps timber after a tree falls and persists clearing by a later impact', () => {

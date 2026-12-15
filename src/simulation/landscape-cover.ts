@@ -37,8 +37,9 @@ export function vegetationLine(s: SimState, kinds: Uint8Array, from: Vec2, to: V
   return foliageAlongLine(s.terrain, kinds, from, to, (kind, i) => growth(s.terrain, s.season ?? 'summer', kind, i)[channel]);
 }
 
-export function sightFactor(s: SimState, kinds: Uint8Array, from: Vec2, to: Vec2): number {
-  return (1 - vegetationAt(s, to).concealment) *
+export function sightFactor(s: SimState, kinds: Uint8Array, from: Vec2, to: Vec2, vehicle = false): number {
+  // Low growth cannot hide a vehicle occupying the same cell. Intervening vegetation still counts.
+  return (vehicle ? 1 : 1 - vegetationAt(s, to).concealment) *
     CONFIG.treeCover.lineVisibilityMult ** vegetationLine(s, kinds, from, to, 'sight');
 }
 

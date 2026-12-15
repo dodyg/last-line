@@ -32,7 +32,7 @@ export function recordNightGunfire(state: SimState, source: Unit, kinds: Uint8Ar
       }];
     }
     if (!night) continue;
-    const foliage = sightFactor(state, kinds, observer.pos, source.pos);
+    const foliage = sightFactor(state, kinds, observer.pos, source.pos, source.role === 'vehicle' || source.role === 'gun_truck' || source.role === 'troop_transport');
     const visualMult = weather.visibilityMult * foliage;
     const flash = range <= tuning.flashRadius * visualMult;
     const tracer = weapon !== undefined && range <= tuning.tracerRadius * visualMult;

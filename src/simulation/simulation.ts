@@ -617,7 +617,7 @@ export class Simulation {
 
   /** Headlights and fires expose either army; flares help only the Allied squad. */
   private visibilityMultiplierFor(shooter: Unit, target: Unit): number {
-    const foliageVisibility = sightFactor(this.state, this.terrainKinds, shooter.pos, target.pos);
+    const foliageVisibility = sightFactor(this.state, this.terrainKinds, shooter.pos, target.pos, isVehicle(this.content, target));
     const night = dayNightAtTick(this.state.ticks, this.state.dayNightStartTick).night;
     if (night) {
       const litByFlare = shooter.team === 'friendly' && target.team === 'enemy' && this.isIlluminated(target.pos);
@@ -3422,6 +3422,21 @@ export class Simulation {
       return;
     }
 
+    // Cover can leave a stranded vehicle as the last unit indefinitely.
+    // Only retire it after continuous inactivity. No kill, XP or casualty.
+    if (livingEnemies === 1 && sched.phase === 'active' && !sched.spawnQueue.length) {
+      const last = s.units.find(u => u.team === 'enemy')!;
+      if (tankImmobilized(last)) {
+        const engaged = last.targetId !== null || (last.revealedUntil ?? 0) > s.ticks ||
+          last.suppression > 0 || s.units.some(u => u.targetId === last.id) ||
+          s.projectiles.length > 0 || s.strikes.length > 0;
+        if (engaged) delete last.isolatedTicks;
+        else {
+          last.isolatedTicks = (last.isolatedTicks ?? 0) + 1;
+          if (last.isolatedTicks >= sec(90)) s.units = s.units.filter(u => u !== last);
+        }
+      }
+    }
     // active: clear when nothing is left alive.
     if (livingEnemies === 0 && !sched.rewardGranted) {
       sched.rewardGranted = true;
@@ -5237,7 +5252,7 @@ export class Simulation {
       targetInBunker: specialistShot && unit.role === 'grenadier' ? false : inBunker,
       targetInMortarPit: inMortarPit,
       targetStance: target.panicTicks || target.terrainCrawling ? 'prone' : target.stance,
-      landscapeCover: weapon.kind === 'hitscan' && !isVehicle(this.content, target)
+      landscapeCover: isVehicle(this.content, target) ? 0 : weapon.kind === 'hitscan'
         ? landscapeAt(s, target.pos, unit.pos).cover : vegetationAt(s, target.pos).cover,
       lineFoliageCount: vegetationLine(s, this.terrainKinds, unit.pos, target.pos, 'obstruction'),
       attackerPositionAccuracyMult: (emplacement?.accuracyMult ?? 1) * (ambushBonus ? CONFIG.ambush.accuracyMult : 1),

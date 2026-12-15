@@ -470,6 +470,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       for (const key of ['secondaryReloadTimer', 'secondaryBurstRemaining', 'secondaryShotTimer'] as const) {
         if (u[key] !== undefined && !boundedNumber(u[key], 0, 1e6)) return fail('Corrupt secondary weapon timers.');
       }
+      if (u.isolatedTicks !== undefined && (team !== 'enemy' || role !== 'vehicle' ||
+          !boundedNumber(u.isolatedTicks, 0, 90 * CONFIG.tickRate) || !Number.isInteger(u.isolatedTicks))) return fail('Corrupt isolation timer.');
       if (u.tankDamage !== undefined) {
         if (team !== 'enemy' || role !== 'vehicle' || typeof u.tankDamage !== 'object' || u.tankDamage === null || Array.isArray(u.tankDamage)) return fail('Corrupt tank damage.');
         const damage = u.tankDamage as Record<string, unknown>;

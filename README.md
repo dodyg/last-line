@@ -26,7 +26,13 @@ Click or tap a soldier to select them. A subtle ring at their feet marks selecti
 
 Plans, pending steps, cohesion groups, control groups and fallback markers are local to the current sector and session. Save/Continue preserves active movement through the existing unit path system.
 
-**Map** opens a clickable overview. Select a blue dot or tap the map to center the camera. Amber contacts fade over eight seconds. The overlay menu estimates visibility from the selected observers, highlights nearby cover, or shows morale and stamina bars. Click a pinned or wounded alert to focus that soldier. While planning or aiming a move, the travel hint estimates the lead soldier’s time and stamina using their current footing. Ground overlays are approximate and routes can change.
+**Map** opens a clickable overview. Select a blue dot or tap the map to center the camera. Amber contacts fade over eight seconds. The overlay menu estimates visibility from the selected observers, shows physical cover or concealment, or displays squad condition bars. Click a pinned or wounded alert to focus that soldier. While planning or aiming a move, the travel hint estimates the lead soldier’s time and stamina using their current footing. Ground overlays are approximate and routes can change.
+
+**Terrain, cover and concealment** are shown separately on the field map. Green estimates physical protection and gold shows how much vegetation reduces spotting range. Inspect a tile for its terrain values. The cover estimate includes nearby structures and potential shelter from any direction. Actual protection depends on the direction of contact. The strongest local cover applies once.
+
+Trees, hedges, shrubs and grass have distinct ratings. Cornfields change with the season, peaking in summer and losing concealment in winter. Stone walls, boulders and steep banks can shelter adjacent ground. Craters provide cover while they remain in the sector’s impact history. Fallen timber loses its canopy and stays as low cover until another heavy impact clears it. These changes persist through Continue.
+
+Vehicles ignore vegetation on their own tile but can still be obscured by intervening foliage. If the last enemy in a wave is an immobilized vehicle and there is no contact for 90 seconds, it leaves play without kill credit. This prevents an isolated unit from blocking the wave indefinitely.
 
 **Tactics → Squad autonomy** controls automatic medic and supply calls for this sector. Keep the veteran defaults, allow everyone, or request help manually. Lowest HP prioritizes waiting casualties without interrupting treatment. Enable Regroup for idle members of numbered groups. An officer leads, followed by the most experienced survivor. Set a fallback point and choose an HP threshold for automatic withdrawal. Movement, queued routes and assigned duties take precedence.
 
