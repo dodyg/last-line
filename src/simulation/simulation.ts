@@ -1600,7 +1600,9 @@ export class Simulation {
         this.emit({ type: 'automaticSupportRequested', unitId: unit.id,
           kind: unit.role === 'grenadier' || unit.role === 'flamethrower' ? 'specialistAmmo' : unit.role === 'at' ? 'rockets' : unit.role === 'mortarman' ? 'mortarBombs' : 'grenades' });
       }
-      if (lull && policy.resupply !== 'manual') this.tryComfortRequest(unit);
+      // Comfort runs during lulls; a storm poncho request can be queued under fire
+      // but still waits for a lull to be dispatched.
+      if (policy.resupply !== 'manual') this.tryComfortRequest(unit, lull);
     }
   }
 
@@ -1609,14 +1611,14 @@ export class Simulation {
     return s.scheduler.phase === 'prep' && !s.units.some((unit) => unit.team === 'enemy' && !unit.dead && unit.health > 0);
   }
 
-  private tryComfortRequest(unit: Unit): void {
+  private tryComfortRequest(unit: Unit, lull: boolean): void {
     const s = this.state;
     const stormNeed = needsPoncho(unit, s.weather);
-    if (!canRequestComfort(unit) || (!stormNeed && !needsComfort(unit))) return;
+    if (!canRequestComfort(unit) || (!stormNeed && (!lull || !needsComfort(unit)))) return;
     if (unit.comfortItem !== undefined || s.comfortSupplyQueue?.includes(unit.id)) return;
     if (s.ticks < (unit.comfortReadyAt ?? 0)) return;
     if (!s.units.some((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0 && this.supplyStockOf(u) > 0)) return;
-    const item = comfortItemFor(unit, s.wavesCompleted ?? 0, s.weather);
+    const item = stormNeed ? 'poncho' : comfortItemFor(unit, s.wavesCompleted ?? 0, s.weather);
     unit.comfortItem = item;
     (s.comfortSupplyQueue ??= []).push(unit.id);
     this.emit({ type: 'comfortRequested', unitId: unit.id, item });

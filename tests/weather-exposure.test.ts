@@ -41,6 +41,52 @@ describe('weather exposure and poncho shelters', () => {
       expect(tick(3).some((event) => event.type === 'comfortRequested')).toBe(false);
     });
 
+  it.each(['rain', 'heavySnow'] as const)(
+    'queues a poncho request during active combat in %s and delivers it once a lull returns', (weather) => {
+      const { sim, soldier, officer, tick } = fixture(weather);
+      sim.state.scheduler.phase = 'active';
+      sim.spawnEnemy('rifle', { x: 588, y: 520 });
+      const enemy = sim.state.units.at(-1)!;
+      enemy.pinned = true; enemy.suppression = CONFIG.suppression.max; enemy.reloadTimer = 100_000;
+      expect(soldier.morale).toBeGreaterThanOrEqual(CONFIG.comfortSupplies.moraleThreshold);
+      expect(soldier.stamina ?? 1).toBe(1);
+
+      const events = sim.step();
+      expect(events).toContainEqual({ type: 'comfortRequested', unitId: soldier.id, item: 'poncho' });
+      expect(soldier.comfortItem).toBe('poncho');
+      expect(sim.state.comfortSupplyQueue).toEqual([soldier.id]);
+      expect(officer?.supplyTargetId).toBeUndefined();
+      expect(tick(3).some((event) => event.type === 'comfortSupplied')).toBe(false);
+      expect(soldier.poncho).toBeUndefined();
+
+      enemy.health = 0; enemy.dead = true;
+      sim.state.scheduler.phase = 'prep'; sim.state.scheduler.prepTicksLeft = 100_000;
+      const lullEvents = tick(8);
+      expect(lullEvents).toContainEqual(expect.objectContaining({ type: 'comfortSupplied', targetId: soldier.id, item: 'poncho' }));
+      expect(soldier.poncho).toBe(true);
+    },
+  );
+
+  it('keeps other comforts lull-only and Manual resupply suppresses storm poncho requests', () => {
+    const fighting = fixture('rain');
+    fighting.soldier.poncho = true; fighting.soldier.morale = 60; fighting.soldier.stamina = 0.4;
+    fighting.sim.state.scheduler.phase = 'active';
+    fighting.sim.spawnEnemy('rifle', { x: 588, y: 520 });
+    const enemy = fighting.sim.state.units.at(-1)!;
+    enemy.pinned = true; enemy.reloadTimer = 100_000;
+    expect(fighting.tick(2).some((event) => event.type === 'comfortRequested')).toBe(false);
+    expect(fighting.sim.state.comfortSupplyQueue).toEqual([]);
+
+    const manual = fixture('heavySnow');
+    manual.sim.state.scheduler.phase = 'active';
+    manual.sim.spawnEnemy('rifle', { x: 588, y: 520 });
+    const enemy2 = manual.sim.state.units.at(-1)!;
+    enemy2.pinned = true; enemy2.reloadTimer = 100_000;
+    manual.sim.orders.autonomy.resupply = 'manual';
+    expect(manual.tick(2).some((event) => event.type === 'comfortRequested')).toBe(false);
+    expect(manual.sim.state.comfortSupplyQueue).toEqual([]);
+  });
+
   it('does not ask for a poncho in clear weather or when already wearing one', () => {
     const clear = fixture('clear');
     expect(clear.tick(3).some((event) => event.type === 'comfortRequested')).toBe(false);
