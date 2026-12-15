@@ -1,3 +1,4 @@
+import { waveStyle, waveCheckpoint, arrivalScale, lanePreference } from './wave-style';
 import { pointSegmentDistance } from './combat';
 import { FieldOrders, layout, type Formation } from './tactics';
 import { sapperMission, resetSapperMission, assignSapperMission, plantSapperCharge, supportDispatch, supportRequest, assignSupport, clearSupport, buildingOrderPhase, transportPhase, finishTransportUnload, smokeAssaultPhase, deploySmokeAssault } from './workflow-states';
@@ -3403,7 +3404,7 @@ export class Simulation {
           } else this.spawnEnemy(archetype);
           const def = currentWaveDef(sched);
           const interval = def && !s.endless ? def.spawnIntervalSeconds : buildSpawnQueue(s.rng, sched, true).spawnIntervalSeconds;
-          sched.spawnTimer = Math.max(1, Math.round(sec(interval) * rngRange(s.rng, 0.85, 1.15)));
+          sched.spawnTimer = Math.max(1, Math.round(sec(interval) * rngRange(s.rng, 0.85, 1.15) * arrivalScale(s)));
         }
         if (sched.spawnQueue.length === 0) {
           sched.phase = 'active';
@@ -4834,6 +4835,18 @@ export class Simulation {
 
   /** Route an attacker toward the defended line, or straight on if it has no route. */
   private repathToward(unit: Unit): void {
+    const waypoint = waveCheckpoint(this.state, unit);
+    if (waypoint) {
+      const dest = nearestOpenCell(this.state.terrain, waypoint, 2);
+      if (dest && dest.y > unit.pos.y + 32) {
+        const intermediate = this.findEnemyPath(unit.pos, dest, unit);
+        if (intermediate.reachable && intermediate.waypoints.length) {
+          unit.path = intermediate.waypoints;
+          unit.moveGoal = dest;
+          return;
+        }
+      }
+    }
     const objective = { x: unit.laneX, y: CONFIG.breakthroughY + 8 };
     const goal = nearestOpenCell(this.state.terrain, objective, 5);
     if (goal !== null) {
@@ -5451,6 +5464,8 @@ export class Simulation {
     }
     const defenders = s.units.filter((unit) => unit.team === 'friendly' && unit.health > 0 && unit.crossed !== true && observedIds.has(unit.id));
     const attackers = s.units.filter((unit) => unit.team === 'enemy' && unit.health > 0 && unit.crossed !== true);
+    const style = waveStyle(s);
+    const lastLane = attackers.at(-1)?.laneX;
     let bestLane = Math.max(edge, Math.min(CONFIG.field.width - edge, spawnX));
     let bestScore = Infinity;
 
@@ -5474,7 +5489,9 @@ export class Simulation {
         return total + Math.max(0, 1 - spacing / (step * 2)) * (attacker.pos.y < objectiveY ? 1 : 0.35);
       }, 0);
       const spawnDrift = Math.abs(x - spawnX);
-      const score = defenderPressure + enemyTraffic * 1.35 + routeLength * 0.0005 + spawnDrift * 0.001;
+      const score = defenderPressure + enemyTraffic * (style === 'Rally' ? .5 : 1.35)
+        + routeLength * (style === 'Rush' ? .004 : .0005) + spawnDrift * .001
+        + lanePreference(style, x, CONFIG.field.width, attackers.length, lastLane);
       if (score < bestScore) {
         bestScore = score;
         bestLane = x;

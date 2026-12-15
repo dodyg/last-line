@@ -1,3 +1,4 @@
+import { waveStyle } from '../../simulation/wave-style';
 import { TERRAIN_KIND } from '../../simulation/terrain';
 import { CONFIG } from '../../content/config';
 import type { GameController } from '../../game/controller';
@@ -83,6 +84,7 @@ export class FieldMap {
     if (this.attention) this.alert.textContent = soldierName(s.baseTerrainSeed, this.attention.id) +
       (this.attention.health <= 30 ? ' · Wounded' : ' · Pinned') + ' ↗';
     if (this.panel.hidden) return;
+    get('wave-style').textContent = 'Wave ' + (s.scheduler.waveIndex + 1) + ' · ' + waveStyle(s);
     const ctx = this.map.getContext('2d')!;
     ctx.fillStyle = '#36452f'; ctx.fillRect(0, 0, 240, 180);
     const scale = 240 / CONFIG.field.width;
