@@ -22,7 +22,7 @@ import { ARMORY, canIssueWeapon, WEAPON_ISSUE_SECONDS } from '../content/armory'
 import { friendlyRoleCount, recruitBuild, recruitRoleCost } from './recruit-build';
 import { evaluateStance } from './posture';
 import type { RecruitBuild } from './types';
-import { generateSoldierAttributes, soldierAttributeMultiplier, trainSoldierAttributes } from './soldiers';
+import { generateSoldierAttributes, generateStartingAccuracySkill, soldierAttributeMultiplier, trainSoldierAttributes } from './soldiers';
 import { isTreeKind, TREE_HEALTH, treeCellPosition, treeOnShot } from './tree-damage';
 import { campfireError, campfireIlluminates } from './campfires';
 import { satchelError } from './satchels';
@@ -5793,9 +5793,10 @@ export class Simulation {
   }
 
   private baseUnit(team: Team, role: Unit['role'], pos: Vec2): Unit {
+    const id = this.state.nextEntityId++;
     return {
-      attributes: generateSoldierAttributes(this.state.baseTerrainSeed, this.state.nextEntityId),
-      id: this.state.nextEntityId++,
+      attributes: generateSoldierAttributes(this.state.baseTerrainSeed, id),
+      id,
       team,
       role,
       pos: { x: pos.x, y: pos.y },
@@ -5830,7 +5831,7 @@ export class Simulation {
       ...(team === 'friendly' && role === 'supply_officer' ? { supplyStock: CONFIG.supplyStock.starting } : {}),
       grenadeTimer: 0,
       xp: 0,
-      accuracySkill: this.initialAccuracySkill(team, role),
+      accuracySkill: this.initialAccuracySkill(team, role, id),
       // No one starts with work in hand; upgrades set this.
       upgradeTimer: 0,
       fireOrder: 'auto',
@@ -5841,12 +5842,11 @@ export class Simulation {
     };
   }
 
-  private initialAccuracySkill(team: Team, role: Unit['role']): number {
+  private initialAccuracySkill(team: Team, role: Unit['role'], id: number): number {
     const baseline = team === 'friendly'
       ? this.content.friendly[role as FriendlyRole].initialAccuracySkill
       : this.content.enemy[role as EnemyArchetype].initialAccuracySkill;
-    const variation = CONFIG.xp.startingSkillVariation;
-    return Math.max(0.4, Math.min(1.3, baseline + rngRange(this.state.rng, -variation, variation)));
+    return generateStartingAccuracySkill(this.state.baseTerrainSeed, id, baseline, CONFIG.xp.startingSkillVariation);
   }
 
   // ------------------------------------------------------------------ stats

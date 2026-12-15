@@ -25,17 +25,28 @@ export function trainSoldierAttributes(unit: Unit): void {
   for (const { key } of SOLDIER_ATTRIBUTES) unit.attributes[key] = Math.min(100, unit.attributes[key] + 1);
 }
 
+function mixUnitHash(hash: number): number {
+  const mixed = Math.imul(hash ^ (hash >>> 15), hash | 1);
+  const folded = mixed ^ (mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61));
+  return (folded ^ (folded >>> 14)) >>> 0;
+}
+
 /** A private hash gives each recruit stable ratings without spending combat RNG. */
 export function generateSoldierAttributes(seed: number, id: number): SoldierAttributes {
   let hash = ((seed >>> 0) ^ Math.imul(id, 0x9e3779b1)) >>> 0;
   const attributes = {} as SoldierAttributes;
   for (const { key } of SOLDIER_ATTRIBUTES) {
     hash = (hash + 0x6d2b79f5) >>> 0;
-    let mixed = Math.imul(hash ^ (hash >>> 15), hash | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    attributes[key] = 25 + ((mixed ^ (mixed >>> 14)) >>> 0) % 51;
+    attributes[key] = 25 + mixUnitHash(hash) % 51;
   }
   return attributes;
+}
+
+/** Stable starting-accuracy roll in the same private seed/id space, without spending combat RNG. */
+export function generateStartingAccuracySkill(seed: number, id: number, baseline: number, variation: number): number {
+  const hash = ((((seed >>> 0) ^ Math.imul(id, 0x9e3779b1) ^ 0x51ed270b) + 0x6d2b79f5) >>> 0);
+  const fraction = mixUnitHash(hash) / 0xffffffff;
+  return Math.max(0.4, Math.min(1.3, baseline + variation * (fraction * 2 - 1)));
 }
 
 /** Neutral legacy ratings and vehicle immunity keep existing equipment stats intact. */
