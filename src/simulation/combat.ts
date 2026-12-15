@@ -191,7 +191,7 @@ export function targetIsValid(
   return true;
 }
 
-function pointSegmentDistance(point: Vec2, start: Vec2, end: Vec2): number {
+export function pointSegmentDistance(point: Vec2, start: Vec2, end: Vec2): number {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   const lengthSq = dx * dx + dy * dy;

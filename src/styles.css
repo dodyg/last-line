@@ -1054,3 +1054,18 @@ body.clean-view { overflow: hidden; }
   .plan-strip .hud-button { padding-inline: .36rem; font-size: .77rem; }
   #order-panel { max-height: min(45dvh, calc(75vw - 4.5rem)); }
 }
+
+#field-map { position:absolute; bottom:.55rem; right:6.45rem; z-index:12; }
+#map-toggle { background:#1b241ef2; min-height:2rem; }
+#map-panel { position:absolute; bottom:calc(100% + .35rem); right:-5.9rem; width:min(16rem, 72vw, 43dvh); padding:.5rem; background:#17231ff5; border:1px solid var(--panel-edge); border-top:2px solid var(--accent); }
+#mini-map { display:block; width:100%; cursor:crosshair; touch-action:none; }
+#map-layer { width:100%; margin:.35rem 0; padding:.25rem; color:var(--ink); background:#2d392f; border:1px solid var(--panel-edge); }
+#map-key { display:block; font-size:.73rem; color:var(--ink-dim); }
+#intel-layer { position:absolute; inset:0; width:100%; height:100%; z-index:7; pointer-events:none; }
+#map-alert { position:absolute; top:.5rem; right:.55rem; z-index:10; font-size:.75rem; background:#352a1eeb; color:var(--accent); }
+@media(max-width:600px) {
+  #map-panel { width:min(54vw,36dvh); max-height:calc(75vw - 4rem); overflow:auto; }
+  #map-toggle { padding-inline:.4rem; }
+  #field-orders:has(#order-plan[aria-pressed=true]) ~ #field-map { bottom:3.35rem; }
+  #field-orders:has(#order-plan[aria-pressed=true]) ~ #field-map #map-panel { max-height:calc(75vw - 7rem); }
+}

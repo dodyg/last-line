@@ -1,3 +1,4 @@
+import { pointSegmentDistance } from './combat';
 import { FieldOrders, layout, type Formation } from './tactics';
 import { sapperMission, resetSapperMission, assignSapperMission, plantSapperCharge, supportDispatch, supportRequest, assignSupport, clearSupport, buildingOrderPhase, transportPhase, finishTransportUnload, smokeAssaultPhase, deploySmokeAssault } from './workflow-states';
 import { inRubble, weatherGroundEffects } from './environment';
@@ -634,6 +635,46 @@ export class Simulation {
     const contact = nightContactFor(this.state, shooter, target);
     const cueRange = contact?.kind === 'sound' ? CONFIG.dayNight.gunfire.heardRangeMult : 1;
     return contact ? Math.max(baseline, contact.kind === 'sound' ? cueRange : CONFIG.weather[this.state.weather].visibilityMult * cueRange) : baseline;
+  }
+
+  /** Terrain-only estimate for the selected observer, independent of enemy state. */
+  visibleGround(observer: Unit, point: Vec2): boolean {
+    const { terrain, smokes } = this.state;
+    const range = observer.role === 'scout' ? observer.roleDuty?.kind === 'observe' ? observer.buildingPosition ? 620 : 540 : 420 : 300;
+    const limit = range * this.visibilityMultiplier() * (this.isIlluminated(point) ? 2 : 1);
+    if (dist(observer.pos, point) > limit || smokes.some(c => pointSegmentDistance(c.pos, observer.pos, point) <= c.radius)) return false;
+    const foliage = foliageAlongLine(terrain, this.terrainKinds, observer.pos, point);
+    return dist(observer.pos, point) <= limit * CONFIG.treeCover.lineVisibilityMult ** Math.min(8, foliage)
+      && hasLineOfSight(terrain, observer.pos, point, unitEyeHeight(terrain, observer), 12,
+        observer.buildingPosition ? [observer.buildingPosition.buildingId] : []);
+  }
+
+  groundCover(point: Vec2): number {
+    const s = this.state;
+    if (s.buildings.some(b => containsBuilding(b, point, s.terrain.cell))) return .9;
+    if (s.bunkers.some(b => dist(b.pos, point) < 24) || s.trenches.some(t => dist(t.pos, point) < 32)) return 1;
+    if (s.sandbags.some(b => dist(b.pos, point) < 30)) return .7;
+    return this.isInFoliage(point) ? .42 : 0;
+  }
+
+  travelEstimate(unit: Unit, point: Vec2): string {
+    const dest = nearestOpenCell(this.state.terrain, point, 3);
+    if (!dest) return 'No open destination';
+    const start = this.buildingExit(unit) ?? unit.pos;
+    const route = this.findUnitPath(unit, start, dest);
+    if (!route.reachable) return 'No route';
+    let seconds = 0, previous = start;
+    const walk = this.speedOf({ ...unit, running: false });
+    for (const next of route.waypoints) {
+      seconds += dist(previous, next) / Math.max(.01, walk);
+      previous = next;
+    }
+    if (!canRun(unit)) return 'Travel ~' + Math.ceil(seconds) + 's';
+    const endurance = CONFIG.infantryMovement.runSeconds * soldierAttributeMultiplier(unit, 'endurance');
+    const factor = CONFIG.infantryMovement.runSpeedMult;
+    const available = (unit.stamina ?? 1) >= CONFIG.infantryMovement.minimumRunStamina ? unit.stamina ?? 1 : 0;
+    const run = Math.min(seconds / factor, available * endurance);
+    return 'Walk ~' + Math.ceil(seconds) + 's · Run ~' + Math.ceil(seconds - run * (factor - 1)) + 's · −' + Math.round(run / endurance * 100) + '% stamina';
   }
 
   scoutCanObserve(scout: Unit, target: Unit): boolean {

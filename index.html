@@ -84,6 +84,19 @@
               </section>
               <span id="order-hint" role="status" hidden></span>
             </div>
+            <canvas id="intel-layer" hidden aria-hidden="true"></canvas>
+            <aside id="field-map" hidden aria-label="Field overview">
+              <div id="map-panel" hidden>
+                <canvas id="mini-map" width="240" height="180" aria-label="Select a friendly or focus a location"></canvas>
+                <select id="map-layer" aria-label="Battlefield overlay">
+                  <option value="none">Overview</option><option value="sight">Visibility estimate</option>
+                  <option value="cover">Cover estimate</option><option value="morale">Morale and stamina</option>
+                </select>
+                <small id="map-key">Select a blue dot or tap to focus</small>
+              </div>
+              <button id="map-toggle" class="hud-button" aria-expanded="false" aria-controls="map-panel">Map</button>
+            </aside>
+            <button class="hud-button" id="map-alert" hidden></button>
             <div id="camera-tools">
               <button id="camera-toggle" type="button" class="hud-button" aria-expanded="false" aria-controls="camera-panel" title="Camera settings">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 7h5l2-3h6l2 3h5v13H2Z"/><circle cx="12" cy="13" r="4"/></svg>

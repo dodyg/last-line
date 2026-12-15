@@ -218,6 +218,7 @@ export class TacticalControls {
       this.slotKey = '';
     }
     const preview = this.target || this.game.mode.kind === 'move' || (orders.planning && this.game.mode.kind === 'none');
+    if ((!preview || !this.cursor || !ids.length) && !this.target && !el('hint').hidden) el('hint').hidden = true;
     const show = !!preview || !this.panel.hidden || orders.list.length > 0;
     if (!show) { this.signature = 'idle'; if (!this.layer.hidden) this.layer.hidden = true; return; }
     const now = performance.now();
@@ -262,6 +263,11 @@ export class TacticalControls {
       const shape = edit?.type === 'moveGroup' ? edit.formation ?? 'compact' : orders.formation;
       const key = ids.join(',') + shape + Math.round(this.cursor.x / 5) + '/' + Math.round(this.cursor.y / 5);
       if (ids.length && key !== this.slotKey) {
+        const lead = sim.state.units.find(u => u.id === ids[0]);
+        if (lead && this.target !== 'set') {
+          el('hint').hidden = false;
+          el('hint').textContent = sim.travelEstimate(lead, this.cursor);
+        }
         this.slots = sim.previewFormation(ids, this.cursor, shape);
         this.slotKey = key;
       }

@@ -107,6 +107,13 @@ export class CameraControls {
     if (this.targetZoom === 1) { this.stopPan(); this.setFollow(false); }
   }
 
+  focusPoint(pos: { x: number; y: number }): void {
+    this.stopPan();
+    this.setFollow(false);
+    this.zoomTo(Math.max(this.targetZoom, 2), true);
+    this.renderer.centerOn(pos, 1);
+  }
+
   stopPan(): void { this.vx = this.vy = 0; }
 
   pan(x: number, y: number, width: number, height: number): void {

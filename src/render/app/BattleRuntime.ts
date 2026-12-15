@@ -1,3 +1,4 @@
+import { FieldMap } from './field-map';
 import { TacticalControls } from './tactical-controls';
 import { CameraControls } from './camera-controls';
 import { UnitMarkers } from './unit-markers';
@@ -7,6 +8,7 @@ import type { Vec2 } from '../../simulation/types';
 
 /** Browser lifetime: one canvas, one RAF loop, one resize observer and input boundary. */
 export class BattleRuntime {
+  private readonly fieldMap: FieldMap;
   private readonly tactics: TacticalControls;
   readonly cameraTools: CameraControls;
   readonly renderer: BattleRenderer3D;
@@ -43,6 +45,7 @@ export class BattleRuntime {
     this.renderer = new BattleRenderer3D(this.canvas, Math.max(1, bounds.width), Math.max(1, bounds.height));
     this.cameraTools = new CameraControls(this.renderer, controller);
     this.tactics = new TacticalControls(controller, pos => this.worldToClient(pos));
+    this.fieldMap = new FieldMap(controller, this.cameraTools, p => this.worldToClient(p));
     this.controller.attachRenderer(this.renderer);
     this.markers = new UnitMarkers(container, controller, (pos, height) => this.worldToClient(pos, height));
     this.installInput();
@@ -71,6 +74,7 @@ export class BattleRuntime {
       this.controller.frame(delta);
       this.markers.update();
       this.tactics.update();
+      this.fieldMap.update(time);
     }
     if (!this.cameraTools.exclusive && !this.cameraTools.tracking && !this.cameraBlocked() && this.renderer.getZoom() > 1 && this.controller.prefs.edgeScrolling && this.hoverPoint && this.activePointer === null) {
       const bounds = this.canvas.getBoundingClientRect(), edge = 24;
@@ -272,6 +276,7 @@ export class BattleRuntime {
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.clearGesture();
+    this.fieldMap.destroy();
     this.tactics.destroy();
     this.cameraTools.destroy();
     this.markers.destroy();
