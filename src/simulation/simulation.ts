@@ -6,6 +6,7 @@ import { FieldOrders, layout, type Formation } from './tactics';
 import { sapperMission, resetSapperMission, assignSapperMission, plantSapperCharge, supportDispatch, supportRequest, assignSupport, clearSupport, buildingOrderPhase, transportPhase, finishTransportUnload, smokeAssaultPhase, deploySmokeAssault } from './workflow-states';
 import { inRubble, weatherGroundEffects } from './environment';
 import { roleAbility, updateRoleAbilities } from './role-abilities';
+import { applyComfort, canRequestComfort, comfortItemFor, needsComfort } from './comfort';
 import { crewTuning, crewArcContains, updateCrew } from './specialists';
 import { MAX_WRECKS, recordVehicleTracks } from './battle-wear';
 import { AMBUSH_ARCS, ambushShape, insideAmbushArc, supportsAmbush } from './ambush';
@@ -188,7 +189,7 @@ export class Simulation {
     const squad = CONFIG.start.squad;
     const state: SimState = {
       season: terrain.season,
-      schemaVersion: 30,
+      schemaVersion: 31,
       ...(terrain.campaignCountry === undefined ? {} : { campaignCountry: terrain.campaignCountry }),
       seed,
       rng: { s: seed >>> 0 },
@@ -201,6 +202,7 @@ export class Simulation {
       animals: this.generateAnimals(terrain, seed),
       medicalQueue: [],
       grenadeSupplyQueue: [],
+      comfortSupplyQueue: [],
       battleRecord: { enemyKills: 0, casualties: 0, breakthroughs: 0 },
       projectiles: [],
       smokes: [],
@@ -343,6 +345,7 @@ export class Simulation {
     s.animals = structuredClone(snap.animals ?? []);
     s.medicalQueue = [...(snap.medicalQueue ?? s.units.flatMap((u) => u.medicalTargetId === undefined ? [] : [u.medicalTargetId]))];
     s.grenadeSupplyQueue = [...(snap.grenadeSupplyQueue ?? [])];
+    s.comfortSupplyQueue = [...(snap.comfortSupplyQueue ?? [])];
     s.projectiles = snap.projectiles.map((p) => ({ ...p, pos: { ...p.pos }, target: { ...p.target } }));
     s.smokes = (snap.smokes ?? []).map((smoke) => ({ ...smoke, pos: { ...smoke.pos } }));
     s.enemySmokeAssaults = structuredClone(snap.enemySmokeAssaults ?? []);
@@ -467,6 +470,7 @@ export class Simulation {
       animals: structuredClone(s.animals ?? []),
       medicalQueue: [...(s.medicalQueue ?? [])],
       grenadeSupplyQueue: [...(s.grenadeSupplyQueue ?? [])],
+      comfortSupplyQueue: [...(s.comfortSupplyQueue ?? [])],
       projectiles: s.projectiles.map((p) => ({ ...p, pos: { ...p.pos }, target: { ...p.target } })),
       smokes: s.smokes.map((smoke) => ({ ...smoke, pos: { ...smoke.pos } })),
       enemySmokeAssaults: structuredClone(s.enemySmokeAssaults ?? []),
@@ -570,11 +574,13 @@ export class Simulation {
     this.updateSapperTeams();
     this.updateMedicalQueue();
     this.updateGrenadeSupplyQueue();
+    this.updateComfortSupplyQueue();
     this.updateEnemySmokeAssaults();
     updateRoleAbilities(s, (event) => this.emit(event), (observer, target) => observer.role === 'scout'
       ? this.scoutCanObserve(observer, target) : this.supportInRange(observer, target, 90) && hasLineOfSight(s.terrain, observer.pos, target.pos, unitEyeHeight(s.terrain, observer), unitEyeHeight(s.terrain, target), [observer.buildingPosition?.buildingId, target.buildingPosition?.buildingId].filter((id): id is number => id !== undefined)), (recipient) => {
         if (recipient.pendingWeaponId !== undefined) return;
         s.grenadeSupplyQueue = s.grenadeSupplyQueue?.filter((id) => id !== recipient.id);
+        if (recipient.comfortItem !== undefined) return;
         for (const officer of s.units) if (officer.supplyTargetId === recipient.id) this.cancelSupportRequest(officer);
       });
     if (!this.isCrossing) updatePsychology(s, this.orders, u => !isVehicle(this.content, u));
@@ -975,6 +981,7 @@ export class Simulation {
     s.units = [];
     s.medicalQueue = [];
     s.grenadeSupplyQueue = [];
+    s.comfortSupplyQueue = [];
     s.projectiles = [];
     s.smokes = [];
     s.enemySmokeAssaults = [];
@@ -1045,6 +1052,7 @@ export class Simulation {
       endlessWavesCleared: s.scheduler.endlessWavesCleared,
       cleanStreak: s.scheduler.cleanStreak ?? 0,
     };
+    for (const unit of squad) { delete unit.comfortItem; delete unit.comfortReadyAt; }
     this.deployArrivals(squad);
     if (s.runMode === 'assault' && !s.endless && s.mapsCleared < campaignGoal(s)) this.setupAssault();
     this.emit({
@@ -1562,11 +1570,12 @@ export class Simulation {
     if (s.phase !== 'running' || this.isCrossing) return;
     const policy = this.orders.autonomy;
     const candidates = policy.urgentFirst ? this.livingFriendlies().sort((a,b) => a.health - b.health || a.id - b.id) : s.units;
+    // Comfort calls are for every infantry soldier, not just veterans, but only in a lull.
+    const lull = s.scheduler.phase === 'prep' && !s.units.some((unit) => unit.team === 'enemy' && !unit.dead && unit.health > 0);
     for (const unit of candidates) {
       if (unit.team !== 'friendly' || unit.dead || unit.crossed || unit.health <= 0 || isVehicle(this.content, unit)) continue;
       const care = policy.eligible(policy.care, unit);
       const supply = policy.eligible(policy.resupply, unit);
-      if (!care && !supply) continue;
       if (care && this.needsMedic(unit) && s.ticks >= (unit.autoMedicCallAfter ?? 0) && this.commandCallMedic(unit.id).ok) {
         unit.autoMedicCallAfter = s.ticks + sec(tuning.retrySeconds);
         this.emit({ type: 'automaticSupportRequested', unitId: unit.id, kind: 'medic' });
@@ -1582,7 +1591,21 @@ export class Simulation {
         this.emit({ type: 'automaticSupportRequested', unitId: unit.id,
           kind: unit.role === 'grenadier' || unit.role === 'flamethrower' ? 'specialistAmmo' : unit.role === 'at' ? 'rockets' : unit.role === 'mortarman' ? 'mortarBombs' : 'grenades' });
       }
+      if (lull && policy.resupply !== 'manual') this.tryComfortRequest(unit);
     }
+  }
+
+  private tryComfortRequest(unit: Unit): void {
+    const s = this.state;
+    if (!canRequestComfort(unit) || !needsComfort(unit)) return;
+    if (unit.comfortItem !== undefined || s.comfortSupplyQueue?.includes(unit.id)) return;
+    if (s.ticks < (unit.comfortReadyAt ?? 0)) return;
+    if (!s.units.some((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0)) return;
+    const item = comfortItemFor(unit, s.wavesCompleted ?? 0);
+    unit.comfortItem = item;
+    (s.comfortSupplyQueue ??= []).push(unit.id);
+    this.emit({ type: 'comfortRequested', unitId: unit.id, item });
+    this.updateComfortSupplyQueue();
   }
 
   /** A player's replacement order cancels the unit's current support call. */
@@ -1596,17 +1619,36 @@ export class Simulation {
     if (medic.supplyTargetId !== undefined) {
       const recipient = this.findUnit(medic.supplyTargetId);
       if (recipient && this.orders.autonomy.eligible(this.orders.autonomy.resupply, recipient)) recipient.autoSupplyCallAfter = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
-      if (recipient) delete recipient.pendingWeaponId;
+      if (recipient) {
+        delete recipient.pendingWeaponId;
+        if (recipient.comfortItem !== undefined) {
+          delete recipient.comfortItem;
+          recipient.comfortReadyAt = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
+        }
+      }
       this.state.grenadeSupplyQueue = this.state.grenadeSupplyQueue?.filter((id) => id !== medic.supplyTargetId);
+      this.state.comfortSupplyQueue = this.state.comfortSupplyQueue?.filter((id) => id !== medic.supplyTargetId);
       clearSupport(medic, 'supply');
     }
   }
 
-  private needsSupplies(unit: Unit | undefined): unit is Unit {
+  private needsSupplies(unit: Unit | undefined): boolean {
     return !!unit && unit.team === 'friendly' && !unit.dead && !unit.crossed && unit.health > 0
       && (unit.pendingWeaponId !== undefined || ((unit.role === 'grenadier' || unit.role === 'flamethrower') && (unit.specialistAmmo ?? 0) < (this.content.friendly[unit.role].specialistAmmo ?? 0)) || ((unit.role === 'rifleman' || unit.role === 'engineer' || unit.role === 'assault_infantry') && unit.grenades < (this.content.friendly[unit.role].grenades ?? 0))
         || (unit.role === 'at' && (unit.rockets ?? this.content.friendly.at.rockets ?? 0) < (this.content.friendly.at.rockets ?? 0))
         || (unit.role === 'mortarman' && (unit.mortarBombs ?? this.content.friendly.mortarman.mortarBombs ?? 0) < (this.content.friendly.mortarman.mortarBombs ?? 0)));
+  }
+
+  private supplyTargetNeeded(unit: Unit | undefined): boolean {
+    return !!unit && (this.needsSupplies(unit) || unit.comfortItem !== undefined);
+  }
+
+  private supplyRange(recipient: Unit): number {
+    const ranges = [
+      ...(this.needsSupplies(recipient) ? [CONFIG.grenadeSupplies.range] : []),
+      ...(recipient.comfortItem !== undefined ? [CONFIG.comfortSupplies.range] : []),
+    ];
+    return ranges.length > 0 ? Math.min(...ranges) : CONFIG.grenadeSupplies.range;
   }
 
   private commandCallSupplies(unitId: number, role: 'rifleman' | 'engineer' | 'assault_infantry' | 'at' | 'mortarman' | 'grenadier' | 'flamethrower'): CommandResult {
@@ -1625,7 +1667,7 @@ export class Simulation {
     this.state.grenadeSupplyQueue = (this.state.grenadeSupplyQueue ?? []).filter((id) => this.needsSupplies(this.findUnit(id)));
     const officers = this.state.units.filter((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0);
     for (const officer of officers) {
-      if (officer.supplyTargetId !== undefined && !this.needsSupplies(this.findUnit(officer.supplyTargetId))) {
+      if (officer.supplyTargetId !== undefined && !this.supplyTargetNeeded(this.findUnit(officer.supplyTargetId))) {
         delete officer.supplyTargetId; delete officer.buildingOrder;
         officer.path = []; officer.moveGoal = null; officer.running = false;
       }
@@ -1641,14 +1683,39 @@ export class Simulation {
     }
   }
 
+  private updateComfortSupplyQueue(): void {
+    const s = this.state;
+    s.comfortSupplyQueue = (s.comfortSupplyQueue ?? []).filter((id) => {
+      const unit = this.findUnit(id);
+      return !!unit && unit.team === 'friendly' && !unit.dead && !unit.crossed && unit.health > 0 && unit.comfortItem !== undefined;
+    });
+    const officers = s.units.filter((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0);
+    for (const officer of officers) {
+      if (officer.supplyTargetId !== undefined && !this.supplyTargetNeeded(this.findUnit(officer.supplyTargetId))) {
+        delete officer.supplyTargetId; delete officer.buildingOrder;
+        officer.path = []; officer.moveGoal = null; officer.running = false;
+      }
+    }
+    for (const id of s.comfortSupplyQueue) {
+      if (supportRequest(id, officers.map((u) => u.supplyTargetId)).phase === 'assigned') continue;
+      const recipient = this.findUnit(id)!;
+      const available = officers.filter((u) => u.id !== id && !u.pinned && u.supplyTargetId === undefined)
+        .sort((a, b) => dist(a.pos, recipient.pos) - dist(b.pos, recipient.pos) || a.id - b.id);
+      const dispatched = available.find((u) => this.routeSupport(u, recipient, this.supplyRange(recipient)));
+      if (!dispatched) break;
+      assignSupport(dispatched, 'supply', id);
+    }
+  }
+
   private supplyBehavior(officer: Unit): void {
     if (officer.roleDuty?.kind === 'supply') return;
     const recipient = officer.supplyTargetId === undefined ? undefined : this.findUnit(officer.supplyTargetId);
-    const dispatch = supportDispatch(officer.supplyTargetId, officer.pinned, !!recipient && this.supportInRange(officer, recipient, CONFIG.grenadeSupplies.range));
-    if (dispatch.phase === 'idle' || dispatch.phase === 'paused' || !this.needsSupplies(recipient)) return;
+    const range = recipient ? this.supplyRange(recipient) : CONFIG.grenadeSupplies.range;
+    const dispatch = supportDispatch(officer.supplyTargetId, officer.pinned, !!recipient && this.supportInRange(officer, recipient, range));
+    if (dispatch.phase === 'idle' || dispatch.phase === 'paused' || !recipient || !this.supplyTargetNeeded(recipient)) return;
     if (dispatch.phase === 'approaching') {
       if (!officer.path.length || !officer.moveGoal || dist(officer.moveGoal, recipient.pos) > this.state.terrain.cell) {
-        if (!this.routeSupport(officer, recipient, CONFIG.grenadeSupplies.range)) {
+        if (!this.routeSupport(officer, recipient, range)) {
           delete officer.supplyTargetId;
           officer.path = []; officer.moveGoal = null;
         }
@@ -1669,23 +1736,32 @@ export class Simulation {
       recipient.burstRemaining = 0; recipient.shotTimer = 0; recipient.targetId = null;
       delete recipient.aim; delete recipient.ambush; delete recipient.pendingWeaponId;
       // Firearm ammunition is unlimited; the new weapon arrives with a fresh load.
-      if (!this.needsSupplies(recipient)) {
+      if (!this.needsSupplies(recipient) && recipient.comfortItem === undefined) {
         this.cancelSupportRequest(officer);
         return;
       }
     }
-    const rockets = recipient.role === 'at';
-    const mortar = recipient.role === 'mortarman';
-    const specialist = recipient.role === 'grenadier' || recipient.role === 'flamethrower';
-    const amount = specialist ? (this.content.friendly[recipient.role as FriendlyRole].specialistAmmo ?? 0) - (recipient.specialistAmmo ?? 0) : mortar ? (this.content.friendly.mortarman.mortarBombs ?? 0) - (recipient.mortarBombs ?? 0)
-      : rockets ? (this.content.friendly.at.rockets ?? 0) - (recipient.rockets ?? 0)
-      : (this.content.friendly[recipient.role as FriendlyRole].grenades ?? 0) - recipient.grenades;
-    if (specialist) recipient.specialistAmmo = (recipient.specialistAmmo ?? 0) + amount;
-    else if (mortar) recipient.mortarBombs = (recipient.mortarBombs ?? 0) + amount;
-    else if (rockets) recipient.rockets = (recipient.rockets ?? 0) + amount;
-    else recipient.grenades += amount;
+    if (this.needsSupplies(recipient)) {
+      const rockets = recipient.role === 'at';
+      const mortar = recipient.role === 'mortarman';
+      const specialist = recipient.role === 'grenadier' || recipient.role === 'flamethrower';
+      const amount = specialist ? (this.content.friendly[recipient.role as FriendlyRole].specialistAmmo ?? 0) - (recipient.specialistAmmo ?? 0) : mortar ? (this.content.friendly.mortarman.mortarBombs ?? 0) - (recipient.mortarBombs ?? 0)
+        : rockets ? (this.content.friendly.at.rockets ?? 0) - (recipient.rockets ?? 0)
+        : (this.content.friendly[recipient.role as FriendlyRole].grenades ?? 0) - recipient.grenades;
+      if (specialist) recipient.specialistAmmo = (recipient.specialistAmmo ?? 0) + amount;
+      else if (mortar) recipient.mortarBombs = (recipient.mortarBombs ?? 0) + amount;
+      else if (rockets) recipient.rockets = (recipient.rockets ?? 0) + amount;
+      else recipient.grenades += amount;
+      this.emit({ type: specialist ? 'specialistResupplied' : mortar ? 'mortarBombsResupplied' : rockets ? 'rocketsResupplied' : 'grenadesResupplied', officerId: officer.id, targetId: recipient.id, amount });
+    }
+    if (recipient.comfortItem !== undefined) {
+      const item = recipient.comfortItem;
+      const gained = applyComfort(recipient, item);
+      delete recipient.comfortItem;
+      recipient.comfortReadyAt = this.state.ticks + sec(CONFIG.comfortSupplies.cooldownSeconds);
+      this.emit({ type: 'comfortSupplied', officerId: officer.id, targetId: recipient.id, item, morale: gained.morale, stamina: gained.stamina });
+    }
     this.cancelSupportRequest(officer);
-    this.emit({ type: specialist ? 'specialistResupplied' : mortar ? 'mortarBombsResupplied' : rockets ? 'rocketsResupplied' : 'grenadesResupplied', officerId: officer.id, targetId: recipient.id, amount });
   }
 
   /** Dispatch in request order, independent of unit order or distance to later callers. */

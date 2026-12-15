@@ -169,6 +169,10 @@ export interface Unit {
   medicalTargetId?: number;
   /** Soldier awaiting ammunition from this Supply Officer. */
   supplyTargetId?: number;
+  /** Comfort item requested from or being delivered by a Supply Officer. */
+  comfortItem?: ComfortItem;
+  /** Earliest tick for another automatic comfort request. */
+  comfortReadyAt?: number;
   /** Weapon and ammunition requested for delivery; charged at handover. */
   pendingWeaponId?: string;
   /** Ticks until this mortarman may fire again; omitted in older saves. */
@@ -234,6 +238,13 @@ export interface SoldierAttributes {
   resolve: number;
 }
 export interface ScoutReport { unitId: number; role: UnitRole; pos: Vec2; tick: number }
+
+/** Small comforts a soldier asks a Supply Officer for during a lull. */
+export const COMFORT_ITEMS = ['cigarettes', 'coffee', 'poncho', 'food', 'chocolate'] as const;
+export type ComfortItem = typeof COMFORT_ITEMS[number];
+export function isComfortItem(value: unknown): value is ComfortItem {
+  return typeof value === 'string' && (COMFORT_ITEMS as readonly string[]).includes(value);
+}
 
 export type FireOrder = 'auto' | 'antiArmor' | 'stopBreakthrough' | 'holdGrenades' | 'seekGunfire' | 'returnFire';
 export const FIRE_ORDERS: readonly FireOrder[] = ['auto', 'antiArmor', 'stopBreakthrough', 'holdGrenades', 'seekGunfire', 'returnFire'];
@@ -666,6 +677,8 @@ export interface SimSnapshot {
   medicalQueue?: number[];
   /** Ammunition requests, oldest first, including active deliveries. Legacy key shared by grenades, rockets, and mortar bombs. */
   grenadeSupplyQueue?: number[];
+  /** Comfort-item requests, oldest first, including active deliveries. */
+  comfortSupplyQueue?: number[];
   projectiles: Projectile[];
   smokes?: SmokeCloud[];
   enemySmokeAssaults?: EnemySmokeAssault[];
@@ -753,6 +766,8 @@ export interface SimState {
   medicalQueue?: number[];
   /** Ammunition requests, oldest first, including active deliveries. Legacy key shared by grenades, rockets, and mortar bombs. */
   grenadeSupplyQueue?: number[];
+  /** Comfort-item requests, oldest first, including active deliveries. */
+  comfortSupplyQueue?: number[];
   projectiles: Projectile[];
   smokes: SmokeCloud[];
   enemySmokeAssaults?: EnemySmokeAssault[];
@@ -863,6 +878,8 @@ export type SimEvent =
   | { type: 'grenadeThrown'; unitId: number; team: Team; from: Vec2; to: Vec2; remaining: number }
   | { type: 'smokeDeployed'; unitId: number; pos: Vec2; ticks: number }
   | { type: 'automaticSupportRequested'; unitId: number; kind: 'medic' | 'grenades' | 'rockets' | 'mortarBombs' | 'specialistAmmo' }
+  | { type: 'comfortRequested'; unitId: number; item: ComfortItem }
+  | { type: 'comfortSupplied'; officerId: number; targetId: number; item: ComfortItem; morale: number; stamina: number }
   | { type: 'enemySmokeAssaultWarned'; unitId: number; pos: Vec2; deployTick: number }
   | { type: 'enemySmokeAssaultDeployed'; unitId: number; pos: Vec2; ticks: number }
   | { type: 'enemySmokeAssaultCancelled'; unitId: number }
@@ -1384,6 +1401,13 @@ export interface GameConfig {
     throwAtCoveredTargets: boolean;
   };
   grenadeSupplies: { range: number };
+  comfortSupplies: {
+    range: number;
+    cooldownSeconds: number;
+    moraleThreshold: number;
+    staminaThreshold: number;
+    items: Record<ComfortItem, { morale: number; stamina: number }>;
+  };
   smoke: { radius: number; durationSeconds: number; throwRange: number; startingGrenades: number };
   automaticSupport: { unlockXp: number; retrySeconds: number };
   specialization: {

@@ -13,6 +13,7 @@ import type { CampaignCountry } from '../simulation/types';
 import { getContent, unitDef } from '../content/validate';
 import { Simulation, waveTelegraph, wonByCampaign } from '../simulation/simulation';
 import { TANK_DAMAGE_LABELS } from '../simulation/tank-damage';
+import { COMFORT_LABELS } from '../simulation/comfort';
 import { dayNightAtTick } from '../simulation/daynight';
 import { ELEVATION, elevationAt, slopeAt } from '../simulation/elevation';
 import { bridgeContains } from '../simulation/bridges';
@@ -897,6 +898,16 @@ export class GameController {
           this.hud.notice(`${this.soldierLabel(ev.unitId)} automatically requested ${ev.kind === 'medic' ? 'a medic' : label.toLowerCase()}.`, 'info');
           break;
         }
+        case 'comfortRequested': {
+          const label = COMFORT_LABELS[ev.item];
+          this.hud.chatter('friendly', `${this.soldierLabel(ev.unitId)}: Any chance of ${label}?`);
+          this.hud.notice(`${this.soldierLabel(ev.unitId)} asked the Supply Officer for ${label}.`, 'info');
+          break;
+        }
+        case 'comfortSupplied':
+          this.hud.notice(`${this.soldierLabel(ev.targetId)} received ${COMFORT_LABELS[ev.item]} from the Supply Officer · +${Math.round(ev.morale)} morale · +${Math.round(ev.stamina * 100)}% stamina.`, 'good');
+          this.audio.play('ui');
+          break;
         case 'tankCrewBailedOut':
           this.hud.notice(`Enemy tank crew bailed out: ${ev.crewIds.length} survivors · ${ev.retreating} retreating, ${ev.fighting} fighting.`, 'warn');
           break;

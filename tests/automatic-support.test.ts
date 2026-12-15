@@ -139,7 +139,7 @@ describe('veteran automatic support requests', () => {
     const { sim, soldier } = fixture('at', true); soldier.health = 40; soldier.rockets = 0;
     const old = sim.snapshot(); old.schemaVersion = 23;
     const checked = validateSnapshot(JSON.parse(JSON.stringify(old))); if ('error' in checked) throw new Error(checked.error);
-    expect(checked.snap.schemaVersion).toBe(30);
+    expect(checked.snap.schemaVersion).toBe(31);
     expect(Simulation.fromSnapshot(checked.snap).step().filter((event) => event.type === 'automaticSupportRequested')).toHaveLength(2);
   });
 

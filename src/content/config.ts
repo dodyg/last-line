@@ -392,6 +392,19 @@ export const CONFIG: GameConfig = {
     throwAtCoveredTargets: true,
   },
   grenadeSupplies: { range: 36 },
+  comfortSupplies: {
+    range: 36,
+    cooldownSeconds: 45,
+    moraleThreshold: 80,
+    staminaThreshold: 0.8,
+    items: {
+      cigarettes: { morale: 9, stamina: 0.04 },
+      coffee: { morale: 3, stamina: 0.22 },
+      poncho: { morale: 5, stamina: 0.12 },
+      food: { morale: 4, stamina: 0.25 },
+      chocolate: { morale: 6, stamina: 0.1 },
+    },
+  },
   smoke: {
     radius: 72,
     durationSeconds: 8,

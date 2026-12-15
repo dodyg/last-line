@@ -4,6 +4,7 @@ import { SquadRoleGrouping } from './squad-role-grouping';
 import { fenceDemolitionError, FENCE_DEMOLITION_RANGE } from '../simulation/fence-demolition';
 import { ROLE_ABILITIES } from '../simulation/role-abilities';
 import { supportsAmbush } from '../simulation/ambush';
+import { COMFORT_LABELS } from '../simulation/comfort';
 import { CONFIG } from '../content/config';
 import type { PreviewInfo } from '../game/render-contract';
 
@@ -2154,7 +2155,7 @@ export class Hud {
 
       if (selected.xp >= CONFIG.automaticSupport.unlockXp && selected.role !== 'gun_truck' && selected.role !== 'vehicle') this.el.selXp.textContent += ' · Auto support';
 
-      this.el.selXp.title = `At ${CONFIG.automaticSupport.unlockXp} XP, infantry automatically call a medic when wounded and request ammunition when empty. Recruit the needed support soldier first.`;
+      this.el.selXp.title = `At ${CONFIG.automaticSupport.unlockXp} XP, infantry automatically call a medic when wounded and request ammunition when empty. During lulls every infantry soldier also asks a Supply Officer for comfort items. Recruit the needed support soldier first.`;
 
       const grenadeCapacity = getContent().friendly[selected.role as FriendlyRole]?.grenades ?? 0;
 
@@ -2413,6 +2414,7 @@ export class Hud {
     const assignedSupplies = new Set(soldiers.filter((u) => !u.crossed).map((u) => u.supplyTargetId));
 
     const waitingSupplies = (state.grenadeSupplyQueue ?? []).filter((id) => !assignedSupplies.has(id));
+    const waitingComforts = (state.comfortSupplyQueue ?? []).filter((id) => !assignedSupplies.has(id));
 
     const count = `${soldiers.length}/${CONFIG.caps.friendly}`;
 
@@ -2482,6 +2484,7 @@ export class Hud {
       const name = `${rank.short} ${nameOf(state, soldier.id)}`;
 
       const wounded = soldier.health < maxHealthOf(soldier);
+      const supplyTarget = soldier.supplyTargetId === undefined ? undefined : state.units.find((unit) => unit.id === soldier.supplyTargetId);
 
       const status = [
 
@@ -2489,11 +2492,13 @@ export class Hud {
 
         soldier.medicalTargetId !== undefined ? 'Attending wounded' : '',
 
-        soldier.supplyTargetId !== undefined ? state.units.find((unit) => unit.id === soldier.supplyTargetId)?.role === 'mortarman' ? 'Delivering mortar bombs' : state.units.find((unit) => unit.id === soldier.supplyTargetId)?.role === 'at' ? 'Delivering rockets' : 'Delivering grenades' : '',
+        soldier.supplyTargetId !== undefined ? supplyTarget?.comfortItem !== undefined ? `Delivering ${COMFORT_LABELS[supplyTarget.comfortItem]}` : supplyTarget?.role === 'mortarman' ? 'Delivering mortar bombs' : supplyTarget?.role === 'at' ? 'Delivering rockets' : 'Delivering grenades' : '',
 
-        assignedSupplies.has(soldier.id) ? soldier.role === 'mortarman' ? 'Mortar supplies incoming' : soldier.role === 'at' ? 'Rocket supplies incoming' : 'Grenade supplies incoming'
+        state.grenadeSupplyQueue?.includes(soldier.id) ? assignedSupplies.has(soldier.id) ? soldier.role === 'mortarman' ? 'Mortar supplies incoming' : soldier.role === 'at' ? 'Rocket supplies incoming' : 'Grenade supplies incoming'
 
-          : waitingSupplies.includes(soldier.id) ? `Waiting for ${soldier.role === 'flamethrower' ? 'fuel' : soldier.role === 'grenadier' ? 'rifle grenades' : soldier.role === 'mortarman' ? 'mortar bombs' : soldier.role === 'at' ? 'rockets' : 'grenades'} · #${waitingSupplies.indexOf(soldier.id) + 1}` : '',
+          : waitingSupplies.includes(soldier.id) ? `Waiting for ${soldier.role === 'flamethrower' ? 'fuel' : soldier.role === 'grenadier' ? 'rifle grenades' : soldier.role === 'mortarman' ? 'mortar bombs' : soldier.role === 'at' ? 'rockets' : 'grenades'} · #${waitingSupplies.indexOf(soldier.id) + 1}` : '' : '',
+
+        soldier.comfortItem !== undefined ? assignedSupplies.has(soldier.id) ? `${COMFORT_LABELS[soldier.comfortItem]} incoming` : `Waiting for ${COMFORT_LABELS[soldier.comfortItem]} · #${waitingComforts.indexOf(soldier.id) + 1}` : '',
 
         usesBackupRifle(soldier, getContent()) ? `Using rifle · Out of ${soldier.role === 'flamethrower' ? 'fuel' : soldier.role === 'grenadier' ? 'rifle grenades' : soldier.role === 'at' ? 'rockets' : 'mortar bombs'}` : '',
 

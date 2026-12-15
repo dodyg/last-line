@@ -45,7 +45,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.84,
       "threat": 2,
-      "blurb": "Carries an M1 Garand and ammunition supplies. Refills hand grenades, bazooka rockets, mortar bombs, rifle grenades and flamethrower fuel. Serves requests in order."
+      "blurb": "Carries an M1 Garand and ammunition supplies. Refills hand grenades, bazooka rockets, mortar bombs, rifle grenades and flamethrower fuel. Serves requests in order. During lulls, hands out cigarettes, coffee, ponchos, food and chocolate to restore morale and stamina."
     },
     "at": {
       "label": "Anti-Tank",
