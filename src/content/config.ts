@@ -64,7 +64,8 @@ export const CONFIG: GameConfig = {
     spacing: 46,
   },
   start: {
-    points: 12,
+    // The opening budget covers a medic, a Supply Officer and a mortarman.
+    points: 22,
     integrity: 20,
     squad: [
       { role: 'rifleman', pos: { x: 330, y: 600 } },

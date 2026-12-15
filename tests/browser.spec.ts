@@ -1137,7 +1137,7 @@ test.describe('Last Line smoke', () => {
       const tracked = window as unknown as { __grenadeCalls: number }; tracked.__grenadeCalls = 0;
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
-        if (this.buffer && Math.abs(this.buffer.duration - 1.605125) < 0.005) tracked.__grenadeCalls++;
+        if (this.buffer && Math.abs(this.buffer.duration - 1.975) < 0.005) tracked.__grenadeCalls++;
         return start.apply(this, args);
       };
     });
@@ -1207,7 +1207,7 @@ test.describe('Last Line smoke', () => {
       const tracked = window as unknown as { __medicCallsStarted: number[] }; tracked.__medicCallsStarted = [];
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
-        if (this.buffer && Math.abs(this.buffer.duration - 0.688345) < 0.005) tracked.__medicCallsStarted.push(this.buffer.duration);
+        if (this.buffer && Math.abs(this.buffer.duration - 1.275) < 0.005) tracked.__medicCallsStarted.push(this.buffer.duration);
         return start.apply(this, args);
       };
     });
@@ -2203,6 +2203,7 @@ test.describe('Last Line smoke', () => {
     await startRun(page, 271828);
     const before = (await getState(page))!;
     await page.locator('#btn-settings').click();
+    await page.getByRole('tab', { name: 'Tools' }).click();
     await page.locator('#btn-map-review').click();
     await expect(page.locator('#overlay-map-review')).toBeVisible();
     await expect(page.locator('#overlay-title')).toBeHidden();
@@ -2223,6 +2224,9 @@ test.describe('Last Line smoke', () => {
     await expect(page.locator('#overlay-map-review')).toBeHidden();
     await expect(page.locator('#overlay-settings')).toBeVisible();
     await expect(page.locator('#overlay-title')).toBeHidden();
+    expect(await call<boolean>(page, 'paused')).toBe(true);
+    await page.locator('#btn-settings-close').click();
+    await page.locator('#btn-resume').click();
     expect(await call<boolean>(page, 'paused')).toBe(false);
     expect((await getState(page))!.seed).toBe(before.seed);
   });
@@ -2457,7 +2461,7 @@ test.describe('Last Line smoke', () => {
     expect(state).not.toBeNull();
     expect(state!.units.filter((u) => u.team === 'friendly')).toHaveLength(4);
     await expect(page.locator('#hud-top')).toBeVisible();
-    await expect(page.locator('#hud-points')).toHaveText('12');
+    await expect(page.locator('#hud-points')).toHaveText(String(CONFIG.start.points));
     await expect(page.locator('#hud-map')).toHaveText(`0/${CONFIG.crossing.campaignMaps}`);
     await expect(page.locator('#hud-wave')).toHaveText('Wave 1 of 15');
     await expect(page.locator('#game canvas')).toBeVisible();
@@ -2722,10 +2726,15 @@ test.describe('Last Line smoke', () => {
     await startRun(page, 2026);
     const soldierId = (await call<number | null>(page, 'selectUnit', 0))!;
 
-    // The river lies north of the defending line, so wading it means ordering
-    // this soldier north, into the water but short of the exit band. The river is
-    // passable, so the order itself must be accepted.
-    const ordered = await call<boolean>(page, 'moveUnit', 0, 480, 400);
+    // Pick an actual river destination off the bridges in this terrain layout.
+    const state = (await getState(page))!;
+    const { zones } = generateTerrain(state.seed, true, state.terrainLayoutVersion, state.campaignCountry, state.season);
+    const origin = state.units.find((unit) => unit.id === soldierId)!.pos;
+    const distance = (p: { x: number; y: number }) => Math.hypot(p.x - origin.x, p.y - origin.y);
+    const water = riverPathPoints(zones.river!, state.seed, 24)
+      .filter((p) => p.x > 40 && p.x < CONFIG.field.width - 40 && !isBridgeAt(zones, state.seed, p.x, p.y))
+      .sort((a, b) => distance(a) - distance(b))[0]!;
+    const ordered = await call<boolean>(page, 'moveUnit', 0, water.x, water.y);
     expect(ordered, 'the river must be wadeable, not an obstacle').toBe(true);
 
     let waded = false;
@@ -3010,7 +3019,10 @@ test.describe('Last Line smoke', () => {
     expect(returned.terrainCrawling).toBe(false);
     expect(returned.stance).toBe('crouching');
     expect(returned.crawling).toBe(false);
-    // Movement-order pulses use browser time, independently of simulated ticks.
+    // Keep the selected soldier in view at both samples. A posture change rebuilds
+    // its selection ring, which Three.js uploads only when it is visible.
+    await page.locator('#game canvas').focus();
+    await page.keyboard.press('0');
     await page.clock.runFor(1000);
     const warmed = (await call<ReturnType<TestApi['rendererDiagnostics']>>(page, 'rendererDiagnostics'))!;
     for (let crossing = 0; crossing < 2; crossing++) {
@@ -3159,8 +3171,8 @@ test.describe('Last Line smoke', () => {
     expect(bounds).not.toBeNull();
     await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
     await page.mouse.wheel(0, -240);
+    await expect.poll(pointDistance).toBeGreaterThan(defaultDistance);
     const zoomedDistance = await pointDistance();
-    expect(zoomedDistance).toBeGreaterThan(defaultDistance);
 
     await expect(page.locator('.battlefield-zoom')).toHaveCount(0);
     const beforePan = await probePoint();

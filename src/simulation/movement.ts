@@ -28,7 +28,9 @@ export function updateStamina(unit: Unit): void {
     unit.running = false;
     unit.stamina = Math.min(1, (unit.stamina ?? 1) + soldierAttributeMultiplier(unit, 'strength') / ((moved ? tuning.walkingRecoverySeconds : tuning.restingRecoverySeconds) * CONFIG.tickRate));
   }
-  if (unit.pinned || unit.crawling || (unit.stance ?? 'standing') !== 'standing' || unit.buildingPosition
+  // A resting posture can change automatically while a run is queued.
+  // Explicit lower-posture orders cancel the pace in commandPosture.
+  if (unit.pinned || unit.crawling || (moved && (unit.stance ?? 'standing') !== 'standing') || unit.buildingPosition
     || (unit.buildingOrder && !unit.path.length)
     || (moved && !unit.path.length) || (unit.team === 'enemy' && !unit.running)) unit.movementPace = 'walk';
 }

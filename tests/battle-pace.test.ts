@@ -12,6 +12,15 @@ function clearWave(sim: Simulation) {
 }
 
 describe('adaptive preparation', () => {
+  it('can field a medic, Supply Officer and mortarman before the first wave without an early call', () => {
+    const sim = new Simulation(2026);
+    for (const [index, role] of (['medic', 'supply_officer', 'mortarman'] as const).entries()) {
+      expect(sim.command({ type: 'recruit', role, pos: { x: 340 + index * 60, y: 610 } }).ok).toBe(true);
+    }
+    expect(sim.state.points).toBe(0);
+    expect(sim.state.scheduler.phase).toBe('prep');
+  });
+
   it.each([
     [1, 0, 45], [2, 1, 45], [3, 2, 60], [5, 0, 75], [10, 3, 75], [14, 2, 90],
   ])('after wave %i with %i losses allows %i seconds', (wave, losses, duration) => {

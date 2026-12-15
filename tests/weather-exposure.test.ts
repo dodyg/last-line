@@ -26,6 +26,20 @@ function fixture(weather: WeatherKind = 'clear', withOfficer = true) {
 }
 
 describe('weather exposure and poncho shelters', () => {
+  it('queues a storm poncho immediately during an ordinary comfort cooldown', () => {
+    const { sim, soldier, tick } = fixture();
+    soldier.comfortItem = 'coffee';
+    sim.state.comfortSupplyQueue = [soldier.id];
+    expect(tick(2)).toContainEqual(expect.objectContaining({ type: 'comfortSupplied', item: 'coffee' }));
+    expect(soldier.comfortReadyAt).toBeGreaterThan(sim.state.ticks);
+    sim.state.weather = 'rain';
+    sim.state.scheduler.phase = 'active';
+    sim.spawnEnemy('rifle', { x: 588, y: 200 });
+    expect(sim.step()).toContainEqual({ type: 'comfortRequested', unitId: soldier.id, item: 'poncho' });
+    expect(sim.state.comfortSupplyQueue).toEqual([soldier.id]);
+    expect(soldier.poncho).toBeUndefined();
+  });
+
   it.each(['lightRain', 'rain', 'heavyRain', 'lightSnow', 'snow', 'heavySnow'] as const)(
     'asks for a poncho during a lull in %s even when morale and stamina are full', (weather) => {
       const { sim, soldier, tick } = fixture(weather);

@@ -1617,7 +1617,7 @@ export class Simulation {
     const stormNeed = needsPoncho(unit, s.weather);
     if (!canRequestComfort(unit) || (!stormNeed && (!lull || !needsComfort(unit)))) return;
     if (unit.comfortItem !== undefined || s.comfortSupplyQueue?.includes(unit.id)) return;
-    if (s.ticks < (unit.comfortReadyAt ?? 0)) return;
+    if (!stormNeed && s.ticks < (unit.comfortReadyAt ?? 0)) return;
     if (!s.units.some((u) => u.team === 'friendly' && u.role === 'supply_officer' && u.roleDuty?.kind !== 'supply' && !u.dead && !u.crossed && u.health > 0 && this.supplyStockOf(u) > 0)) return;
     const item = stormNeed ? 'poncho' : comfortItemFor(unit, s.wavesCompleted ?? 0, s.weather);
     unit.comfortItem = item;
@@ -5195,6 +5195,8 @@ export class Simulation {
         return;
       }
       unit.path = route.waypoints; unit.moveGoal = { ...goal };
+      // The new route changes a stationary listener's posture before canRun checks it.
+      this.updateUnitStance(unit);
     }
     // Exhaustion falls back to walking. Wait for substantial recovery before
     // another dash, using the same endurance budget as manual run orders.

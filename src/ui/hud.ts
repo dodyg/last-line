@@ -2813,7 +2813,7 @@ export class Hud {
 
       const hasOfficer = state.units.some((u) => u.team === 'friendly' && u.role === 'supply_officer' && !u.dead && !u.crossed && u.health > 0);
 
-      const supplyReason = remaining >= capacity ? `${ammunition} are full (${remaining}/${capacity}).`
+      const supplyReason = remaining >= capacity ? `${ammunition[0]!.toUpperCase()}${ammunition.slice(1)} are full (${remaining}/${capacity}).`
 
         : supplyActive.has(patient.id) ? `A Supply Officer is bringing ${ammunition}.`
 

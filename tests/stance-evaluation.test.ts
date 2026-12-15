@@ -32,6 +32,45 @@ function fixture() {
 }
 
 describe('situational stance evaluation', () => {
+  it.each(['crouching', 'prone'] as const)('keeps a run queued while resting %s', (stance) => {
+    const { sim, unit } = fixture();
+    const unitIds = [unit.id];
+    expect(sim.command({ type: 'posture', unitIds, stance, crawling: false }).ok).toBe(true);
+    expect(sim.command({ type: 'pace', unitIds, pace: 'run' }).ok).toBe(true);
+    sim.step();
+    expect(unit.stance).toBe(stance);
+    expect(unit.movementPace).toBe('run');
+    expect(sim.command({ type: 'move', unitId: unit.id, pos: { x: 924, y: 600 } }).ok).toBe(true);
+    sim.step();
+    expect(unit.running).toBe(true);
+    expect(unit.stance).toBe('standing');
+    expect(unit.stancePreference).toBe(stance);
+  });
+
+  it.each(['crouching', 'prone'] as const)('migrates a version 31 %s stance to the resting preference', (stance) => {
+    const { sim } = fixture();
+    const legacy = sim.snapshot();
+    legacy.schemaVersion = 31;
+    legacy.units[0]!.stance = stance;
+    delete legacy.units[0]!.stancePreference;
+    const checked = validateSnapshot(legacy);
+    if ('error' in checked) throw new Error(checked.error);
+    const restored = Simulation.fromSnapshot(checked.snap);
+    restored.step();
+    expect(restored.state.units[0]).toMatchObject({ stance, stancePreference: stance });
+  });
+
+  it('does not turn a transient combat crouch into a preference on Continue', () => {
+    const { sim, unit } = fixture();
+    unit.stance = 'crouching';
+    delete unit.stancePreference;
+    const checked = validateSnapshot(sim.snapshot());
+    if ('error' in checked) throw new Error(checked.error);
+    const restored = Simulation.fromSnapshot(checked.snap);
+    restored.step();
+    expect(restored.state.units[0]!.stance).toBe('standing');
+  });
+
   it('stands while moving on normal ground, crouches under fire, and goes prone under heavy pressure', () => {
     expect(evaluateStance({ ...base, stancePreference: 'crouching' }, quiet)).toBe('crouching');
     expect(evaluateStance({ ...base, stancePreference: 'crouching' }, { ...quiet, moving: true })).toBe('standing');

@@ -4,6 +4,8 @@
 Farm livestock and wild deer wander suitable ground. Nearby gunfire or explosions send them fleeing; blasts can kill them, and larger animals can set off AP mines. Soldiers do not target animals, and AT mines ignore them.
 A tactical defense game with persistent squads, destructible terrain, and country campaigns.
 
+You start with four riflemen and 22 points, enough to recruit a medic, a Supply Officer and a mortarman before the first wave.
+
 Choose a country and a length when starting a new game:
 
 - **Campaign:** 100 secured sectors, with 15 waves per sector.

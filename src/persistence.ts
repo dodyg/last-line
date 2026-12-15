@@ -642,7 +642,11 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         if (SOLDIER_ATTRIBUTES.some(({ key }) => !boundedNumber(ratings[key], 1, 100) || !Number.isInteger(ratings[key]))) return fail('Corrupt soldier attributes.');
       }
       if (!boundedNumber(u.laneX, -100, CONFIG.field.width + 100)) return fail('Corrupt lane.');
-      parsed.push({ ...u, fireOrder: supportedFireOrder, headlightsOn, smokeGrenades, rockets, mortarBombs, specialistAmmo, mortarTimer, accuracySkill, morale, service, weaponUpgrades: unitWeaponUpgrades } as unknown as Unit);
+      // Before v32 a friendly soldier's stance was the player's persistent choice.
+      const legacyPosture = (obj.schemaVersion as number) < 32 && team === 'friendly' && u.stancePreference === undefined
+        && (u.stance === 'crouching' || u.stance === 'prone' || u.stance === 'standing');
+      parsed.push({ ...u, ...(legacyPosture ? { stancePreference: u.stance } : {}),
+        fireOrder: supportedFireOrder, headlightsOn, smokeGrenades, rockets, mortarBombs, specialistAmmo, mortarTimer, accuracySkill, morale, service, weaponUpgrades: unitWeaponUpgrades } as unknown as Unit);
     }
     return parsed;
   };
