@@ -10,6 +10,8 @@ import { CAMPAIGNS, CAMPAIGN_COUNTRIES } from '../content/campaigns';
 import { CAMPAIGN_STORIES, type FieldDispatch } from '../content/campaign-story';
 import { renderCampaignBriefing } from './campaign-briefing';
 import { RecruitmentScreen } from './recruitment';
+import { personnelReport } from './personnel';
+import type { Personnel, SimState } from '../simulation/types';
 
 /**
  * Overlay menus: title, pause, results, help, settings, and the one-slot
@@ -48,6 +50,7 @@ export interface RunSummary {
   /** Maps the squad marched clear before the run ended. */
   mapsCleared: number;
   survivors: Unit[];
+  personnel?: Personnel;
   integrity: number;
   bestScore: number;
   newBest: boolean;
@@ -247,7 +250,8 @@ export class Menus {
     this.saveStatus.hidden = message === null;
   }
 
-  showPause(auto: boolean): void {
+  showPause(auto: boolean, state?: SimState): void {
+    required('pause-personnel').replaceChildren(personnelReport(state?.baseTerrainSeed ?? 0, state?.personnel));
     this.el.pause.hidden = false;
     this.el.pause.querySelector('h2')!.textContent = 'Paused';
     required('btn-resume').textContent = 'Resume';
@@ -299,7 +303,7 @@ export class Menus {
     if (summary.survivors.length === 0) {
       const note = document.createElement('p');
       note.className = 'subtle';
-      note.textContent = 'No soldiers survived the battle.';
+      note.textContent = summary.personnel?.recovering.length ? 'No soldiers remain on the field.' : 'No soldiers survived the battle.';
       this.resSummary.append(note);
     } else {
       const report = document.createElement('table');
@@ -322,6 +326,8 @@ export class Menus {
         const rank = soldierRank(soldier.xp);
         const role = soldier.role as FriendlyRole;
         const contribution = [`${soldier.kills} kill${soldier.kills === 1 ? '' : 's'}`];
+        if (soldier.squadLeader) contribution.push('Squad leader');
+        if (soldier.wavesServed) contribution.push(`${soldier.wavesServed} waves survived`);
         if (role === 'medic' || soldier.service.healthRestored > 0) {
           contribution.push(`${Math.round(soldier.service.healthRestored)} HP restored`);
         }
@@ -349,6 +355,7 @@ export class Menus {
       report.append(caption, head, body);
       this.resSummary.append(report);
     }
+    this.resSummary.append(personnelReport(summary.seed, summary.personnel));
     if (summary.newBest) {
       const note = document.createElement('p');
       note.className = 'good';
@@ -358,10 +365,10 @@ export class Menus {
     this.btnEndless.hidden = !showEndless;
   }
 
-  showSectorSupply(squad: readonly Unit[], runSeed: number): void {
+  showSectorSupply(squad: readonly Unit[], runSeed: number, recovering: readonly Unit[] = []): void {
     this.hideAll();
     const content = getContent();
-    const wounded = squad.filter((unit) =>
+    const wounded = [...recovering, ...squad].filter((unit) =>
       unit.team === 'friendly' && !unit.dead && unit.health > 0
         && unit.health < content.friendly[unit.role as FriendlyRole].health,
     );
@@ -374,6 +381,7 @@ export class Menus {
         const button = document.createElement('button');
         button.className = 'menu-button';
         button.textContent = `${soldierName(runSeed, soldier.id)} · ${Math.ceil(soldier.health)} HP`;
+        if (recovering.includes(soldier)) button.textContent += ' · Return from hospital';
         button.addEventListener('click', () => this.cb.onSectorSupply('medical', soldier.id));
         this.sectorMedicalOptions.append(button);
       }

@@ -30,6 +30,7 @@ import type { UIMode } from '../game/controller';
 
 import { runDuration } from '../simulation/movement';
 import { SOLDIER_ATTRIBUTES, soldierAttributeMultiplier, soldierName, soldierRank } from '../simulation/soldiers';
+import { ServiceFile } from './personnel';
 
 import { contactBearing, latestNightContact } from '../simulation/perception';
 
@@ -150,6 +151,7 @@ export interface HudCallbacks {
   onHeadlights(): void;
 
   onSpecialization(specialization: Specialization): void;
+  onPromote(): void;
 
   onWeaponUpgrade(type: WeaponUpgradeType): void;
   onWeaponIssue(weaponId: string): void;
@@ -564,6 +566,7 @@ export class Hud {
   private selectionKey = '';
 
   private specializationRole = '';
+  private readonly serviceFile: ServiceFile;
   private readonly roleAbilityButton: HTMLButtonElement;
 
 
@@ -901,6 +904,7 @@ export class Hud {
     this.el.btnHeadlights.addEventListener('click', () => this.cb.onHeadlights());
 
     this.el.btnSpecialization.addEventListener('click', () => this.cb.onSpecialization(this.el.specializationSelect.value as Specialization));
+    this.serviceFile = new ServiceFile(() => this.cb.onPromote());
 
     this.el.btnAccuracyUpgrade.addEventListener('click', () => this.cb.onWeaponUpgrade('accuracy'));
 
@@ -2111,6 +2115,7 @@ export class Hud {
     if (selected !== null) {
 
       const maxHp = maxHealthOf(selected);
+      this.serviceFile.update(state, selected, maxHp);
 
       const hpFrac = Math.max(0, selected.health / maxHp);
 
@@ -2436,7 +2441,8 @@ export class Hud {
     const waitingSupplies = (state.grenadeSupplyQueue ?? []).filter((id) => !assignedSupplies.has(id));
     const waitingComforts = (state.comfortSupplyQueue ?? []).filter((id) => !assignedSupplies.has(id));
 
-    const count = `${soldiers.length}/${CONFIG.caps.friendly}`;
+    const recovering = state.personnel?.recovering.length ?? 0;
+    const count = `${soldiers.length + recovering}/${CONFIG.caps.friendly}${recovering ? ` · ${recovering} in hospital` : ''}`;
 
     if (this.el.rosterCount.textContent !== count) this.el.rosterCount.textContent = count;
     const livingIds = new Set(soldiers.map((unit) => unit.id));
@@ -2507,6 +2513,7 @@ export class Hud {
       const supplyTarget = soldier.supplyTargetId === undefined ? undefined : state.units.find((unit) => unit.id === soldier.supplyTargetId);
 
       const status = [
+        soldier.squadLeader ? 'Squad leader' : '',
 
         soldier.pinned ? 'Pinned' : '',
 

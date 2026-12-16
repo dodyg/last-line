@@ -68,7 +68,7 @@ describe('persistent earth impact history', () => {
     expect(restored.snapshot()).toEqual(sim.snapshot());
     const old = sim.snapshot(); old.schemaVersion = 24; delete old.groundImpacts;
     const legacy = validateSnapshot(JSON.parse(JSON.stringify(old))); if ('error' in legacy) throw new Error(legacy.error);
-    expect(legacy.snap.schemaVersion).toBe(32); expect(legacy.snap.groundImpacts).toEqual([]);
+    expect(legacy.snap.schemaVersion).toBe(33); expect(legacy.snap.groundImpacts).toEqual([]);
   });
 
   it('leaves marks behind when the squad moves to a new battlefield', () => {

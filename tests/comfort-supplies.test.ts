@@ -205,7 +205,7 @@ describe('comfort supplies from the Supply Officer', () => {
     sim.step();
     const checked = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
     if ('error' in checked) throw new Error(checked.error);
-    expect(checked.snap.schemaVersion).toBe(32);
+    expect(checked.snap.schemaVersion).toBe(33);
     expect(checked.snap.comfortSupplyQueue).toEqual([soldier.id]);
     expect(checked.snap.units.find((unit) => unit.id === soldier.id)?.comfortItem).toBe(soldier.comfortItem);
     const restored = Simulation.fromSnapshot(checked.snap);
@@ -216,7 +216,7 @@ describe('comfort supplies from the Supply Officer', () => {
     for (const unit of old.units as Unit[]) delete unit.comfortItem, unit.comfortReadyAt;
     const migrated = validateSnapshot(old);
     if ('error' in migrated) throw new Error(migrated.error);
-    expect(migrated.snap.schemaVersion).toBe(32);
+    expect(migrated.snap.schemaVersion).toBe(33);
     expect(migrated.snap.comfortSupplyQueue).toEqual([]);
   });
 

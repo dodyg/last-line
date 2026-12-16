@@ -38,7 +38,13 @@ Trees, hedges, shrubs and grass have distinct ratings. Cornfields change with th
 
 Vehicles ignore vegetation on their own tile but can still be obscured by intervening foliage. If the last enemy in a wave is an immobilized vehicle and there is no contact for 90 seconds, it leaves play without kill credit. This prevents an isolated unit from blocking the wave indefinitely.
 
-**Tactics → Squad autonomy** controls automatic medic and supply calls for this sector. Keep the veteran defaults, allow everyone, or request help manually. Lowest HP prioritizes waiting casualties without interrupting treatment. Enable Regroup for idle members of numbered groups. An officer leads, followed by the most experienced survivor. Set a fallback point and choose an HP threshold for automatic withdrawal. Movement, queued routes and assigned duties take precedence.
+**Tactics → Squad autonomy** controls automatic medic and supply calls for this sector. Keep the veteran defaults, allow everyone, or request help manually. Lowest HP prioritizes waiting casualties without interrupting treatment. Enable Regroup for idle members of numbered groups. Officers lead first, followed by appointed squad leaders, then other survivors. Experience breaks ties. Set a fallback point and choose an HP threshold for automatic withdrawal. Movement, queued routes and assigned duties take precedence.
+
+**Soldier service** appears when you select an infantry soldier and expand Service. Check their personality, waves survived and friendships. Promote a soldier at 3 XP or after 5 waves without spending XP or changing their specialty. A steady squad leader helps nearby recruits recover morale.
+
+Soldiers who finish 3 waves within 128 pixels of each other form a lasting bond. Nearby friends help shaken soldiers regain morale. Losing a friend costs an active soldier 5 additional morale. Open In memoriam on the pause or results screen to see the fallen and their service records.
+
+**Field hospital** takes soldiers at or below 25% health when you move to the next sector. They keep their roster slots and return at full health when you leave the next secured sector. A medical cache can bring one patient back early. If everyone would be hospitalized, the healthiest stays on duty.
 
 **Self-preservation** in Tactics → Squad autonomy applies to the sector. Each eligible infantry soldier decides independently twice a second. Adaptive (default) allows a short move to cover or foliage within 30 pixels under pressure. Autonomous can react on first contact and search up to 60 pixels. Hold position disables voluntary cover moves, panic movement and shell dodging. It still allows explicit orders and separately enabled fallback or regrouping.
 

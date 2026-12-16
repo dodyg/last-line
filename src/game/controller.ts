@@ -449,7 +449,7 @@ export class GameController {
     if (this.sim.state.sectorSupplyPending) {
       this.openSectorSupplyChoice();
     } else {
-      this.menus.showPause(false);
+      this.menus.showPause(false, this.sim.state);
       this.overlayOpen = true;
     }
     this.hud.notice(
@@ -467,7 +467,7 @@ export class GameController {
     this.audio.cancelChatter();
     this.accumulator = 0;
     this.hud.setPausedBadge(true);
-    this.menus.showSectorSupply(sim.state.units, sim.state.baseTerrainSeed);
+    this.menus.showSectorSupply(sim.state.units, sim.state.baseTerrainSeed, sim.state.personnel?.recovering);
     this.overlayOpen = true;
     this.saveRun();
   }
@@ -543,6 +543,7 @@ export class GameController {
       // Identity is derived from the run seed, so survivors keep their names
       // across every map they marched.
       seed: s.baseTerrainSeed,
+      personnel: s.personnel,
       mapsCleared: s.mapsCleared,
       survivors: s.units.filter((unit) => unit.team === 'friendly' && !unit.dead && unit.health > 0 && unit.crossed !== true),
       integrity: s.integrity,
@@ -614,7 +615,7 @@ export class GameController {
     this.saveRun();
     this.hud.setPausedBadge(true);
     this.updateCampaignDispatch('review');
-    this.menus.showPause(auto);
+    this.menus.showPause(auto, this.sim.state);
     this.overlayOpen = true;
   }
 
@@ -989,6 +990,8 @@ export class GameController {
           }
           }
           this.hud.notice('Forward positions are lost: sandbags, trenches, bunkers, mortar pits, barbed wire and mines do not march.', 'warn');
+          const patients = this.sim?.state.personnel?.recovering.length ?? 0;
+          if (patients) this.hud.notice(`Field hospital · ${patients} recovering. Pause for the roster.`, 'warn');
           this.audio.play('horn');
           if (this.sim?.state.sectorSupplyPending) this.openSectorSupplyChoice();
           else if (this.sim?.state.campaignCountry && this.sim.state.phase === 'running') {
@@ -1493,6 +1496,17 @@ export class GameController {
     } else if (result.reason) this.hud.notice(result.reason, 'error');
   }
 
+  promoteSelected(): void {
+    const sim = this.sim, selected = this.selectedUnits();
+    if (!sim || selected.length !== 1) return;
+    const unit = selected[0]!;
+    const result = sim.command({ type: 'promote', unitId: unit.id });
+    if (result.ok) {
+      this.hud.notice(`${this.soldierLabel(unit.id)} promoted to squad leader.`, 'good');
+      this.saveRun();
+    } else if (result.reason) this.hud.notice(result.reason, 'error');
+  }
+
   chooseSpecialization(specialization: Specialization): void {
     const sim = this.sim;
     const selected = this.selectedUnits();
@@ -1507,7 +1521,7 @@ export class GameController {
   beginRecruitment(role: FriendlyRole): void {
     const sim = this.requireSim();
     if (!sim || sim.paused || sim.state.phase !== 'running') return;
-    if (sim.state.units.filter((unit) => unit.team === 'friendly' && !unit.dead && unit.health > 0 && !unit.crossed).length >= CONFIG.caps.friendly) {
+    if (sim.rosterSize >= CONFIG.caps.friendly) {
       this.hud.notice('Squad is at capacity.', 'warn'); return;
     }
     this.cancelMode();

@@ -213,6 +213,8 @@ export interface Unit {
   upgradeTimer?: number;
   kills: number;
   service: SoldierService;
+  wavesServed?: number;
+  squadLeader?: boolean;
   /** Enemy spawn lane; used to re-path toward the line. */
   laneX: number;
   /**
@@ -333,6 +335,30 @@ export interface SoldierService {
   healthRestored: number;
   fortificationsBuilt: number;
   grenadesThrown: number;
+}
+
+export interface Bond {
+  first: number;
+  second: number;
+  waves: number;
+}
+
+export interface MemorialEntry {
+  id: number;
+  role: FriendlyRole;
+  xp: number;
+  kills: number;
+  wavesServed: number;
+  squadLeader: boolean;
+  service: SoldierService;
+  map: number;
+  wave: number;
+}
+
+export interface Personnel {
+  bonds: Bond[];
+  recovering: Unit[];
+  memorial: MemorialEntry[];
 }
 
 export interface BattleRecord {
@@ -670,6 +696,7 @@ export interface SimSnapshot {
   /** Missing on older saves, which retain the original terrain generator. */
   terrainLayoutVersion?: 1 | 2 | 3 | 4;
   battleRecord: BattleRecord;
+  personnel?: Personnel;
   schemaVersion: number;
   seed: number;
   rng: { s: number };
@@ -767,6 +794,7 @@ export interface SimState {
   season?: Season;
   campaignCountry?: CampaignCountry;
   battleRecord: BattleRecord;
+  personnel?: Personnel;
   schemaVersion: number;
   seed: number;
   rng: { s: number };
@@ -955,6 +983,7 @@ export interface RecruitBuild {
 }
 
 export type Command =
+  | { type: 'promote'; unitId: number }
   | { type: 'callWave' }
   | { type: 'withdraw'; unitId: number }
   | { type: 'equipWeapon'; unitId: number; weaponId: string }

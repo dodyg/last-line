@@ -881,6 +881,14 @@ button:focus-visible, input:focus-visible {
 
 .soldier-attributes { margin: .6rem 0; font-size: .78rem; }
 .soldier-attributes summary { cursor: pointer; margin-bottom: .35rem; }
+.service-file { margin: .55rem 0; padding: .48rem .6rem; border: 1px solid var(--panel-edge); font-size: .8rem; line-height: 1.4; text-align: left; }
+.service-file summary { cursor: pointer; color: var(--accent); font-weight: 700; }
+.service-file p { margin: .4rem 0 0; }
+.service-file ul, #service-bonds { max-height: min(13rem, 26vh); overflow: auto; }
+.service-file ul { list-style: none; margin: .5rem 0 0; padding: 0; }
+.service-file li + li { padding-top: .5rem; margin-top: .5rem; border-top: 1px solid var(--panel-edge); }
+#service-bonds { white-space: pre-line; }
+#btn-promote { margin-top: .5rem; width: 100%; }
 .attribute-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem .75rem; }
 .attribute-grid label { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .35rem; align-items: center; min-width: 0; }
 .attribute-grid label > span { min-width: 0; overflow-wrap: anywhere; }

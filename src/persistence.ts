@@ -1,4 +1,6 @@
 import { ROLE_ABILITIES } from './simulation/role-abilities';
+import { CRITICAL_HEALTH, emptyPersonnel, LEADER_WAVES, MAX_MEMORIAL } from './simulation/personnel';
+import { isInfantry } from './simulation/movement';
 import { operationSector } from './content/operations';
 import { MAX_VEHICLE_TRACKS, MAX_WRECKS } from './simulation/battle-wear';
 import { AMBUSH_ARCS, supportsAmbush } from './simulation/ambush';
@@ -276,12 +278,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   // v30 preserves prepared ambush arcs and remaining opening-burst bonuses.
   // v31 preserves comfort-item requests and delivery cooldowns during lulls.
   // v32 preserves supply stock, weather exposure and poncho state, fortification health, and counter-battery windows.
+  // v33 adds service, field appointments, bonds, convalescence and the memorial.
   // v29 preserves sapper missions, enemy demolition fuses, and demolished bridges.
   // v28 preserves barbed wire and enemy cutting progress.
   // v27 preserves planted satchel charges and their remaining fuse time.
   // Older vehicles resume with their lights on and old infantry do not gain vehicle lighting.
   // Each older version loads with the features it knew.
-  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33];
   if (typeof obj.schemaVersion !== 'number' || !supportedVersions.includes(obj.schemaVersion)) {
     return { error: `Unsupported save version (found ${String(obj.schemaVersion)}).` };
   }
@@ -528,6 +531,14 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         return fail('Corrupt weapon upgrade timer.');
       }
       if (!boundedNumber(u.xp, 0, 1e6) || !boundedNumber(u.kills, 0, 1e6)) return fail('Corrupt experience.');
+      if (u.wavesServed !== undefined || u.squadLeader !== undefined) {
+        if (team !== 'friendly' || !isInfantry(u as unknown as Unit)
+          || (u.wavesServed !== undefined && (!Number.isSafeInteger(u.wavesServed) || (u.wavesServed as number) < 0))
+          || (u.squadLeader !== undefined && typeof u.squadLeader !== 'boolean')
+          || (u.squadLeader && (u.xp as number) < CONFIG.automaticSupport.unlockXp && Number(u.wavesServed ?? 0) < LEADER_WAVES)) {
+          return fail('Corrupt field service.');
+        }
+      }
       if (u.ambush !== undefined) {
         if (typeof u.ambush !== 'object' || u.ambush === null || !supportsAmbush({ team, role: role as UnitRole })) return fail('Corrupt ambush order.');
         const ambush = u.ambush as Record<string, unknown>;
@@ -1135,6 +1146,49 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   if (!Array.isArray(crossedRaw)) return fail('Corrupt crossed-soldier list.');
   const crossedUnits = readUnits(crossedRaw);
   if ('error' in crossedUnits) return { error: `Crossed soldiers: ${crossedUnits.error}` };
+  const personnel = emptyPersonnel();
+  if (obj.personnel !== undefined) {
+    if (!obj.personnel || typeof obj.personnel !== 'object') return fail('Corrupt personnel records.');
+    const { recovering, bonds, memorial } = obj.personnel as Record<string, unknown>;
+    if (!Array.isArray(recovering) || recovering.length > CONFIG.caps.friendly) return fail('Corrupt hospital list.');
+    const patients = readUnits(recovering);
+    if ('error' in patients || patients.some(u => u.team !== 'friendly' || !isInfantry(u) || u.dead || u.crossed
+      || u.health <= 0 || u.health > content.friendly[u.role as FriendlyRole].health * CRITICAL_HEALTH
+      || u.buildingPosition || u.buildingOrder || u.bridgePosition)) return fail('Corrupt hospital patient.');
+    personnel.recovering = patients;
+    const living = new Map([...units, ...crossedUnits, ...patients].filter(u => u.team === 'friendly' && isInfantry(u)
+      && !u.dead && u.health > 0).map(u => [u.id, u]));
+    if (!Array.isArray(bonds) || bonds.length > CONFIG.caps.friendly ** 2) return fail('Corrupt bond list.');
+    const pairs = new Set<string>();
+    for (const pair of bonds) {
+      if (!pair || typeof pair !== 'object') return fail('Corrupt bond.');
+      const { first, second, waves } = pair;
+      if (!Number.isSafeInteger(first) || !Number.isSafeInteger(second)) return fail('Corrupt bond.');
+      const key = `${first}:${second}`;
+      if (!living.has(first) || !living.has(second) || first >= second || pairs.has(key)
+        || !Number.isSafeInteger(waves) || waves < 1 || waves > (living.get(first)?.wavesServed ?? 0)
+        || waves > (living.get(second)?.wavesServed ?? 0)) return fail('Corrupt bond.');
+      pairs.add(key);
+      personnel.bonds.push({ first, second, waves });
+    }
+    if (!Array.isArray(memorial) || memorial.length > MAX_MEMORIAL) return fail('Corrupt memorial.');
+    const fallen = new Set<number>();
+    for (const entry of memorial) {
+      if (!entry || typeof entry !== 'object' || !entry.service) return fail('Corrupt memorial entry.');
+      const { id, role, xp, kills, wavesServed, squadLeader, service, map, wave } = entry;
+      const { healthRestored, fortificationsBuilt, grenadesThrown } = service;
+      if (!Number.isSafeInteger(id) || id < 1 || id >= nextEntityId || living.has(id) || fallen.has(id)
+        || !friendlyRoles.includes(role) || !isInfantry(entry) || typeof squadLeader !== 'boolean'
+        || !Number.isSafeInteger(map) || map < 1 || map > Number(mapNumber) || !Number.isSafeInteger(wave) || wave < 1
+        || !boundedNumber(healthRestored, 0, 1e9)
+        || ![xp, kills, wavesServed, fortificationsBuilt, grenadesThrown].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        return fail('Corrupt memorial entry.');
+      }
+      fallen.add(id);
+      personnel.memorial.push({ id, role, xp, kills, wavesServed, squadLeader, map, wave,
+        service: { healthRestored, fortificationsBuilt, grenadesThrown } });
+    }
+  }
   const occupiedSlots = new Set<string>();
   const buildingTeams = new Map<number, string>();
   for (const unit of [...units, ...crossedUnits]) {
@@ -1231,7 +1285,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   }
 
   const snap: SimSnapshot = {
-    schemaVersion: 32,
+    schemaVersion: 33,
+    personnel,
     ...(obj.runMode === 'operation' || obj.runMode === 'campaign' || obj.runMode === 'assault' ? { runMode: obj.runMode } : {}),
     season,
     ...(isCampaignCountry(obj.campaignCountry) ? { campaignCountry: obj.campaignCountry } : {}),

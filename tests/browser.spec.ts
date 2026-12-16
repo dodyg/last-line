@@ -2455,6 +2455,44 @@ test.describe('Last Line smoke', () => {
     expect((await getState(page))!.battleRecord.casualties).toBe(1);
   });
 
+  test('soldier service shows bonds, saves promotions and remembers fallen leaders', async ({ page }, testInfo) => {
+    test.setTimeout(120000);
+    await startRun(page, 7);
+    await call<void>(page, 'pause');
+    const load = async (state: Snapshot) => {
+      await page.evaluate(snapshot => localStorage.setItem('lastline/save/v1', JSON.stringify(snapshot)), state);
+      await page.reload();
+      await page.locator('#btn-continue').click();
+      await page.locator('#btn-resume').click();
+    };
+    const state = (await getState(page))!;
+    const leader = state.units[0]!, mate = state.units[1]!;
+    leader.xp = 3;
+    leader.wavesServed = mate.wavesServed = 3;
+    state.personnel!.bonds = [{ first: leader.id, second: mate.id, waves: 3 }];
+    await load(state);
+    await page.locator(`.roster-soldier[data-unit-id="${leader.id}"]`).click();
+    await page.locator('#sel-service summary').click();
+    await expect(page.locator('#service-bonds')).toContainText(soldierName(7, mate.id));
+    await page.locator('#btn-promote').click();
+    await expect(page.locator('#sel-service summary')).toContainText('Leader');
+    await page.locator('#sel-service').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('service.png') });
+    await call<void>(page, 'pause');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('lastline/save/v1')!) as Snapshot);
+    expect(saved.units[0]!.squadLeader).toBe(true);
+    saved.strikes.push({ id: saved.nextEntityId++, pos: saved.units[0]!.pos, landTick: saved.ticks + 1,
+      radius: 15, damage: 1000, suppressionAmount: 0 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await load(saved);
+    await expect.poll(async () => (await getState(page))?.personnel?.memorial.length).toBe(1);
+    await call<void>(page, 'pause');
+    await page.locator('#pause-personnel summary').click();
+    await expect(page.locator('#pause-personnel li')).toContainText(soldierName(7, leader.id));
+    await expect(page.locator('#pause-personnel li')).toContainText('Squad leader');
+    await page.screenshot({ path: testInfo.outputPath('memorial.png') });
+  });
+
   test('new game creates four friendlies and an operational HUD', async ({ page }) => {
     await startRun(page, 7);
     const state = await getState(page);

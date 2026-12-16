@@ -211,6 +211,14 @@
 
                 <p id="sel-condition" class="subtle" hidden></p>
                 <p id="sel-xp" class="subtle"></p>
+                <details id="sel-service" class="service-file" hidden>
+                  <summary></summary>
+                  <p id="service-trait"></p>
+                  <p id="service-waves"></p>
+                  <p id="service-bonds"></p>
+                  <p id="service-leadership"></p>
+                  <button id="btn-promote" class="action-button" type="button" hidden>Promote to squad leader</button>
+                </details>
                 <section id="sel-mine-queue" class="mine-queue" aria-label="Engineer mine orders" hidden>
                   <strong class="mine-queue-title"></strong>
                   <ol class="mine-queue-list"></ol>
@@ -489,7 +497,7 @@
 
           <h2>Paused</h2>
 
-          <p class="subtle">While paused you may inspect the battlefield, but orders are not accepted. The tab auto-pauses when hidden and stays paused until you resume.</p>
+          <div id="pause-personnel"></div>
 
           <div class="button-stack">
 
@@ -616,6 +624,8 @@
                 <li>Most units fire automatically while stationary; moving units hold fire except Machine Gun Trucks, which can shoot at 60% accuracy while moving and full accuracy while stopped. Mortarmen need to be stationary and have an enemy 120–1,560 pixels away, and their blasts can hit friendlies. Pinned units neither move nor fire.</li>
 
                 <li>Select a named soldier from the <strong>Squad roster</strong> to inspect health and morale. Rank badges reflect combat XP, from Private to Technical Sergeant.</li>
+                <li>Open <strong>Service</strong> on a soldier to see their personality and comrades. Three waves cleared within 128 pixels of each other form a bond. Friends steady shaken soldiers. At 3 XP or five waves, promote an infantry soldier to squad leader to help nearby recruits.</li>
+                <li>Infantry at 25% health or below when leaving a map need hospital care. They keep a squad slot and return after the next secured sector. Medical resupply can bring one back early. Pause to check the hospital and memorial.</li>
 
               </ul>
 

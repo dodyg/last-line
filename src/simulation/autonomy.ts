@@ -6,11 +6,12 @@ import type { SimState, Unit, Vec2 } from './types';
 type Calls = 'veterans' | 'everyone' | 'manual';
 
 export function actingLeader(units: readonly Unit[]): Unit | undefined {
-  const score = (u: Unit) => (u.role === 'officer' ? 1e6 : 0) + u.xp;
+  const priority = (u: Unit) => u.role === 'officer' ? 2 : u.squadLeader ? 1 : 0;
   let leader: Unit | undefined;
   for (const u of units) {
     if (u.dead || u.panicTicks || u.crossed || u.health <= 0 || u.team !== 'friendly') continue;
-    if (!leader || score(u) > score(leader) || (score(u) === score(leader) && u.id < leader.id)) leader = u;
+    if (!leader || priority(u) > priority(leader) ||
+      (priority(u) === priority(leader) && (u.xp > leader.xp || (u.xp === leader.xp && u.id < leader.id)))) leader = u;
   }
   return leader;
 }

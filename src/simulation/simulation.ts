@@ -21,6 +21,7 @@ import { equippedWeaponId, usesBackupRifle } from './loadout';
 import { ARMORY, canIssueWeapon, WEAPON_ISSUE_SECONDS } from '../content/armory';
 import { friendlyRoleCount, recruitBuild, recruitRoleCost } from './recruit-build';
 import { evaluateStance } from './posture';
+import { CRITICAL_HEALTH, emptyPersonnel, personality, promote, recordWave, removeComrade, rotateWounded } from './personnel';
 import type { RecruitBuild } from './types';
 import { generateSoldierAttributes, generateStartingAccuracySkill, soldierAttributeMultiplier, trainSoldierAttributes } from './soldiers';
 import { isTreeKind, TREE_HEALTH, treeCellPosition, treeOnShot } from './tree-damage';
@@ -190,7 +191,8 @@ export class Simulation {
     const squad = CONFIG.start.squad;
     const state: SimState = {
       season: terrain.season,
-      schemaVersion: 32,
+      schemaVersion: 33,
+      personnel: emptyPersonnel(),
       ...(terrain.campaignCountry === undefined ? {} : { campaignCountry: terrain.campaignCountry }),
       seed,
       rng: { s: seed >>> 0 },
@@ -344,6 +346,7 @@ export class Simulation {
     s.ticks = snap.ticks;
     s.nextEntityId = snap.nextEntityId;
     s.battleRecord = { ...snap.battleRecord };
+    s.personnel = structuredClone(snap.personnel ?? emptyPersonnel());
     s.units = snap.units.map(cloneUnit);
     s.animals = structuredClone(snap.animals ?? []);
     s.medicalQueue = [...(snap.medicalQueue ?? s.units.flatMap((u) => u.medicalTargetId === undefined ? [] : [u.medicalTargetId]))];
@@ -470,6 +473,7 @@ export class Simulation {
       ticks: s.ticks,
       nextEntityId: s.nextEntityId,
       battleRecord: { ...s.battleRecord },
+      personnel: structuredClone(s.personnel ?? emptyPersonnel()),
       units: s.units.map(cloneUnit),
       animals: structuredClone(s.animals ?? []),
       medicalQueue: [...(s.medicalQueue ?? [])],
@@ -980,8 +984,10 @@ export class Simulation {
     const s = this.state;
     // Only the living march on; a soldier who died of wounds on the way out is a
     // casualty of the map that was abandoned, not a reinforcement for the next.
-    const squad = s.crossedUnits.filter((unit) => !unit.dead && unit.health > 0);
+    const survivors = s.crossedUnits.filter((unit) => !unit.dead && unit.health > 0);
     const fallen = s.crossedUnits.filter((unit) => unit.dead || unit.health <= 0);
+    for (const unit of fallen) removeComrade(s, unit, true);
+    const squad = rotateWounded(s, survivors, unit => this.content.friendly[unit.role as FriendlyRole].health);
     if (fallen.length > 0) s.battleRecord.casualties += fallen.length;
     s.crossedUnits = [];
     s.units = [];
@@ -1059,7 +1065,12 @@ export class Simulation {
       endlessWavesCleared: s.scheduler.endlessWavesCleared,
       cleanStreak: s.scheduler.cleanStreak ?? 0,
     };
-    for (const unit of squad) {
+    for (const unit of [...squad, ...s.personnel!.recovering]) {
+      delete unit.roleDuty; delete unit.clearBuilding;
+      delete unit.buildingPosition; delete unit.buildingOrder; delete unit.bridgePosition;
+      delete unit.medicalTargetId; delete unit.supplyTargetId; delete unit.pendingWeaponId;
+      delete unit.gunfirePursuit; delete unit.heardGunfire; delete unit.nightContacts;
+      delete unit.ambush; delete unit.patrol;
       delete unit.comfortItem; delete unit.comfortReadyAt; delete unit.weatherExposure;
       if (unit.team === 'friendly' && unit.role === 'supply_officer') unit.supplyStock = CONFIG.supplyStock.starting;
     }
@@ -1268,8 +1279,8 @@ export class Simulation {
    * player's own placement. Terrain is generated fresh, so each slot is snapped
    * to open ground.
    */
-  private deployArrivals(squad: readonly Unit[]): void {
-    const slots = this.arrivalFormation(squad.length);
+  private deployArrivals(squad: readonly Unit[], offset = 0): void {
+    const slots = this.arrivalFormation(squad.length + offset).slice(offset);
     squad.forEach((unit, index) => {
       const slot = slots[index] ?? { x: CONFIG.field.width / 2, y: CONFIG.assembly.endY };
       const snapped = nearestOpenCell(this.state.terrain, slot, 4) ?? slot;
@@ -1279,19 +1290,8 @@ export class Simulation {
       // Back on the order of battle: the crossing flag is the opposite of "is on
       // the field", so it is cleared here and nowhere else.
       unit.crossed = false;
-      delete unit.buildingPosition;
-      delete unit.buildingOrder;
-      delete unit.bridgePosition;
-      delete unit.nightContacts;
-      delete unit.heardGunfire;
-      delete unit.gunfirePursuit;
-      delete unit.patrol;
-      delete unit.ambush;
       delete unit.dodgingStrike;
       unit.suppression = 0;
-      delete unit.medicalTargetId;
-      delete unit.supplyTargetId;
-      delete unit.pendingWeaponId;
       unit.pinned = false;
       unit.running = false; unit.movementPace = 'walk';
       unit.morale = Math.max(unit.morale, CONFIG.morale.initial);
@@ -1510,6 +1510,8 @@ export class Simulation {
         return this.commandPosture(cmd.unitIds, cmd.stance, cmd.crawling);
       case 'pace':
         return this.commandPace(cmd.unitIds, cmd.pace);
+      case 'promote':
+        return promote(this.findUnit(cmd.unitId));
       case 'specialization':
         return this.commandSpecialization(cmd.unitId, cmd.specialization);
     }
@@ -2247,6 +2249,7 @@ export class Simulation {
     }
     s.medicalQueue = s.medicalQueue?.filter((id) => id !== unitId);
     s.grenadeSupplyQueue = s.grenadeSupplyQueue?.filter((id) => id !== unitId);
+    removeComrade(s, unit, false);
     s.units = s.units.filter((u) => u.id !== unitId);
     return { ok: true };
   }
@@ -2258,7 +2261,7 @@ export class Simulation {
     if ('error' in prepared) return { ok: false, reason: prepared.error };
     const { cost } = prepared;
     if (this.state.points < cost) return { ok: false, reason: `Not enough points for a ${def.label} (${cost}).` };
-    const friendlies = this.livingFriendlies().length;
+    const friendlies = this.rosterSize;
     if (friendlies >= CONFIG.caps.friendly) return { ok: false, reason: `Squad is at capacity (${CONFIG.caps.friendly}).` };
     if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 8 || pos.x > CONFIG.field.width - 8) return { ok: false, reason: 'Deploy inside the battlefield.' };
     if (pos.y < CONFIG.deploymentZone.yMin || pos.y > CONFIG.deploymentZone.yMax) {
@@ -3380,6 +3383,11 @@ export class Simulation {
     return true;
   }
 
+  /** Patients and soldiers already across the line keep their places. */
+  get rosterSize(): number {
+    return this.livingFriendlies().length + this.crossingCount + (this.state.personnel?.recovering.length ?? 0);
+  }
+
   /** Resolve the one-time reward offered after capturing a sector. */
   claimSectorSupply(
     choice: 'points' | 'medical',
@@ -3397,7 +3405,8 @@ export class Simulation {
       return { ok: true, reward };
     }
 
-    const soldier = s.units.find((unit) =>
+    const recovering = s.personnel?.recovering ?? [];
+    const soldier = [...s.units, ...recovering].find((unit) =>
       unit.id === unitId && unit.team === 'friendly' && !unit.dead && unit.health > 0 && unit.crossed !== true,
     );
     if (soldier === undefined) return { ok: false, reason: 'Choose a living soldier on the battlefield.' };
@@ -3406,6 +3415,10 @@ export class Simulation {
     if (healed <= 0) return { ok: false, reason: 'That soldier is not wounded.' };
 
     soldier.health += healed;
+    if (recovering.includes(soldier) && soldier.health > maxHealth * CRITICAL_HEALTH) {
+      recovering.splice(recovering.indexOf(soldier), 1);
+      this.deployArrivals([soldier], this.livingFriendlies().length);
+    }
     s.sectorSupplyPending = false;
     return { ok: true, reward: healed, unitId: soldier.id };
   }
@@ -3418,7 +3431,7 @@ export class Simulation {
     if (kind === 'recruit' && role) {
       const cost = recruitRoleCost(role, friendlyRoleCount(s.units, role));
       if (s.points < cost) return { ok: false, reason: `Costs ${cost} points` };
-      const friendlies = this.livingFriendlies().length;
+      const friendlies = this.rosterSize;
       if (friendlies >= CONFIG.caps.friendly) return { ok: false, reason: 'Squad at capacity' };
       if (pos.x < 8 || pos.x > CONFIG.field.width - 8 || pos.y < CONFIG.deploymentZone.yMin || pos.y > CONFIG.deploymentZone.yMax) {
         return { ok: false, reason: 'Deploy in the southern zone' };
@@ -3579,6 +3592,7 @@ export class Simulation {
       s.points += reward;
       s.score += CONFIG.rewards.waveClearBonusScore;
       for (const unit of s.units) trainSoldierAttributes(unit);
+      recordWave(s);
       this.emit({ type: 'waveCleared', wave, reward, cleanBonus, streak: sched.cleanStreak });
       s.wavesCompleted++;
       this.replenishSupplyStock(CONFIG.supplyStock.waveClearCrates);
@@ -4325,7 +4339,8 @@ export class Simulation {
     const moving = unit.path.length > 0 || unit.running === true || sidestepping;
     const panic = (unit.panicTicks ?? 0) > 0;
     const underFire = unit.pinned || panic || unit.suppression > 0 || unit.targetId !== null;
-    const heavyPressure = unit.pinned || panic || unit.suppression >= CONFIG.suppression.recoverThreshold;
+    const heavyPressure = unit.pinned || panic || unit.suppression >= CONFIG.suppression.recoverThreshold
+      || (underFire && unit.morale < CONFIG.morale.shakenThreshold && personality(this.state.baseTerrainSeed, unit.id) === 'Cautious');
     unit.stance = evaluateStance(unit, { moving, underFire, heavyPressure });
   }
 
@@ -5622,7 +5637,10 @@ export class Simulation {
     unit.health = 0;
     unit.path = [];
     unit.targetId = null;
-    if (unit.team === 'friendly') this.state.battleRecord.casualties += 1;
+    if (unit.team === 'friendly') {
+      this.state.battleRecord.casualties += 1;
+      removeComrade(this.state, unit, true);
+    }
     else if (!escaped) this.state.battleRecord.enemyKills += 1;
     let killer: Unit | null = null;
     if (killerId !== null) {

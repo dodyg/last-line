@@ -69,6 +69,7 @@ const hud = new Hud({
   onPatrol: () => controller.togglePatrol(),
   onHeadlights: () => controller.toggleVehicleHeadlights(),
   onSpecialization: (specialization) => controller.chooseSpecialization(specialization),
+  onPromote: () => controller.promoteSelected(),
   onWeaponUpgrade: (type) => controller.purchaseWeaponUpgrade(type),
   onWeaponIssue: (weaponId) => controller.issueWeapon(weaponId),
   onCancelMode: () => controller.cancelMode(),

@@ -239,7 +239,7 @@ describe('enemy sapper teams', () => {
     const { sim, spawn, tick, arm } = fixture(); const old = sim.snapshot(); old.schemaVersion = 28;
     delete old.enemySapperTeams; delete old.enemyDemolitionCharges; delete old.destroyedBridgeKeys;
     const migrated = validateSnapshot(old); if ('error' in migrated) throw new Error(migrated.error);
-    expect(migrated.snap.schemaVersion).toBe(32); expect(migrated.snap.enemySapperTeams).toEqual([]);
+    expect(migrated.snap.schemaVersion).toBe(33); expect(migrated.snap.enemySapperTeams).toEqual([]);
     spawn({ x: 492, y: 528 }); tick(10);
     for (const change of [{ plantTicks: -1 }, { plantTicks: 121 }, { plantTicks: .5 }, { sapperId: sim.state.units.find((unit) => unit.team === 'friendly')!.id }, { escortIds: [5, 5] }, { target: { kind: 'unknown' } }, { nextPlanTick: Infinity }]) {
       const snap = sim.snapshot(); Object.assign(snap.enemySapperTeams![0]!, change);
