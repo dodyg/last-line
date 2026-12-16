@@ -1,6 +1,7 @@
 import { Wreckage } from './app/wreckage';
 import { AmbientLife, WeatherBlend } from './app/ambient-life';
 import { villageDetails } from './app/village-details';
+import { infantryAtlas, infantryGeometry, type Part as InfantryPart } from './app/infantry';
 import { UnitMotion } from './app/unit-motion';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingAtlas, finishBuildingPart } from './app/building-surface';
@@ -185,6 +186,31 @@ export class BattleRenderer3D implements RendererPort {
     this.sharedMaterials.push(this.fortificationMaterial, this.soilMaterial);
 
     this.buildGround();
+  }
+
+  private readonly infantryDetailSetters = new Set<(close: boolean) => void>();
+  private infantryDetail = false;
+
+  private infantryPart(part: InfantryPart, bent = false): THREE.BufferGeometry {
+    return this.cachedGeometry('infantry:' + part + (bent ? '-bent' : ''), () => {
+      const { geometry, setDetail } = infantryGeometry(part, bent);
+      setDetail(this.infantryDetail);
+      this.infantryDetailSetters.add(setDetail);
+      return geometry;
+    });
+  }
+
+  private uniformMaterial(color: number): THREE.MeshStandardMaterial {
+    const key = 'uniform:' + color;
+    let material = this.materialCache.get(key);
+    if (!material) {
+      // The neutral material owns the atlas for the lifetime of this cache.
+      const map = color === 0xffffff ? infantryAtlas() : this.uniformMaterial(0xffffff).map;
+      material = new THREE.MeshStandardMaterial({ color, map, roughness: .94 });
+      this.materialCache.set(key, material);
+      this.sharedMaterials.push(material);
+    }
+    return material;
   }
 
   private material(color: number, roughness = 0.9, transparent = false): THREE.MeshStandardMaterial {
@@ -469,6 +495,7 @@ export class BattleRenderer3D implements RendererPort {
     for (const material of this.sharedMaterials) { (material as THREE.MeshStandardMaterial).map?.dispose(); material.dispose(); }
     this.sharedGeometries.length = 0;
     this.geometryCache.clear();
+    this.infantryDetailSetters.clear();
     this.sharedMaterials.length = 0;
     this.materialCache.clear();
     this.basicMaterialCache.clear();
@@ -991,7 +1018,7 @@ export class BattleRenderer3D implements RendererPort {
     root.userData.weaponId = equippedWeaponId(unit, getContent());
     const isVehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
     const color = unit.tankCrew ? 0x66655a : new THREE.Color(unit.team === 'friendly' ? this.prefs.friendlyColor : this.prefs.enemyColor).getHex();
-    const bodyMat = this.material(isVehicle ? 0x626953 : color);
+    const bodyMat = isVehicle ? this.material(0x626953) : this.uniformMaterial(color);
     if (isVehicle) {
       // Models face local -Z, the same axis used by infantry and path headings.
       const hull = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.55, .36, unit.role === 'vehicle' ? .9 : unit.role === 'troop_transport' ? 1.45 : 1.05)), bodyMat); hull.userData.joint = 'chassis'; hull.position.y = .23; hull.castShadow = true; hull.userData.aimTarget = true; root.add(hull);
@@ -1082,28 +1109,59 @@ export class BattleRenderer3D implements RendererPort {
     const stance = unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing';
     const prone = stance === 'prone';
     const crouch = stance === 'crouching' ? .75 : stance === 'prone' ? .42 : 1;
-    const torso = new THREE.Mesh(this.modelGeometry(new THREE.CapsuleGeometry(.105, .24 * crouch, 3, 5)), bodyMat); torso.position.y = .39 * crouch; torso.castShadow = true; torso.userData.aimTarget = true; root.add(torso);
-    torso.scale.x = 1.3; torso.userData.joint = 'torso';
-    const head = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.095, 7, 5)), this.material(unit.team === 'friendly' ? 0xb79c73 : 0xb28f70)); head.userData.joint = 'head'; head.position.set(0, .63 * crouch, -.025); root.add(head);
-    if (prone) { torso.rotation.x = Math.PI / 2; torso.scale.y = 1.5; torso.position.set(0, .13, .02); head.position.set(0, .14, -.22); }
+    const torso = new THREE.Mesh(this.infantryPart('jacket'), bodyMat);
+    torso.position.set(0, .39 * crouch, 0);
+    torso.castShadow = true;
+    torso.userData.aimTarget = true;
+    torso.userData.joint = 'torso';
+    if (prone) {
+      torso.rotation.x = -Math.PI / 2;
+      torso.scale.y = 1.25;
+      torso.position.set(0, .13, .02);
+    } else if (stance === 'crouching') {
+      torso.rotation.x = -.28;
+      torso.position.z = -.02;
+    }
+    const head = new THREE.Mesh(this.infantryPart('face'),
+      this.uniformMaterial(unit.team === 'friendly' ? 0xcbab84 : 0xbc977b));
+    head.userData.joint = 'head';
+    head.position.set(0, .63 * crouch, stance === 'crouching' ? -.078 : -.025);
+    if (prone) head.position.set(0, .14, -.22);
+    root.add(torso, head);
     const officer = unit.role === 'officer' || unit.role === 'field_officer' || unit.role === 'supply_officer';
     if (!unit.tankCrew && !officer && unit.role !== 'infiltrator') {
       // A broad rim keeps the team tint visible from the overhead camera.
-      const helmet = new THREE.Mesh(this.cachedGeometry('helmet', () => new THREE.LatheGeometry([
-        new THREE.Vector2(0, 0), new THREE.Vector2(.145, 0), new THREE.Vector2(.14, .02),
-        new THREE.Vector2(.115, .025), new THREE.Vector2(.089, .09), new THREE.Vector2(0, .105),
-      ], 8)), unit.role === 'medic' ? this.material(0xe5e1c9) : bodyMat);
+      const helmet = new THREE.Mesh(this.infantryPart('helmet'),
+        unit.role === 'medic' ? this.uniformMaterial(0xe5e1c9) : bodyMat);
       helmet.name = 'helmet'; helmet.userData.joint = 'helmet';
       helmet.position.copy(head.position); helmet.position.y += .018;
       if (unit.role === 'sniper' || unit.role === 'sharpshooter') helmet.scale.set(1.18, .72, 1.18);
       root.add(helmet);
     }
-    const limb = this.modelGeometry(new THREE.CapsuleGeometry(.035, .16 * crouch, 2, 4));
+    const bent = stance === 'crouching';
+    const trousers = this.infantryPart('trousers', bent);
+    const sleeve = this.infantryPart('sleeve');
     for (const side of [-1, 1]) {
-      const leg = new THREE.Mesh(limb, this.material(0x3d4338)); leg.position.set(side * .065, .16 * crouch, .02); leg.userData.strideSide = side; leg.userData.joint = 'leg:' + side; root.add(leg);
-      const arm = new THREE.Mesh(limb, bodyMat); arm.userData.armSide = side; arm.userData.joint = 'arm:' + side; arm.scale.set(1.48, 1, 1.35);
-      arm.position.set(side * .145, .42 * crouch, -.105); arm.rotation.x = .65; root.add(arm);
-      if (prone) { leg.rotation.x = Math.PI / 2; leg.position.set(side * .065, .07, .29); arm.rotation.x = Math.PI / 2; arm.position.set(side * .145, .12, -.2); }
+      const leg = new THREE.Mesh(trousers, this.uniformMaterial(0xffffff));
+      leg.position.set(side * .058, .16 * crouch, bent ? .038 : .012);
+      leg.scale.y = crouch;
+      leg.userData.strideSide = side;
+      leg.userData.joint = 'leg:' + side;
+      const arm = new THREE.Mesh(sleeve, bodyMat);
+      arm.userData.armSide = side;
+      arm.userData.joint = 'arm:' + side;
+      arm.position.set(side * .094, .42 * crouch, bent ? -.137 : -.088);
+      arm.rotation.set(1.09, side * .36, 0, 'YXZ');
+      if (prone) {
+        leg.rotation.x = -Math.PI / 2;
+        leg.scale.y = 1;
+        leg.position.set(side * .065, .082, .29);
+        arm.rotation.x = Math.PI / 2;
+        arm.position.set(side * .14, .071, -.214);
+        arm.scale.y = 1.15;
+        arm.rotation.y = side * .25;
+      }
+      root.add(leg, arm);
     }
     const bazooka = (unit.team === 'friendly' && unit.role === 'at' && !root.userData.backupRifle) || unit.role === 'at_infantry';
     const weaponId = equippedWeaponId(unit, getContent());
@@ -1156,7 +1214,7 @@ export class BattleRenderer3D implements RendererPort {
     if (unit.tankCrew) {
       weapon.userData.weaponId = 'crew_pistol';
       const cap = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.105, .115, .045, 7)), this.material(0x242c29));
-      cap.name = 'tank-crew-cap'; cap.position.set(0, prone ? .22 : .72 * crouch, prone ? -.22 : 0); root.add(cap);
+      cap.name = 'tank-crew-cap'; cap.userData.joint = 'helmet'; cap.position.copy(head.position); cap.position.y += .075; root.add(cap);
     }
     if (bazooka) {
       weapon.userData.weaponId = 'at';
@@ -1189,7 +1247,7 @@ export class BattleRenderer3D implements RendererPort {
     }
     if (officer) {
       const cap = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.145, .12, .065, 8)), this.material(0x423d30));
-      cap.name = 'officer-cap'; cap.scale.z = 1.2;
+      cap.name = 'officer-cap'; cap.userData.joint = 'helmet'; cap.scale.z = 1.2;
       cap.position.copy(head.position); cap.position.y += .078; cap.position.z -= .03; root.add(cap);
     }
     if (unit.role === 'supply_officer') {
@@ -1208,7 +1266,7 @@ export class BattleRenderer3D implements RendererPort {
     }
     if (unit.role === 'infiltrator') {
       const hood = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.12,7,5)), this.material(0x555b36));
-      hood.name = 'infiltrator-camouflage'; hood.scale.set(1,.7,1); hood.position.copy(head.position); hood.position.y += .05; root.add(hood);
+      hood.name = 'infiltrator-camouflage'; hood.userData.joint = 'helmet'; hood.scale.set(1,.7,1); hood.position.copy(head.position); hood.position.y += .05; root.add(hood);
     }
     if (crewTuning(unit)) {
       const mount = new THREE.Group(); mount.name = 'crew-mount';
@@ -1251,6 +1309,11 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   private updateUnits(state: SimState, alpha: number, selection: readonly number[], dt: number): void {
+    const detail = this.camera.zoom > 1.15 && this.prefs.graphics !== 'low';
+    if (this.infantryDetail !== detail) {
+      this.infantryDetail = detail;
+      for (const setDetail of this.infantryDetailSetters) setDetail(detail);
+    }
     const unitsById = new Map(state.units.map((unit) => [unit.id, unit]));
     const night = dayNightAtTick(state.ticks, state.dayNightStartTick).night;
     const infantry = state.bunkers.length > 0 || state.mortarPits.length > 0
@@ -1340,7 +1403,7 @@ export class BattleRenderer3D implements RendererPort {
       let pose = this.motion.get(root);
       if (!pose) { pose = new UnitMotion(root); this.motion.set(root, pose); }
       pose.update(root, unit, vehicle, Math.hypot(movedX, movedY) > .001, this.effectTime, dt,
-        this.camera.zoom > 1.15 && this.prefs.graphics !== 'low', this.prefs.reducedMotion);
+        this.infantryDetail, this.prefs.reducedMotion);
       const weapon = root.getObjectByName('vehicle-weapon') ?? root.getObjectByName('infantry-weapon');
       // Slide recoil along the barrel so it never replaces the aiming pitch.
       if (weapon) weapon.position.z = -(weapon.userData.weaponLength as number) / 2 + (unit.burstRemaining > 0 ? (1 + Math.sin(this.effectTime * 60)) * .008 : 0);
@@ -2455,6 +2518,7 @@ export class BattleRenderer3D implements RendererPort {
     for (const material of this.sharedMaterials) { const map = (material as THREE.MeshStandardMaterial).map; map?.dispose(); material.dispose(); }
     this.sharedGeometries.length = 0; this.sharedMaterials.length = 0;
     this.geometryCache.clear();
+    this.infantryDetailSetters.clear();
     this.basicMaterialCache.clear();
     this.materialCache.clear();
     this.renderer.dispose();

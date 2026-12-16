@@ -137,6 +137,34 @@ describe('battlefield detail', () => {
     } finally { renderer.destroy(); }
   });
 
+  it('shares the uniform atlas and switches detail without rebuilding soldiers', () => {
+    const sim = new Simulation(99);
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      const frame = () => renderer.frame(sim.state, 1, null, [], 0);
+      frame();
+      const helmet = renderer.scene.getObjectByName('helmet') as THREE.Mesh;
+      const joint = (id: string) => helmet.parent!.children.find(node => node.userData.joint === id) as THREE.Mesh;
+      const atlas = (mesh: THREE.Mesh) => (mesh.material as THREE.MeshStandardMaterial).map;
+      expect(atlas(helmet)).toBeInstanceOf(THREE.DataTexture);
+      expect(atlas(joint('head'))).toBe(atlas(helmet));
+      expect(atlas(joint('leg:1'))).toBe(atlas(helmet));
+      expect(joint('arm:1').geometry).toBe(joint('arm:-1').geometry);
+      const triangles = () => helmet.parent!.children.reduce((sum, child) =>
+        sum + (child.userData.joint ? (child as THREE.Mesh).geometry.drawRange.count / 3 : 0), 0);
+      const far = triangles();
+      expect(far).toBeLessThanOrEqual(366); // Original capsules, sphere and helmet.
+      renderer.setZoom(3);
+      frame();
+      expect(renderer.scene.getObjectByName('helmet')).toBe(helmet);
+      expect(triangles()).toBeGreaterThan(far);
+      expect(triangles()).toBeLessThanOrEqual(366);
+      renderer.setZoom(1);
+      frame();
+      expect(triangles()).toBe(far);
+    } finally { renderer.destroy(); }
+  });
+
   it('keeps the helmet over the prone head and clears the model when zooming', () => {
     const canvas = document.createElement('canvas'), host = document.createElement('div');
     host.append(canvas);
@@ -575,7 +603,7 @@ describe('tracer frame animation', () => {
       const torso = root.children.find((child) => child.userData.aimTarget) as THREE.Mesh;
       expect((torso.material as THREE.MeshStandardMaterial).color.getHex()).toBe(0x66655a);
       expect(root.children.find((child) => child.userData.healthIndicator)!.visible).toBe(false);
-      const head = root.children.find((child) => child instanceof THREE.Mesh && child.geometry instanceof THREE.SphereGeometry && !child.userData.unitId) as THREE.Mesh;
+      const head = root.children.find((child) => child.userData.joint === 'head') as THREE.Mesh;
       expect(Math.abs(cap.position.y - head.position.y)).toBeLessThan(.12);
     } finally { renderer.destroy(); }
   });

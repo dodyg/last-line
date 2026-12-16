@@ -20,6 +20,7 @@ export class UnitMotion {
   private lastZ = 0;
 
   constructor(root: THREE.Group, previous?: UnitMotion) {
+    this.travel = previous?.travel ?? 0;
     for (const node of root.children) {
       if (!node.userData.joint) continue;
       const old = previous?.joints.find(j => j.node.userData.joint === node.userData.joint);
@@ -54,11 +55,15 @@ export class UnitMotion {
     const tired = (unit.stamina ?? 1) < .25;
     const wounded = unit.health < 40;
     const active = moving && !reduced && !unit.pinned && unit.path.length > 0;
-    const phase = this.travel * (running ? 5.8 : 8) + unit.id;
-    const swing = active ? Math.sin(phase) * (running ? .86 : .34) : 0;
+    const crouched = root.userData.stance === 'crouching';
+    const phase = this.travel * (prone ? 12 : running ? 5.8 : 8) + unit.id;
+    const swing = active ? Math.sin(phase) * (prone || crouched ? .27 : running ? .76 : .35) : 0;
+    const step = active ? Math.cos(phase) : 0;
     const close = detail && !reduced && !prone;
     const breath = close ? Math.sin(time * (tired ? 4 : 2.4) + unit.id) * (tired ? .023 : .009) : 0;
-    const lift = close ? breath + Math.abs(swing) * .04 - (wounded || tired ? .045 : 0) : 0;
+    const lift = close ? breath + Math.abs(swing) * .035 - (wounded || tired ? .03 : 0) : 0;
+    const glance = close && !active && unit.targetId == null && !unit.pinned
+      ? Math.sin(time * 1.1 + unit.id) * .15 : 0;
     for (const joint of this.joints) {
       const { node, rest, pitch } = joint;
       node.position.copy(rest);
@@ -66,14 +71,25 @@ export class UnitMotion {
       const side = node.userData.strideSide;
       if (side) {
         const angle = side * swing * (wounded && side < 0 ? .5 : 1);
-        node.rotation.x += prone ? angle * .18 : angle;
-        node.position.z -= angle * .13;
-        node.position.y += Math.max(0, Math.cos(phase) * side) * Math.abs(angle) * .11;
+        if (prone) {
+          node.position.z -= angle * .24;
+          node.rotation.y = side * (.12 + Math.max(0, angle) * .85);
+        } else {
+          node.rotation.x += angle;
+          node.position.z -= angle * (crouched ? .08 : .13);
+          node.position.y += Math.max(0, step * side) * (running ? .052 : .025);
+        }
       } else {
         node.position.y += lift;
-        if (node.userData.armSide) node.rotation.x -= swing * node.userData.armSide * .3;
-        else if (node.userData.joint === 'torso') node.rotation.x -= close ? (active && running ? .16 : wounded ? .12 : 0) : 0;
-        else node.position.x += close ? .018 * Math.sin(time * 1.1 + unit.id) : 0;
+        if (node.userData.armSide) {
+          const reach = swing * node.userData.armSide;
+          node.position.z += reach * (prone ? .26 : .05);
+          node.rotation.x -= reach * (prone ? .22 : .14);
+        } else if (node.userData.joint === 'torso') node.rotation.x -= close ? (active && running ? .16 : wounded ? .12 : 0) : 0;
+        else {
+          node.rotation.y = glance;
+          node.position.x -= glance * .05;
+        }
       }
       if (blend < 1 && joint.from) {
         node.position.lerp(joint.from, 1 - blend);
