@@ -3,7 +3,8 @@ import { MAX_VEHICLE_TRACKS, type VehicleTrack } from '../../simulation/battle-w
 import { MAX_GROUND_IMPACTS, type GroundImpact, type Vec2 } from '../../simulation/types';
 import { GROUND_IMPACT_LOOK } from './ground-impacts';
 import { deriveRng, rngRange } from '../../simulation/rng';
-import { simulationToWorld, WORLD_UNITS_PER_PIXEL } from './coordinates';
+import { simulationToWorld, WORLD_UNITS_PER_PIXEL, type FieldBounds } from './coordinates';
+import { CONFIG } from '../../content/config';
 
 export const DETAILED_IMPACTS = 12;
 const spokes = 16, verticesPerScar = 1 + spokes * 3;
@@ -24,7 +25,7 @@ export class ScarGeometry extends THREE.BufferGeometry {
   }
 
   sync(marks: readonly GroundImpact[], seed: number, height: (x: number, y: number) => number,
-    land: (x: number, y: number) => boolean): void {
+    land: (x: number, y: number) => boolean, field: FieldBounds = CONFIG.field): void {
     const live = new Set(marks.map(mark => mark.id));
     for (const [id, slot] of this.slots) if (!live.has(id)) {
       this.slots.delete(id); this.free.push(slot);
@@ -45,7 +46,7 @@ export class ScarGeometry extends THREE.BufferGeometry {
         const radius = GROUND_IMPACT_LOOK[mark.kind].radius;
         const point = (i: number, dx: number, dy: number, lift: number, shade: number, alpha: number) => {
           const x = mark.pos.x + dx, y = mark.pos.y + dy, valid = land(x, y);
-          this.points.setXYZ(start + i, ...simulationToWorld(x, y, valid ? height(x, y) + lift : 0));
+          this.points.setXYZ(start + i, ...simulationToWorld(x, y, valid ? height(x, y) + lift : 0, field));
           this.shades.setXYZW(start + i, shade, shade * .75, shade * .52, valid ? alpha : -1);
         };
         point(0, 0, 0, .018, .043, .76);

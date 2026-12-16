@@ -1,4 +1,5 @@
 import type { VehicleTrack, Wreck } from './battle-wear';
+import type { BattlefieldSizeId } from '../content/map-sizes';
 /** Shared simulation types. Plain data only - JSON-serializable except terrain, which is regenerated from the seed. */
 
 export interface Vec2 {
@@ -692,6 +693,8 @@ export interface Animal {
 }
 
 export interface SimSnapshot {
+  /** Per-sector battlefield footprint; older saves were always small. */
+  battlefieldSize?: BattlefieldSizeId;
   runMode?: import('../content/operations').RunMode;
   /** Fixed for this map; missing on saves written before seasons were introduced. */
   season?: Season;
@@ -794,6 +797,8 @@ export interface SimSnapshot {
 }
 
 export interface SimState {
+  /** Per-sector battlefield footprint that produced `terrain`. */
+  battlefieldSize: BattlefieldSizeId;
   runMode?: import('../content/operations').RunMode;
   season?: Season;
   campaignCountry?: CampaignCountry;

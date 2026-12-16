@@ -20,6 +20,7 @@ import { UnitBatches } from './app/unit-batches';
 import { AdaptiveResolution } from './app/adaptive-resolution';
 import { operationSector, operationTarget, OPERATION_RADIUS } from '../content/operations';
 import { CONFIG } from '../content/config';
+import { battlefieldMetrics } from '../content/map-sizes';
 import { getContent, unitDef } from '../content/validate';
 import { equippedWeaponId, usesBackupRifle } from '../simulation/loadout';
 import { isFoliageKind, isRiverAt, TERRAIN_KIND, type TerrainData } from '../simulation/terrain';
@@ -155,6 +156,8 @@ export class BattleRenderer3D implements RendererPort {
   private groundMesh: THREE.Mesh | null = null;
   private headlightBeamMaterial: THREE.MeshBasicMaterial | null = null;
   private viewportHeight: number;
+  private viewportWidth: number;
+  private readonly fieldBounds = { width: CONFIG.field.width, height: CONFIG.field.height };
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
@@ -171,8 +174,9 @@ export class BattleRenderer3D implements RendererPort {
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(width, height, false);
     this.renderer.setClearColor(0x20251b, 1);
-    this.camera = createBattleCamera(width, height);
+    this.camera = createBattleCamera(width, height, this.fieldBounds);
     this.viewportHeight = height;
+    this.viewportWidth = width;
     this.positionCamera();
     this.sizeFieldMarkers();
     this.scene.background = new THREE.Color(0x20251b);
@@ -255,7 +259,7 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   centerOn(pos: Vec2, amount: number): void {
-    const [x, , z] = simulationToWorld(pos.x, pos.y);
+    const [x, , z] = simulationToWorld(pos.x, pos.y, 0, this.fieldBounds);
     this.cameraPanX = THREE.MathUtils.lerp(this.cameraPanX, x, amount);
     this.cameraPanZ = THREE.MathUtils.lerp(this.cameraPanZ, z, amount);
     this.clampCameraPan();
@@ -314,6 +318,7 @@ export class BattleRenderer3D implements RendererPort {
         this.fieldMaterial.needsUpdate = true;
       }
     }
+    const field = data?.terrain ? { width: data.terrain.cols * data.terrain.cell, height: data.terrain.rows * data.terrain.cell } : this.fieldBounds;
     const mesh = new THREE.Mesh(this.geometry(heightfieldGeometry(data?.terrain)), this.fieldMaterial);
     mesh.name = 'battlefield-ground';
     this.fieldMaterial.vertexColors = true;
@@ -322,7 +327,7 @@ export class BattleRenderer3D implements RendererPort {
     mesh.receiveShadow = true;
     this.groundMesh = mesh;
     this.terrainGroup.add(mesh);
-    const border = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[0, 0], [CONFIG.field.width, 0], [CONFIG.field.width, CONFIG.field.height], [0, CONFIG.field.height]].map(([x, y]) => new THREE.Vector3(...this.groundWorld(x!, y!, .008)))), new THREE.LineBasicMaterial({ color: 0xb4a57a }));
+    const border = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[0, 0], [field.width, 0], [field.width, field.height], [0, field.height]].map(([x, y]) => new THREE.Vector3(...this.groundWorld(x!, y!, .008)))), new THREE.LineBasicMaterial({ color: 0xb4a57a }));
     this.terrainGroup.add(border);
   }
 
@@ -331,11 +336,11 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   private groundWorld(x: number, y: number, offset = 0): [number, number, number] {
-    return simulationToWorld(x, y, this.groundHeight(x, y) + offset);
+    return simulationToWorld(x, y, this.groundHeight(x, y) + offset, this.fieldBounds);
   }
 
   private placeOnGround(object: THREE.Object3D, x: number, offset: number, z: number): void {
-    object.position.set(x, this.groundHeight(x / WORLD_UNITS_PER_PIXEL + CONFIG.field.width / 2, z / WORLD_UNITS_PER_PIXEL + CONFIG.field.height / 2) + offset, z);
+    object.position.set(x, this.groundHeight(x / WORLD_UNITS_PER_PIXEL + this.fieldBounds.width / 2, z / WORLD_UNITS_PER_PIXEL + this.fieldBounds.height / 2) + offset, z);
   }
 
   get canvas(): HTMLCanvasElement { return this.renderer.domElement; }
@@ -345,10 +350,11 @@ export class BattleRenderer3D implements RendererPort {
     const zoom = this.camera.zoom;
     this.applyResolution();
     this.renderer.setSize(width, height, false);
-    this.camera = createBattleCamera(width, height);
+    this.camera = createBattleCamera(width, height, this.fieldBounds);
     this.camera.zoom = zoom;
     this.camera.updateProjectionMatrix();
     this.viewportHeight = height;
+    this.viewportWidth = width;
     this.sizeFieldMarkers();
   }
 
@@ -398,8 +404,8 @@ export class BattleRenderer3D implements RendererPort {
     // Leave a small pan allowance at full-field zoom, too; Ctrl-drag should
     // never silently turn into selection just because the camera is zoomed out.
     const allowance = Math.max(.25, 1 - 1 / zoom);
-    const maxX = CONFIG.field.width * WORLD_UNITS_PER_PIXEL * allowance / 2;
-    const maxZ = CONFIG.field.height * WORLD_UNITS_PER_PIXEL * allowance / 2;
+    const maxX = this.fieldBounds.width * WORLD_UNITS_PER_PIXEL * allowance / 2;
+    const maxZ = this.fieldBounds.height * WORLD_UNITS_PER_PIXEL * allowance / 2;
     this.cameraPanX = THREE.MathUtils.clamp(this.cameraPanX, -maxX, maxX);
     this.cameraPanZ = THREE.MathUtils.clamp(this.cameraPanZ, -maxZ, maxZ);
   }
@@ -407,7 +413,7 @@ export class BattleRenderer3D implements RendererPort {
   /** Simulation pixels to viewport CSS pixels, including the camera's visible shake. */
   simulationToClient(pos: Vec2, height = 0): { x: number; y: number } | null {
     const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0 || !insideField(pos.x, pos.y)) return null;
+    if (rect.width <= 0 || rect.height <= 0 || !insideField(pos.x, pos.y, this.fieldBounds)) return null;
     const [x, y, z] = this.groundWorld(pos.x, pos.y, height);
     const point = new THREE.Vector3(x, y, z).project(this.camera);
     return { x: rect.left + (point.x + 1) * rect.width / 2, y: rect.top + (1 - point.y) * rect.height / 2 };
@@ -422,9 +428,9 @@ export class BattleRenderer3D implements RendererPort {
     const surfaceHit = this.groundMesh ? this.hitRaycaster.intersectObject(this.groundMesh, false)[0]?.point : undefined;
     const hit = surfaceHit ?? this.hitRaycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     if (hit === null) return null;
-    const sim = { x: hit.x / WORLD_UNITS_PER_PIXEL + CONFIG.field.width / 2, y: hit.z / WORLD_UNITS_PER_PIXEL + CONFIG.field.height / 2 };
-    if (insideField(sim.x, sim.y)) return sim;
-    return clampToField ? { x: Math.max(0, Math.min(CONFIG.field.width - .001, sim.x)), y: Math.max(0, Math.min(CONFIG.field.height - .001, sim.y)) } : null;
+    const sim = { x: hit.x / WORLD_UNITS_PER_PIXEL + this.fieldBounds.width / 2, y: hit.z / WORLD_UNITS_PER_PIXEL + this.fieldBounds.height / 2 };
+    if (insideField(sim.x, sim.y, this.fieldBounds)) return sim;
+    return clampToField ? { x: Math.max(0, Math.min(this.fieldBounds.width - .001, sim.x)), y: Math.max(0, Math.min(this.fieldBounds.height - .001, sim.y)) } : null;
   }
 
   /** Returns a renderer-only friendly-unit proxy hit; it never changes eligibility. */
@@ -471,6 +477,18 @@ export class BattleRenderer3D implements RendererPort {
     this.wetRoads = null;
     this.fadedMaterials.clear(); this.wearIds = null; this.oldScars = null;
     this.season = state.season ?? data.season ?? 'summer';
+    const terrainWidth = state.terrain.cols * state.terrain.cell, terrainHeight = state.terrain.rows * state.terrain.cell;
+    if (this.fieldBounds.width !== terrainWidth || this.fieldBounds.height !== terrainHeight) {
+      this.fieldBounds.width = terrainWidth;
+      this.fieldBounds.height = terrainHeight;
+      this.camera = createBattleCamera(this.viewportWidth, this.viewportHeight, this.fieldBounds);
+      this.camera.zoom = 1;
+      this.camera.updateProjectionMatrix();
+      this.cameraPanX = 0; this.cameraPanZ = 0;
+      this.positionCamera();
+      this.sizeFieldMarkers();
+      this.lighting.setFieldExtent(terrainWidth, terrainHeight);
+    }
     this.firingAims.clear();
     this.pendingTracers.length = 0;
     this.terrain = state.terrain;
@@ -1436,7 +1454,7 @@ export class BattleRenderer3D implements RendererPort {
         this.aimWeaponAt(root, targetPoint, true);
       } else {
         const contact = night && unit.path.length === 0 ? latestNightContact(unit, state.ticks) : undefined;
-        if (contact) this.aimWeaponAt(root, new THREE.Vector3(...simulationToWorld(contact.pos.x, contact.pos.y, contact.height * WORLD_UNITS_PER_PIXEL)));
+        if (contact) this.aimWeaponAt(root, new THREE.Vector3(...simulationToWorld(contact.pos.x, contact.pos.y, contact.height * WORLD_UNITS_PER_PIXEL, this.fieldBounds)));
         else {
           if (!root.userData.turretDisabled) { turret?.rotation.set(0, 0, 0); weaponPivot?.rotation.set(0, 0, 0); }
           if (!root.userData.machineGunDisabled) root.getObjectByName('machine-gun-aim')?.rotation.set(0, 0, 0);
@@ -1468,8 +1486,8 @@ export class BattleRenderer3D implements RendererPort {
           const dx = flat[i * 3]!, dz = flat[i * 3 + 2]!;
           if (raised) positions.setXYZ(i, dx, .03, dz);
           else {
-            const sx = (center.x + dx) / WORLD_UNITS_PER_PIXEL + CONFIG.field.width / 2;
-            const sy = (center.z + dz) / WORLD_UNITS_PER_PIXEL + CONFIG.field.height / 2;
+            const sx = (center.x + dx) / WORLD_UNITS_PER_PIXEL + this.fieldBounds.width / 2;
+            const sy = (center.z + dz) / WORLD_UNITS_PER_PIXEL + this.fieldBounds.height / 2;
             const local = new THREE.Vector3(center.x + dx, this.groundHeight(sx, sy) + .055, center.z + dz).applyMatrix4(inverse);
             positions.setXYZ(i, local.x, local.y, local.z);
           }
@@ -1558,8 +1576,9 @@ export class BattleRenderer3D implements RendererPort {
       ring.name = 'operation-capture-zone';
       this.zoneGroup.add(ring);
     }
+    const metrics = battlefieldMetrics(state.terrain);
     const zones: Array<{ x: number; y: number; w: number; h: number; c: number }> = [
-      { x: CONFIG.field.width / 2, y: CONFIG.deploymentZone.yMax, w: CONFIG.field.width, h: CONFIG.deploymentZone.yMax - CONFIG.deploymentZone.yMin, c: 0x566948 },
+      { x: metrics.width / 2, y: metrics.deploymentZone.yMax, w: metrics.width, h: metrics.deploymentZone.yMax - metrics.deploymentZone.yMin, c: 0x566948 },
     ];
     for (const zone of zones) {
       const [x, , z] = this.groundWorld(zone.x, zone.y);
@@ -1570,8 +1589,8 @@ export class BattleRenderer3D implements RendererPort {
       line.position.x += x; line.position.z += z;
       this.zoneGroup.add(line);
     }
-    const lineY = this.groundWorld(CONFIG.lineY, 0, .022);
-    const band = new THREE.Mesh(new THREE.PlaneGeometry(CONFIG.field.width * WORLD_UNITS_PER_PIXEL, .03), this.material(0xd0a75b, .8, true)); band.rotation.x = -Math.PI / 2; band.position.set(0, .022, lineY[2]); this.zoneGroup.add(band);
+    const lineY = this.groundWorld(metrics.lineY, 0, .022);
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(metrics.width * WORLD_UNITS_PER_PIXEL, .03), this.material(0xd0a75b, .8, true)); band.rotation.x = -Math.PI / 2; band.position.set(0, .022, lineY[2]); this.zoneGroup.add(band);
     if (state.scheduler.phase === 'crossing' || state.scheduler.phase === 'advance') {
       const north = new THREE.Mesh(new THREE.PlaneGeometry(40, .08), this.material(0xd9d4ab, .7, true)); north.rotation.x = -Math.PI / 2; north.position.set(0, .024, -14.1); this.zoneGroup.add(north);
     }
@@ -1843,7 +1862,7 @@ export class BattleRenderer3D implements RendererPort {
   /** Always deform from the original pose so overlapping marks and reloads agree. */
   private wearPropInstances(marks: readonly GroundImpact[]): void {
     const hits = marks.map(mark => {
-      const [x, , z] = simulationToWorld(mark.pos.x, mark.pos.y);
+      const [x, , z] = simulationToWorld(mark.pos.x, mark.pos.y, 0, this.fieldBounds);
       return { x, z, radius: GROUND_IMPACT_LOOK[mark.kind].radius * WORLD_UNITS_PER_PIXEL * 1.45 };
     });
     const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), color = new THREE.Color();
@@ -1888,7 +1907,7 @@ export class BattleRenderer3D implements RendererPort {
     this.wearIds = history.map(mark => mark.id);
     this.wearPropInstances(history);
     const onLand = (px: number, py: number) => {
-      if (!insideField(px, py)) return false;
+      if (!insideField(px, py, this.fieldBounds)) return false;
       const terrain = state.terrain, index = Math.floor(py / terrain.cell) * terrain.cols + Math.floor(px / terrain.cell);
       return terrain.kinds?.[index] !== TERRAIN_KIND.river && (!this.terrainZones || !isRiverAt(this.terrainZones, state.seed, px, py)) && !terrain.bridges?.some((bridge) => bridgeContains(bridge, { x: px, y: py }));
     };
@@ -1908,7 +1927,7 @@ export class BattleRenderer3D implements RendererPort {
     }
     if (this.oldScars) {
       this.oldScars.visible = split > 0;
-      this.oldScars.geometry.sync(history.slice(0, split), state.seed, (x, y) => this.groundHeight(x, y), onLand);
+      this.oldScars.geometry.sync(history.slice(0, split), state.seed, (x, y) => this.groundHeight(x, y), onLand, this.fieldBounds);
     }
     const marks = history.slice(split), live = new Set(marks.map((mark) => mark.id));
     for (const [id, view] of this.groundImpactViews) if (!live.has(id)) {
@@ -2439,11 +2458,11 @@ export class BattleRenderer3D implements RendererPort {
     this.groundLights.begin(budget);
     for (const flare of state.flares) {
       if ((flare.pendingTicksRemaining ?? 0) > 0) continue;
-      const [x, , z] = simulationToWorld(flare.pos.x, flare.pos.y);
+      const [x, , z] = simulationToWorld(flare.pos.x, flare.pos.y, 0, this.fieldBounds);
       this.groundLights.add(x, z, flare.radius * WORLD_UNITS_PER_PIXEL, -(.08 + .7 * sky.darkness));
     }
     for (const fire of state.campfires) {
-      const [x, , z] = simulationToWorld(fire.pos.x, fire.pos.y);
+      const [x, , z] = simulationToWorld(fire.pos.x, fire.pos.y, 0, this.fieldBounds);
       this.groundLights.add(x, z, fire.radius * WORLD_UNITS_PER_PIXEL, .12 + .5 * sky.darkness);
     }
     this.groundLights.animate(dt, particles);
@@ -2497,7 +2516,7 @@ export class BattleRenderer3D implements RendererPort {
   shake(magnitude: number, duration: number, origin?: Vec2): void {
     if (this.prefs.reducedMotion || !this.prefs.screenShake || this.cleanView) return;
     if (origin) {
-      const [x, , z] = simulationToWorld(origin.x, origin.y);
+      const [x, , z] = simulationToWorld(origin.x, origin.y, 0, this.fieldBounds);
       const distance = Math.hypot(x - this.cameraPanX, z - this.cameraPanZ) * this.camera.zoom;
       magnitude *= 1 / (1 + distance * distance / 180);
     }

@@ -2,7 +2,7 @@ import type { TerrainData } from '../../simulation/terrain';
 import { distanceToRoad, isRiverAt, isFoliageKind, TERRAIN_KIND } from '../../simulation/terrain';
 import { nearestRoadPoint } from '../../simulation/landscape-details';
 import { deriveRng, rngRange } from '../../simulation/rng';
-import { CONFIG } from '../../content/config';
+import { fieldHeight, fieldWidth } from '../../content/map-sizes';
 import { seasonPalette } from './season-palette';
 import { fenceSegments } from './fences';
 
@@ -78,9 +78,10 @@ export function drawGroundTransitions(ctx: CanvasRenderingContext2D, data: Terra
 export function drawMeadows(ctx: CanvasRenderingContext2D, data: TerrainData): void {
   const rng = deriveRng(data.seed, 0x4d454144);
   const winter = data.season === 'winter';
+  const width = fieldWidth(data.terrain), height = fieldHeight(data.terrain);
   ctx.save(); ctx.filter = 'blur(3px)';
   for (let patch = 0; patch < 150; patch++) {
-    const x = rngRange(rng, 0, CONFIG.field.width), y = rngRange(rng, 0, CONFIG.field.height);
+    const x = rngRange(rng, 0, width), y = rngRange(rng, 0, height);
     const radius = rngRange(rng, 9, 48);
     ctx.fillStyle = winter ? 'rgba(140,145,128,.06)' : patch % 3 === 0 ? 'rgba(179,153,89,.14)' : 'rgba(40,65,38,.12)';
     ctx.beginPath();
@@ -96,7 +97,7 @@ export function drawMeadows(ctx: CanvasRenderingContext2D, data: TerrainData): v
   ctx.strokeStyle = winter ? 'rgba(94,100,85,.06)' : 'rgba(53,70,33,.10)'; ctx.lineWidth = .45;
   ctx.beginPath();
   for (let blade = 0; blade < 6500; blade++) {
-    const x = rngRange(rng, 0, CONFIG.field.width), y = rngRange(rng, 0, CONFIG.field.height);
+    const x = rngRange(rng, 0, width), y = rngRange(rng, 0, height);
     ctx.moveTo(x, y); ctx.lineTo(x + .7, y - rngRange(rng, .7, 2));
   }
   ctx.stroke();

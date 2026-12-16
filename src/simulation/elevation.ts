@@ -1,4 +1,4 @@
-import { CONFIG } from '../content/config';
+import { battlefieldMetrics } from '../content/map-sizes';
 import { deriveRng, rngRange } from './rng';
 import type { Terrain, Vec2 } from './types';
 import { bridgesBlockSight } from './bridges';
@@ -32,15 +32,19 @@ export function generateElevation(terrain: Terrain, seed: number, flatAt: (x: nu
   const heights = new Float32Array(cols * rows);
   const distance = new Float32Array(cols * rows).fill(10_000);
   const rng = deriveRng(seed, 0x48494c4c);
+  const metrics = battlefieldMetrics(terrain);
+  const width = metrics.width, height = metrics.height;
+  const scaleX = width / 960, scaleY = height / 720;
+  const hillScale = Math.sqrt(scaleX * scaleY);
   const hills = Array.from({ length: 4 }, (_, i) => ({
-    x: rngRange(rng, i % 2 ? 480 : 170, i % 2 ? 790 : 450),
-    y: rngRange(rng, 150 + i * 65, 245 + i * 65),
-    rx: rngRange(rng, 130, 195), ry: rngRange(rng, 95, 140), angle: rngRange(rng, -Math.PI, Math.PI),
+    x: rngRange(rng, i % 2 ? 480 : 170, i % 2 ? 790 : 450) * scaleX,
+    y: rngRange(rng, 150 + i * 65, 245 + i * 65) * scaleY,
+    rx: rngRange(rng, 130, 195) * hillScale, ry: rngRange(rng, 95, 140) * hillScale, angle: rngRange(rng, -Math.PI, Math.PI),
   }));
   for (const pos of defensiveRidges) hills.push({ x: pos.x, y: pos.y + 18, rx: 90, ry: 72, angle: Math.PI / 2 });
   for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
     const x = col * cell, y = row * cell, index = row * cols + col;
-    if (x <= 72 || x >= CONFIG.field.width - 72 || y <= 72 || y >= CONFIG.deploymentZone.yMin - 16 || flatAt(x, y)) {
+    if (x <= 72 || x >= width - 72 || y <= 72 || y >= metrics.deploymentZone.yMin - 16 || flatAt(x, y)) {
       distance[index] = 0;
       continue;
     }

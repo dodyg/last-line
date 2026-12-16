@@ -1,4 +1,5 @@
 import type { GameConfig } from '../simulation/types';
+import { BATTLEFIELD_CELL, BATTLEFIELD_PROFILES } from './map-sizes';
 
 /**
  * Central gameplay configuration. All values here are first-playable tuning
@@ -10,7 +11,9 @@ export const CONFIG: GameConfig = {
   barbedWire: { halfLength: 36, halfDepth: 8, speedMult: .3, routeCost: 6, cutSeconds: 6, cutReach: 12, seekRange: 100 },
   satchel: { fuseSeconds: 10, placementRange: 36, cost: 5, radius: 64, damage: 260, armorMult: 2, suppression: 100 },
   gunfireOrder: { memorySeconds: 12, retrySeconds: 1 },
-  field: { width: 960, height: 720 },
+  // Legacy/default dimensions for callers without a generated map. Runtime maps
+  // use the per-sector profile from map-sizes.ts.
+  field: { width: BATTLEFIELD_PROFILES.small.width, height: BATTLEFIELD_PROFILES.small.height },
   tickRate: 30,
   vehicleSpeedMult: .9,
   infantryMovement: {
@@ -598,7 +601,7 @@ export const CONFIG: GameConfig = {
   autosaveSeconds: 10,
   sandbagMinSpacing: 20,
   terrain: {
-    cell: 24,
+    cell: BATTLEFIELD_CELL,
     featureMin: 5,
     featureMax: 8,
     protectedTopRows: 3,

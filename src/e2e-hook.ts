@@ -1,5 +1,6 @@
 import type { GameController } from './game/controller';
 import { CONFIG } from './content/config';
+import { battlefieldMetrics } from './content/map-sizes';
 import { deriveRng, rngRange } from './simulation/rng';
 import { MAX_GROUND_IMPACTS } from './simulation/types';
 import { MAX_VEHICLE_TRACKS } from './simulation/battle-wear';
@@ -142,8 +143,9 @@ export function installE2EHooks(controller: GameController, getRuntime: () => Ba
       const friendlies = sim.state.units.filter((u) => u.team === 'friendly' && u.health > 0 && u.crossed !== true);
       friendlies.forEach((unit, index) => {
         const x = 120 + index * 90;
-        unit.pos = { x, y: CONFIG.crossing.thresholdY - 2 };
-        unit.prevPos = { x, y: CONFIG.crossing.thresholdY - 2 };
+        const thresholdY = battlefieldMetrics(sim.state.terrain).thresholdY;
+        unit.pos = { x, y: thresholdY - 2 };
+        unit.prevPos = { x, y: thresholdY - 2 };
         unit.path = [];
         unit.moveGoal = null;
         unit.pinned = false;

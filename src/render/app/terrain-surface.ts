@@ -1,5 +1,5 @@
 import { drawGroundTransitions, drawHabitation, drawMeadows, drawRiverMargins } from './environment-surface';
-import { CONFIG } from '../../content/config';
+import { fieldHeight, fieldWidth } from '../../content/map-sizes';
 import { deriveRng, rngRange, type RngState } from '../../simulation/rng';
 import { isDeciduousKind, isRapidsAt, isRiverAt, mudPatchDistance, riverHalfWidthAtPoint, riverPathPoints, TERRAIN_KIND, type TerrainData, type TerrainZone } from '../../simulation/terrain';
 import { seasonPalette } from './season-palette';
@@ -73,10 +73,10 @@ function fieldBoundary(x: number, y: number, w: number, h: number, rng: RngState
 export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | null {
   const canvas = document.createElement('canvas');
   canvas.width = 2048;
-  canvas.height = 1536;
+  const width = fieldWidth(data.terrain), height = fieldHeight(data.terrain);
+  canvas.height = Math.round(canvas.width * height / width);
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const width = CONFIG.field.width, height = CONFIG.field.height;
   const scale = canvas.width / width;
   ctx.scale(scale, scale);
   const rng = deriveRng(data.seed, 0x53555246);

@@ -1,4 +1,5 @@
 import { CONFIG } from './config';
+import { fieldHeight, fieldWidth } from './map-sizes';
 import type { SimState, Terrain, Vec2 } from '../simulation/types';
 import { TERRAIN_KIND } from '../simulation/terrain';
 
@@ -35,7 +36,8 @@ export function operationTarget(state: Pick<SimState, 'terrain' | 'mapsCleared'>
   const cached = targetCache.get(terrain)?.get(state.mapsCleared);
   if (cached) return cached;
   const bridge = state.mapsCleared === 0 ? terrain.bridges?.[0] : undefined;
-  const desired = bridge ?? { x: CONFIG.field.width / 2, y: CONFIG.field.height / 3 };
+  const width = fieldWidth(terrain), height = fieldHeight(terrain);
+  const desired = bridge ?? { x: width / 2, y: height / 3 };
   let target: Vec2 = { x: 36, y: 36 }, distance = Infinity;
   for (let row = 3; row < terrain.rows - 3; row++) for (let col = 1; col < terrain.cols - 1; col++) {
     if ((terrain.baseBlocked ?? terrain.blocked)[row * terrain.cols + col]) continue;
@@ -44,7 +46,7 @@ export function operationTarget(state: Pick<SimState, 'terrain' | 'mapsCleared'>
     const roadCell = (index: number) => terrain.kinds?.[index] === TERRAIN_KIND.road || terrain.kinds?.[index] === TERRAIN_KIND.bridge;
     const index = row * terrain.cols + col;
     const junction = !bridge && [-1, 1, -terrain.cols, terrain.cols].filter((offset) => roadCell(index + offset)).length >= 3;
-    const d = Math.hypot(pos.x - desired.x, pos.y - desired.y) + (roadCell(index) ? 0 : CONFIG.field.width * 2) - (junction ? CONFIG.field.width : 0);
+    const d = Math.hypot(pos.x - desired.x, pos.y - desired.y) + (roadCell(index) ? 0 : width * 2) - (junction ? width : 0);
     if (d < distance) { target = pos; distance = d; }
   }
   if (!targetCache.has(terrain)) targetCache.set(terrain, new Map());

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG } from '../../content/config';
+import { battlefieldMetrics } from '../../content/map-sizes';
 import { distanceToRoad, isRiverAt, type TerrainData } from '../../simulation/terrain';
 import { deriveRng, rngRange } from '../../simulation/rng';
 import { REGIONAL_STYLE } from './regional-style';
@@ -21,8 +21,9 @@ export function villageDetails(data: TerrainData, ground: Ground, motion: THREE.
   let origin = ground(0, 0), yaw = 0;
 
   function site(x: number, y: number, margin: number): boolean {
-    if (!insideField(x, y) || y >= CONFIG.deploymentZone.yMin - margin || y < margin ||
-        x < margin || x > CONFIG.field.width - margin || occupied.some(a => Math.hypot(a.x - x, a.y - y) < 36)) return false;
+    const metrics = battlefieldMetrics(data.terrain);
+    if (!insideField(x, y, metrics) || y >= metrics.deploymentZone.yMin - margin || y < margin ||
+        x < margin || x > metrics.width - margin || occupied.some(a => Math.hypot(a.x - x, a.y - y) < 36)) return false;
     if (roads.some(road => distanceToRoad(road, {x, y}) < road.halfWidth + margin)) return false;
     if (data.buildings.some(b => x > b.col * cell - margin && x < (b.col + b.cols) * cell + margin &&
         y > b.row * cell - margin && y < (b.row + b.rows) * cell + margin)) return false;

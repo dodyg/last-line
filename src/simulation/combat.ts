@@ -1,6 +1,7 @@
 import { specialistPriority } from './specialists';
 import type { Content } from '../content/validate';
 import { CONFIG } from '../content/config';
+import { fieldHeight } from '../content/map-sizes';
 import { threatOf } from '../content/validate';
 import type { Bunker, EnemyArchetype, FireOrder, FriendlyRole, GameConfig, Sandbag, SmokeCloud, Team, Terrain, Trench, TrenchRoleBonus, Unit, Vec2, WeaponStats } from './types';
 import { hasLineOfSight, TERRAIN_KIND } from './terrain';
@@ -312,7 +313,7 @@ export function chooseGrenadeTarget(
     const sheltered = shooter.role === 'sharpshooter' && (cand.buildingPosition !== undefined
       || hasDirectionalCover(sandbags, cand.pos, shooter.pos, config, trenches, terrain));
     const priority = sheltered ? 1.5 : specialistPriority(shooter, cand);
-    const score = targetScoreForOrder(content, cand, d, config, fireOrder) * priority;
+    const score = targetScoreForOrder(content, cand, d, config, fireOrder, terrain) * priority;
     if (score < bestScore || (score === bestScore && best !== null && cand.id < best.id)) {
       best = cand;
       bestScore = score;
@@ -325,7 +326,7 @@ export function chooseGrenadeTarget(
     .filter((cand) => canAcquireTarget(content, terrain, sandbags, shooter, cand, weapon, config, trenches, smokes, visibilityRangeMult, revealedByGunfire))
     .filter((cand) => {
       const d = dist(shooter.pos, cand.pos);
-      return targetScoreForOrder(content, cand, d, config, fireOrder) <= bestScore * (1 + config.enemy.targetPriority.preferDamagedBonus);
+      return targetScoreForOrder(content, cand, d, config, fireOrder, terrain) <= bestScore * (1 + config.enemy.targetPriority.preferDamagedBonus);
     })
     .sort((a, b) => a.health / maxHealthFor(content, a) - b.health / maxHealthFor(content, b) || a.id - b.id)[0];
   return shooter.role === 'sharpshooter' || shooter.role === 'at_gun' ? best : wounded ?? best;
@@ -353,10 +354,10 @@ function canAcquireTarget(
   return true;
 }
 
-function targetScoreForOrder(content: Content, target: Unit, distance: number, config: GameConfig, order: FireOrder): number {
+function targetScoreForOrder(content: Content, target: Unit, distance: number, config: GameConfig, order: FireOrder, terrain: Terrain): number {
   let score = targetScore(content, target, distance, config);
   if (order === 'antiArmor') score *= isVehicle(content, target) ? 0.15 : 1.6;
-  if (order === 'stopBreakthrough') score *= 1.7 - 0.8 * target.pos.y / config.field.height;
+  if (order === 'stopBreakthrough') score *= 1.7 - 0.8 * target.pos.y / fieldHeight(terrain);
   return score;
 }
 

@@ -1,4 +1,4 @@
-import { CONFIG } from '../content/config';
+import { fieldHeight, fieldWidth } from '../content/map-sizes';
 import { TERRAIN_KIND } from './terrain';
 import type { SimState, Unit, Vec2 } from './types';
 
@@ -13,7 +13,7 @@ export function fenceDemolitionError(state: SimState, unit: Unit | undefined, po
   if ((unit.upgradeTimer ?? 0) > 0 || state.constructionSites.some((site) => site.builderId === unit.id)) return 'This engineer is busy.';
   if (!pos) return null;
   if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 0 || pos.y < 0
-    || pos.x >= CONFIG.field.width || pos.y >= CONFIG.field.height) return 'Choose a fence inside the battlefield.';
+    || pos.x >= fieldWidth(state.terrain) || pos.y >= fieldHeight(state.terrain)) return 'Choose a fence inside the battlefield.';
   const terrain = state.terrain;
   const col = Math.floor(pos.x / terrain.cell), row = Math.floor(pos.y / terrain.cell);
   const kind = terrain.kinds?.[row * terrain.cols + col];

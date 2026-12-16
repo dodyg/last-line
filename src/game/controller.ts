@@ -7,6 +7,7 @@ import { cellCenter, isCellBlocked, posToCol, posToRow } from '../simulation/ter
 import { wireContains } from '../simulation/barbed-wire';
 import { operationOrders, sectorWaves, type RunMode } from '../content/operations';
 import { CONFIG } from '../content/config';
+import { battlefieldMetrics, battlefieldMetricsForSize } from '../content/map-sizes';
 import { CAMPAIGNS } from '../content/campaigns';
 import { campaignChapter, type FieldDispatch } from '../content/campaign-story';
 import type { CampaignCountry } from '../simulation/types';
@@ -220,6 +221,7 @@ export class GameController {
     }));
     return {
       schemaVersion: 18,
+      battlefieldSize: terrainData.battlefieldSize ?? 'small',
       season: terrainData.season,
       seed: 0,
       rng: { s: 1 },
@@ -372,6 +374,12 @@ export class GameController {
   }
 
   private best: BestRecord = { bestScore: 0, victories: 0 };
+
+  /** Size-relative anchors for the active map; small-map fallback before a run exists. */
+  private get metrics() {
+    const terrain = this.mapReviewState?.terrain ?? this.sim?.state.terrain ?? this.terrainData?.terrain;
+    return terrain ? battlefieldMetrics(terrain) : battlefieldMetricsForSize('small');
+  }
 
   get bestRecord(): BestRecord {
     return this.best;
@@ -703,6 +711,7 @@ export class GameController {
       pressure: sim ? battlePressure(sim.state) : 0, night: sim ? dayNightAtTick(sim.state.ticks, sim.state.dayNightStartTick).night : false,
       sheltered: localShelter(sim?.state.units.find((unit) => this.selectionIds.includes(unit.id))), secured: sim?.state.sectorCaptured ?? false,
       animals: sim?.state.animals,
+      fieldWidth: sim ? this.metrics.width : undefined,
     });
     if (this.mapReviewActive) {
       const preview = this.mapReviewState;
@@ -847,7 +856,7 @@ export class GameController {
     this.cancelMode();
     if (additive) this.toggleSelection(unit.id);
     else this.setSelection([unit.id]);
-    if (this.selectionIds.includes(unit.id)) this.audio.acknowledgeSelection(unit.id, (unit.pos.x / CONFIG.field.width) * 2 - 1);
+    if (this.selectionIds.includes(unit.id)) this.audio.acknowledgeSelection(unit.id, (unit.pos.x / this.metrics.width) * 2 - 1);
   }
 
   callMedic(unitId: number): void {
@@ -859,7 +868,7 @@ export class GameController {
       return;
     }
     const patient = sim.state.units.find((u) => u.id === unitId)!;
-    this.audio.shoutMedic((patient.pos.x / CONFIG.field.width) * 2 - 1);
+    this.audio.shoutMedic((patient.pos.x / this.metrics.width) * 2 - 1);
     this.hud.chatter('friendly', `${this.soldierLabel(unitId)}: Medic!`);
     const assigned = new Set(sim.state.units.flatMap((u) => u.medicalTargetId === undefined ? [] : [u.medicalTargetId]));
     const position = (sim.state.medicalQueue ?? []).filter((id) => !assigned.has(id)).indexOf(unitId) + 1;
@@ -877,7 +886,7 @@ export class GameController {
     if (!result.ok) { this.hud.notice(result.reason ?? 'Unable to request ammunition.', 'warn'); return; }
     const recipient = sim.state.units.find((u) => u.id === unitId)!;
     if (rockets || mortar || specialist) this.audio.play('ui');
-    else this.audio.shoutGrenadeSupplies((recipient.pos.x / CONFIG.field.width) * 2 - 1);
+    else this.audio.shoutGrenadeSupplies((recipient.pos.x / this.metrics.width) * 2 - 1);
     this.hud.chatter('friendly', `${this.soldierLabel(unitId)}: ${specialist ? role === 'flamethrower' ? 'Fuel' : 'Rifle grenade' : mortar ? 'Mortar' : rockets ? 'Rocket' : 'Grenade'} supplies!`);
     const assigned = new Set(sim.state.units.map((u) => u.supplyTargetId));
     const position = (sim.state.grenadeSupplyQueue ?? []).filter((id) => !assigned.has(id)).indexOf(unitId) + 1;
@@ -890,7 +899,7 @@ export class GameController {
       switch (ev.type) {
         case 'automaticSupportRequested': {
           const caller = this.sim?.state.units.find((unit) => unit.id === ev.unitId);
-          const pan = caller ? (caller.pos.x / CONFIG.field.width) * 2 - 1 : 0;
+          const pan = caller ? (caller.pos.x / this.metrics.width) * 2 - 1 : 0;
           const label = ev.kind === 'medic' ? 'Medic' : ev.kind === 'rockets' ? 'Rocket supplies' : ev.kind === 'specialistAmmo' ? caller?.role === 'flamethrower' ? 'Fuel supplies' : 'Rifle grenade supplies' : ev.kind === 'mortarBombs' ? 'Mortar supplies' : 'Grenade supplies';
           if (ev.kind === 'medic') this.audio.shoutMedic(pan);
           else if (ev.kind === 'grenades') this.audio.shoutGrenadeSupplies(pan);
@@ -1060,7 +1069,7 @@ export class GameController {
         case 'specializationChosen':
           break;
         case 'mortarFired':
-          this.audio.play('mortar', (ev.from.x / CONFIG.field.width) * 2 - 1);
+          this.audio.play('mortar', (ev.from.x / this.metrics.width) * 2 - 1);
           break;
         case 'artilleryOrdered':
           this.hud.notice('Artillery ordered - it damages everything in the area, including friendlies.', 'warn');
@@ -1068,7 +1077,7 @@ export class GameController {
           break;
         case 'airSupportOrdered':
           this.hud.notice(`Air support ordered - ${ev.bombs} bombs incoming across the marked run. Bombs damage friendlies too.`, 'warn');
-          this.audio.play('airSupport', (ev.pos.x / CONFIG.field.width) * 2 - 1);
+          this.audio.play('airSupport', (ev.pos.x / this.metrics.width) * 2 - 1);
           this.saveRun();
           break;
         case 'flareDeployed':
@@ -1109,7 +1118,7 @@ export class GameController {
           this.audio.play('heal');
           break;
         case 'artilleryImpact':
-          this.audio.play(ev.delivery === 'airSupport' ? 'airBomb' : 'artillery', (ev.pos.x / CONFIG.field.width) * 2 - 1);
+          this.audio.play(ev.delivery === 'airSupport' ? 'airBomb' : 'artillery', (ev.pos.x / this.metrics.width) * 2 - 1);
           if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(6, 0.5, ev.pos);
           break;
         case 'explosion':
@@ -1118,20 +1127,20 @@ export class GameController {
           break;
         case 'shot': {
           if (ev.weapon === 'Flamethrower') {
-            this.audio.play('flame', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('flame', (ev.from.x / this.metrics.width) * 2 - 1);
           } else if (ev.weapon === 'Rifle grenade launcher') {
-            this.audio.play('mortar', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('mortar', (ev.from.x / this.metrics.width) * 2 - 1);
           } else if (ev.weapon === 'Panzerschreck' || ev.weapon === '57 mm M1 Anti-Tank Gun') {
-            this.audio.play('rocket', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('rocket', (ev.from.x / this.metrics.width) * 2 - 1);
           } else if (ev.shooterTeam === 'enemy' || ev.weapon === 'M1918A2 BAR' || ev.weapon === 'STEN Submachine Gun' || ev.weapon === 'M1A1 Thompson' || ev.weapon.includes('Tripod')) {
             // Only some shots audible to keep the mix restrained.
             if (ev.weapon !== 'M1918A2 BAR' || Math.random() < 0.35) {
-              this.audio.play(ev.weapon === 'MP 40' || ev.weapon === 'STEN Submachine Gun' || ev.weapon === 'M1A1 Thompson' ? 'smg' : ev.weapon.includes('M1919') || ev.weapon.includes('MG 42') || ev.weapon === 'M1918A2 BAR' ? 'mg' : 'rifle', (ev.from.x / CONFIG.field.width) * 2 - 1);
+              this.audio.play(ev.weapon === 'MP 40' || ev.weapon === 'STEN Submachine Gun' || ev.weapon === 'M1A1 Thompson' ? 'smg' : ev.weapon.includes('M1919') || ev.weapon.includes('MG 42') || ev.weapon === 'M1918A2 BAR' ? 'mg' : 'rifle', (ev.from.x / this.metrics.width) * 2 - 1);
             }
           } else if (ev.weapon === 'M1A1 Bazooka') {
-            this.audio.play('rocket', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('rocket', (ev.from.x / this.metrics.width) * 2 - 1);
           } else if (Math.random() < 0.5) {
-            this.audio.play('rifle', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('rifle', (ev.from.x / this.metrics.width) * 2 - 1);
           }
           break;
         }
@@ -1207,7 +1216,7 @@ export class GameController {
   private updateChatter(events: readonly SimEvent[]): void {
     const sim = this.sim;
     if (sim !== null && !sim.paused && sim.state.phase === 'running' && !this.radioTransmissionPending) {
-      const chatter = this.radio.consider(events, sim.state.units, sim.state.ticks, sim.state.weather, sim.state.campaignCountry, sim.state.scheduler.phase, sim.state.scheduler.waveIndex);
+      const chatter = this.radio.consider(events, sim.state.units, sim.state.ticks, sim.state.weather, sim.state.campaignCountry, sim.state.scheduler.phase, sim.state.scheduler.waveIndex, this.metrics);
       if (this.radio.takeBanterInterruption()) { this.audio.cancelChatter(false); this.hud.clearChatter(); }
       if (chatter !== null) {
         const caption = chatter.reply ? `${chatter.text} — ${this.soldierLabel(chatter.reply.speakerId)}: ${chatter.reply.text}` : chatter.text;
@@ -1683,7 +1692,7 @@ export class GameController {
       .map((u) => u.id);
     this.setSelection(wasAdditive ? [...this.selectionIds, ...inside] : inside);
     const speaker = sim.state.units.find((unit) => unit.id === inside[0]);
-    if (speaker) this.audio.acknowledgeSelection(speaker.id, (speaker.pos.x / CONFIG.field.width) * 2 - 1);
+    if (speaker) this.audio.acknowledgeSelection(speaker.id, (speaker.pos.x / this.metrics.width) * 2 - 1);
   }
 
   /** Execute a placement or targeting mode's click. */
@@ -1709,7 +1718,7 @@ export class GameController {
     if (this.mode.kind === 'patrol') {
       if (sim.paused) { this.hud.notice('Orders are locked while paused.', 'warn'); return; }
       if (!this.mode.origin) {
-        if (pos.x < 4 || pos.y < 4 || pos.x > CONFIG.field.width - 4 || pos.y > CONFIG.field.height - 4) {
+        if (pos.x < 4 || pos.y < 4 || pos.x > this.metrics.width - 4 || pos.y > this.metrics.height - 4) {
           this.hud.notice('Mark the patrol area inside the battlefield.', 'warn'); return;
         }
         this.setMode({ ...this.mode, origin: { ...pos } });
@@ -1933,7 +1942,7 @@ export class GameController {
     }
     const sim = this.sim;
     const terrainData = this.terrainData;
-    if (sim === null || terrainData === null || worldX < 0 || worldY < 0 || worldX >= CONFIG.field.width || worldY >= CONFIG.field.height) {
+    if (sim === null || terrainData === null || worldX < 0 || worldY < 0 || worldX >= this.metrics.width || worldY >= this.metrics.height) {
       this.hud.showTerrainTooltip(null);
       return;
     }
@@ -2078,11 +2087,11 @@ export class GameController {
       info = { title: field ? names[field.crop] : 'Farmland', detail: groundKind === TERRAIN_KIND.orchard ? 'Planted tree rows are passable. Foliage slows and conceals soldiers, and makes shots across the row less accurate.' : 'Cultivated ground is passable. Tree cover slows and conceals soldiers, and makes shots across foliage less accurate.' };
     } else {
       const y = row * terrain.cell + terrain.cell / 2;
-      if ((terrainData.settingId === 1 || terrainData.settingId === 4) && (idx * 31 + row * 11) % 211 === 17 && Math.abs(y - CONFIG.lineY) > 30) {
+      if ((terrainData.settingId === 1 || terrainData.settingId === 4) && (idx * 31 + row * 11) % 211 === 17 && Math.abs(y - this.metrics.lineY) > 30) {
         info = { title: 'Haystack', detail: 'Farm scenery only. This ground remains passable.' };
-      } else if ((idx * 17 + row * 13) % 67 === 7 && Math.abs(y - CONFIG.lineY) > 46) {
+      } else if ((idx * 17 + row * 13) % 67 === 7 && Math.abs(y - this.metrics.lineY) > 46) {
         info = { title: 'Supply crate', detail: 'Scenery only; this ground remains passable and the crate cannot be collected.' };
-      } else if ((idx * 23 + row * 7) % 31 === 5 && Math.abs(y - CONFIG.lineY) > 30) {
+      } else if ((idx * 23 + row * 7) % 31 === 5 && Math.abs(y - this.metrics.lineY) > 30) {
         info = { title: 'Field grass', detail: 'Open ground with no cover.' };
       } else {
         info = { title: 'Open field', detail: 'Passable terrain with no cover.' };
@@ -2141,12 +2150,12 @@ export class GameController {
       const arc = this.mode.arcDegrees;
       return { kind: 'ambush', pos, valid: units.length === this.mode.unitIds.length && units.every((unit) => !unit.pinned && !unit.buildingOrder
         && (unit.upgradeTimer ?? 0) === 0 && Math.hypot(pos.x - unit.pos.x, pos.y - unit.pos.y) >= 8
-        && !sim.state.constructionSites.some((site) => site.builderId === unit.id)) && pos.x >= 0 && pos.y >= 0 && pos.x <= CONFIG.field.width && pos.y <= CONFIG.field.height,
+        && !sim.state.constructionSites.some((site) => site.builderId === unit.id)) && pos.x >= 0 && pos.y >= 0 && pos.x <= this.metrics.width && pos.y <= this.metrics.height,
         ambushArcs: units.map((unit) => ({ origin: { ...unit.pos }, ...ambushShape(unit.pos, pos, sim.weaponOf(unit)!.range, arc) })) };
     }
     if (this.mode.kind === 'patrol') {
       const area = this.mode.origin ? patrolArea(this.mode.origin, pos) : undefined;
-      return { kind: 'patrol', pos, patrolArea: area, valid: area ? validPatrolArea(area) : true };
+      return { kind: 'patrol', pos, patrolArea: area, valid: area ? validPatrolArea(area, this.metrics) : true };
     }
     if (this.mode.kind === 'recruit') {
       const check = sim.validatePlacement('recruit', pos, this.mode.role);
@@ -2197,16 +2206,16 @@ export class GameController {
     if (this.mode.kind === 'airSupport') {
       const halfRun = (CONFIG.airSupport.bombCount - 1) * CONFIG.airSupport.bombSpacing / 2;
       const target = {
-        x: Math.min(CONFIG.field.width - CONFIG.spawnMargin - halfRun, Math.max(CONFIG.spawnMargin + halfRun, pos.x)),
-        y: Math.min(CONFIG.field.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
+        x: Math.min(this.metrics.width - CONFIG.spawnMargin - halfRun, Math.max(CONFIG.spawnMargin + halfRun, pos.x)),
+        y: Math.min(this.metrics.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
       };
       const check = sim.validatePlacement('airSupport', target);
       return { kind: 'airSupport', pos: target, valid: check.ok, reason: check.reason };
     }
     if (this.mode.kind === 'flare') {
       const target = {
-        x: Math.min(CONFIG.field.width - 4, Math.max(4, pos.x)),
-        y: Math.min(CONFIG.field.height - 4, Math.max(4, pos.y)),
+        x: Math.min(this.metrics.width - 4, Math.max(4, pos.x)),
+        y: Math.min(this.metrics.height - 4, Math.max(4, pos.y)),
       };
       const check = sim.validatePlacement('flare', target);
       return { kind: 'flare', pos: target, valid: check.ok, reason: check.reason };
@@ -2231,7 +2240,7 @@ export class GameController {
     if (this.mode.kind === 'smoke') {
       const thrower = this.selectedUnits()[0];
       if (thrower === undefined) return null;
-      const inBounds = pos.x >= 4 && pos.y >= 4 && pos.x <= CONFIG.field.width - 4 && pos.y <= CONFIG.field.height - 4;
+      const inBounds = pos.x >= 4 && pos.y >= 4 && pos.x <= this.metrics.width - 4 && pos.y <= this.metrics.height - 4;
       const valid = thrower.health > 0
         && !thrower.pinned
         && thrower.crossed !== true

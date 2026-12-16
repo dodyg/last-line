@@ -1,4 +1,5 @@
 import { CONFIG } from '../content/config';
+import { fieldHeight, fieldWidth } from '../content/map-sizes';
 import type { SimState, Unit, Vec2 } from './types';
 
 /** Shared by commands, the selection button, and the placement preview. */
@@ -13,7 +14,7 @@ export function satchelError(state: SimState, unit: Unit | undefined, pos?: Vec2
   if (state.points < CONFIG.satchel.cost) return `Satchel charges cost ${CONFIG.satchel.cost} points.`;
   if (pos) {
     if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 4 || pos.y < 4
-      || pos.x > CONFIG.field.width - 4 || pos.y > CONFIG.field.height - 4) return 'Plant satchel charges inside the battlefield.';
+      || pos.x > fieldWidth(state.terrain) - 4 || pos.y > fieldHeight(state.terrain) - 4) return 'Plant satchel charges inside the battlefield.';
     if (Math.hypot(unit.pos.x - pos.x, unit.pos.y - pos.y) > CONFIG.satchel.placementRange) {
       return `Plant within ${CONFIG.satchel.placementRange}px of the engineer.`;
     }

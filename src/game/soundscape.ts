@@ -2,7 +2,7 @@ import { CONFIG } from '../content/config';
 import type { Preferences } from '../persistence';
 import type { Animal, SimState, WeatherKind } from '../simulation/types';
 
-export interface AtmosphereContext { pressure: number; night: boolean; sheltered: boolean; ducked?: boolean; secured?: boolean; animals?: readonly Animal[] }
+export interface AtmosphereContext { pressure: number; night: boolean; sheltered: boolean; ducked?: boolean; secured?: boolean; animals?: readonly Animal[]; fieldWidth?: number }
 
 export function battlePressure(state: SimState): number {
   const allies = state.units.filter((u) => u.team === 'friendly' && !u.dead && !u.crossed && u.health > 0);
@@ -70,7 +70,7 @@ export class Soundscape {
     if (!this.active) { this.nextNote = now + .15; this.nextDetail = now + 2; this.nextAnimal = now + 4; this.active = true; }
     if (prefs.ambientVolume > 0 && context.animals?.length && now >= this.nextAnimal) {
       const animal = context.animals[this.animalIndex++ % context.animals.length]!;
-      const pan = Math.max(-.8, Math.min(.8, (animal.pos.x / CONFIG.field.width * 2 - 1) * .8));
+      const pan = Math.max(-.8, Math.min(.8, (animal.pos.x / (context.fieldWidth ?? CONFIG.field.width) * 2 - 1) * .8));
       this.animalCall(animal.species, pan);
       this.nextAnimal = now + 10 + Math.random() * 8;
     }

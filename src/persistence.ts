@@ -6,6 +6,7 @@ import { operationSector } from './content/operations';
 import { MAX_VEHICLE_TRACKS, MAX_WRECKS } from './simulation/battle-wear';
 import { AMBUSH_ARCS, supportsAmbush } from './simulation/ambush';
 import { CONFIG } from './content/config';
+import { battlefieldMetricsForSize, battlefieldProfile, isBattlefieldSizeId } from './content/map-sizes';
 import { canIssueWeapon } from './content/armory';
 import { ATTRIBUTE_GROWTH_WAVES, SOLDIER_ATTRIBUTES } from './simulation/soldiers';
 import { isCampaignCountry } from './content/campaigns';
@@ -280,17 +281,23 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   // v31 preserves comfort-item requests and delivery cooldowns during lulls.
   // v32 preserves supply stock, weather exposure and poncho state, fortification health, and counter-battery windows.
   // v33 adds service, field appointments, bonds, convalescence and the memorial.
+  // v34 adds the per-sector battlefield size; older saves remain small battlefields.
   // v29 preserves sapper missions, enemy demolition fuses, and demolished bridges.
   // v28 preserves barbed wire and enemy cutting progress.
   // v27 preserves planted satchel charges and their remaining fuse time.
   // Older vehicles resume with their lights on and old infantry do not gain vehicle lighting.
   // Each older version loads with the features it knew.
-  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33];
+  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34];
   if (typeof obj.schemaVersion !== 'number' || !supportedVersions.includes(obj.schemaVersion)) {
     return { error: `Unsupported save version (found ${String(obj.schemaVersion)}).` };
   }
   const fail = (reason: string): { error: string } => ({ error: reason });
   if (obj.campaignCountry !== undefined && !isCampaignCountry(obj.campaignCountry)) return fail('Corrupt campaign country.');
+  const battlefieldSize = obj.battlefieldSize ?? 'small';
+  if (!isBattlefieldSizeId(battlefieldSize)) return fail('Corrupt battlefield size.');
+  const fieldProfile = battlefieldProfile(battlefieldSize);
+  const width = fieldProfile.width, height = fieldProfile.height;
+  const metrics = battlefieldMetricsForSize(battlefieldSize);
 
   const seed = obj.seed;
   if (typeof seed !== 'number' || !Number.isFinite(seed) || seed < 0 || seed > 0xffffffff) return fail('Corrupt seed.');
@@ -383,7 +390,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       for (const p of [pos, prevPos]) {
         if (typeof p !== 'object' || p === null) return fail('Corrupt unit position.');
         const pp = p as Record<string, unknown>;
-        if (!boundedNumber(pp.x, -100, CONFIG.field.width + 100) || !boundedNumber(pp.y, -100, CONFIG.field.height + 100)) {
+        if (!boundedNumber(pp.x, -100, width + 100) || !boundedNumber(pp.y, -100, height + 100)) {
           return fail('Unit position out of bounds.');
         }
       }
@@ -399,7 +406,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
           if (heardSourceIds.has(contact.sourceId as number)) return fail('Duplicate heard gunfire source.');
           heardSourceIds.add(contact.sourceId as number);
         }
-        if (!point || typeof point !== 'object' || !boundedNumber(point.x, -100, CONFIG.field.width + 100) || !boundedNumber(point.y, -100, CONFIG.field.height + 100)) return fail('Corrupt heard gunfire position.');
+        if (!point || typeof point !== 'object' || !boundedNumber(point.x, -100, width + 100) || !boundedNumber(point.y, -100, height + 100)) return fail('Corrupt heard gunfire position.');
         if (!boundedNumber(contact.noticedTick, 0, ticks) || !Number.isInteger(contact.noticedTick)
           || !boundedNumber(contact.expiresTick, (contact.noticedTick as number) + 1, (contact.noticedTick as number) + Math.ceil(CONFIG.gunfireOrder.memorySeconds * CONFIG.tickRate))
           || !Number.isInteger(contact.expiresTick)) return fail('Corrupt heard gunfire clock.');
@@ -415,7 +422,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
           if (!boundedNumber(contact.sourceId, 1, Number.MAX_SAFE_INTEGER) || !Number.isInteger(contact.sourceId) || sourceIds.has(contact.sourceId as number)) return fail('Corrupt gunfire source.');
           sourceIds.add(contact.sourceId as number);
           if (typeof contact.kind !== 'string' || !['sound', 'muzzleFlash', 'tracer'].includes(contact.kind)) return fail('Corrupt gunfire clue.');
-          if (typeof point !== 'object' || point === null || !boundedNumber(point.x, -100, CONFIG.field.width + 100) || !boundedNumber(point.y, -100, CONFIG.field.height + 100)) return fail('Corrupt gunfire position.');
+          if (typeof point !== 'object' || point === null || !boundedNumber(point.x, -100, width + 100) || !boundedNumber(point.y, -100, height + 100)) return fail('Corrupt gunfire position.');
           if (!boundedNumber(contact.height, -100, 10_000)) return fail('Corrupt gunfire height.');
           if (!boundedNumber(contact.noticedTick, 0, ticks) || !Number.isInteger(contact.noticedTick)) return fail('Corrupt gunfire clock.');
           const maxMemory = Math.ceil(Math.max(CONFIG.dayNight.gunfire.soundMemorySeconds, CONFIG.dayNight.gunfire.visualMemorySeconds) * CONFIG.tickRate);
@@ -432,11 +439,11 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         if (team !== 'friendly' || !isPatrolRole(role) || typeof u.patrol !== 'object' || u.patrol === null || u.buildingPosition || u.buildingOrder) return fail('Corrupt patrol order.');
         const patrol = u.patrol as Record<string, unknown>;
         const area = patrol.area as PatrolArea | undefined;
-        if (!area || typeof area !== 'object' || !area.min || !area.max || !validPatrolArea(area)) return fail('Corrupt patrol area.');
+        if (!area || typeof area !== 'object' || !area.min || !area.max || !validPatrolArea(area, metrics)) return fail('Corrupt patrol area.');
         if (!Array.isArray(patrol.points) || patrol.points.length < 2 || patrol.points.length > 4) return fail('Corrupt patrol stations.');
         for (const point of patrol.points) {
-          if (typeof point !== 'object' || point === null || !boundedNumber(point.x, 4, CONFIG.field.width - 4)
-            || !boundedNumber(point.y, 4, CONFIG.field.height - 4) || !insidePatrolArea(area, point)) return fail('Corrupt patrol station.');
+          if (typeof point !== 'object' || point === null || !boundedNumber(point.x, 4, width - 4)
+            || !boundedNumber(point.y, 4, height - 4) || !insidePatrolArea(area, point)) return fail('Corrupt patrol station.');
         }
         if (!Number.isInteger(patrol.nextPoint) || !boundedNumber(patrol.nextPoint, 0, patrol.points.length - 1)
           || !Number.isInteger(patrol.retryTick) || !boundedNumber(patrol.retryTick, 0, Number.MAX_SAFE_INTEGER)) return fail('Corrupt patrol progress.');
@@ -490,7 +497,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         const crew = u.tankCrew as Record<string, unknown>, exit = crew.exit as Record<string, unknown> | null;
         if (!Number.isSafeInteger(crew.tankId) || (crew.tankId as number) <= 0 || (crew.tankId as number) >= (u.id as number)
           || (crew.behavior !== 'retreat' && crew.behavior !== 'fight') || !exit || typeof exit !== 'object'
-          || !boundedNumber(exit.x, 4, CONFIG.field.width - 4) || !boundedNumber(exit.y, 4, CONFIG.terrain.cell / 2)
+          || !boundedNumber(exit.x, 4, width - 4) || !boundedNumber(exit.y, 4, CONFIG.terrain.cell / 2)
           || !Number.isSafeInteger(crew.retryTick) || !boundedNumber(crew.retryTick, 0, ticks + CONFIG.tickRate)
           || !Number.isInteger(crew.bailoutTicks) || !boundedNumber(crew.bailoutTicks, 0, Math.round(CONFIG.armoredVehicle.crew.bailoutSeconds * CONFIG.tickRate))) return fail('Corrupt tank crew.');
       }
@@ -499,7 +506,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       for (const p of u.path) {
         if (typeof p !== 'object' || p === null) return fail('Corrupt path.');
         const pp = p as Record<string, unknown>;
-        if (!boundedNumber(pp.x, -100, CONFIG.field.width + 100) || !boundedNumber(pp.y, -100, CONFIG.field.height + 100)) {
+        if (!boundedNumber(pp.x, -100, width + 100) || !boundedNumber(pp.y, -100, height + 100)) {
           return fail('Path point out of bounds.');
         }
       }
@@ -515,8 +522,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         if (transport.passengers !== 0 && transport.passengers !== CONFIG.troopTransport.capacity) return fail('Corrupt transport passenger count.');
         for (const name of ['dropOff', 'exit']) {
           const point = transport[name] as Record<string, unknown> | null;
-          if (!point || typeof point !== 'object' || !boundedNumber(point.x, 4, CONFIG.field.width - 4)
-            || !boundedNumber(point.y, 4, CONFIG.breakthroughY - 24)) return fail('Corrupt transport destination.');
+          if (!point || typeof point !== 'object' || !boundedNumber(point.x, 4, width - 4)
+            || !boundedNumber(point.y, 4, metrics.breakthroughY - 24)) return fail('Corrupt transport destination.');
         }
         if (!Number.isInteger(transport.unloadTicks) || !boundedNumber(transport.unloadTicks, 0, CONFIG.troopTransport.unloadSeconds * CONFIG.tickRate)
           || !Number.isSafeInteger(transport.retryTick) || !boundedNumber(transport.retryTick, 0, Number.MAX_SAFE_INTEGER)) return fail('Corrupt transport progress.');
@@ -553,7 +560,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       if (u.roleDuty !== undefined) {
         const duty = u.roleDuty as Record<string, unknown>;
         const ability = ROLE_ABILITIES[role as UnitRole];
-        const point = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && boundedNumber((value as Record<string, unknown>).x, 0, CONFIG.field.width) && boundedNumber((value as Record<string, unknown>).y, 0, CONFIG.field.height);
+        const point = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && boundedNumber((value as Record<string, unknown>).x, 0, width) && boundedNumber((value as Record<string, unknown>).y, 0, height);
         if (!duty || typeof duty !== 'object' || Array.isArray(duty) || team !== 'friendly' || !ability || duty.kind !== ability.kind
           || !point(duty.origin) || !boundedNumber(duty.ticksRemaining, 0, (duty.kind === 'rally' ? 12 : duty.kind === 'suppress' ? 10 : 0) * CONFIG.tickRate) || !Number.isInteger(duty.ticksRemaining)
           || !boundedNumber(duty.stock, 0, duty.kind === 'repair' ? 40 : duty.kind === 'supply' ? 12 : 0)
@@ -566,7 +573,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
           if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail('Corrupt scout report.');
           const report = raw as Record<string, unknown>, pos = report.pos as Record<string, unknown>;
           if (!boundedNumber(report.unitId, 1, Number.MAX_SAFE_INTEGER) || !Number.isInteger(report.unitId) || typeof report.role !== 'string' || !(report.role in content.enemy)
-            || !pos || !boundedNumber(pos.x, 0, CONFIG.field.width) || !boundedNumber(pos.y, 0, CONFIG.field.height)
+            || !pos || !boundedNumber(pos.x, 0, width) || !boundedNumber(pos.y, 0, height)
             || !boundedNumber(report.tick, 0, ticks) || !Number.isInteger(report.tick)) return fail('Corrupt scout report.');
         }
       }
@@ -653,7 +660,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         const ratings = u.attributes as Record<string, unknown>;
         if (SOLDIER_ATTRIBUTES.some(({ key }) => !boundedNumber(ratings[key], 1, 100) || !Number.isInteger(ratings[key]))) return fail('Corrupt soldier attributes.');
       }
-      if (!boundedNumber(u.laneX, -100, CONFIG.field.width + 100)) return fail('Corrupt lane.');
+      if (!boundedNumber(u.laneX, -100, width + 100)) return fail('Corrupt lane.');
       // Before v32 a friendly soldier's stance was the player's persistent choice.
       const legacyPosture = (obj.schemaVersion as number) < 32 && team === 'friendly' && u.stancePreference === undefined
         && (u.stance === 'crouching' || u.stance === 'prone' || u.stance === 'standing');
@@ -688,7 +695,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       const pt = p[key];
       if (typeof pt !== 'object' || pt === null) return fail('Corrupt projectile position.');
       const pp = pt as Record<string, unknown>;
-      if (!boundedNumber(pp.x, -100, CONFIG.field.width + 100) || !boundedNumber(pp.y, -100, CONFIG.field.height + 100)) {
+      if (!boundedNumber(pp.x, -100, width + 100) || !boundedNumber(pp.y, -100, height + 100)) {
         return fail('Projectile out of bounds.');
       }
     }
@@ -707,7 +714,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const mark = raw as Record<string, unknown>, pos = mark.pos as Record<string, unknown> | null;
     if (!boundedNumber(mark.id, 1, Number.MAX_SAFE_INTEGER) || !Number.isSafeInteger(mark.id) || impactIds.has(mark.id as number)
       || (mark.kind !== 'mortar' && mark.kind !== 'artillery' && mark.kind !== 'airSupport')
-      || !pos || !boundedNumber(pos.x, 0, CONFIG.field.width) || !boundedNumber(pos.y, 0, CONFIG.field.height)
+      || !pos || !boundedNumber(pos.x, 0, width) || !boundedNumber(pos.y, 0, height)
       || !boundedNumber(mark.tick, 0, ticks as number) || !Number.isSafeInteger(mark.tick)) return fail('Corrupt ground impact.');
     impactIds.add(mark.id as number);
     groundImpacts.push({ id: mark.id as number, kind: mark.kind, pos: { x: pos.x as number, y: pos.y as number }, tick: mark.tick as number });
@@ -717,8 +724,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   if (!Array.isArray(wrecksRaw) || wrecksRaw.length > MAX_WRECKS) return fail('Corrupt wreck list.');
   const wrecks: NonNullable<SimSnapshot['wrecks']> = [];
   for (const raw of wrecksRaw) {
-    if (!raw || typeof raw !== 'object' || !boundedNumber(raw.x, 0, CONFIG.field.width)
-      || !boundedNumber(raw.y, 0, CONFIG.field.height) || !boundedNumber(raw.yaw, -Math.PI, Math.PI)
+    if (!raw || typeof raw !== 'object' || !boundedNumber(raw.x, 0, width)
+      || !boundedNumber(raw.y, 0, height) || !boundedNumber(raw.yaw, -Math.PI, Math.PI)
       || !Number.isSafeInteger(raw.tick) || !boundedNumber(raw.tick, 0, ticks as number)) return fail('Corrupt wreck.');
     wrecks.push({ x: raw.x, y: raw.y, yaw: raw.yaw, tick: raw.tick });
   }
@@ -732,13 +739,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const from = mark.from as Record<string, unknown> | null, to = mark.to as Record<string, unknown> | null;
     if (!Number.isSafeInteger(mark.unitId) || !boundedNumber(mark.unitId, 1, Number.MAX_SAFE_INTEGER)
       || !Number.isSafeInteger(mark.tick) || !boundedNumber(mark.tick, 0, ticks as number)
-      || !from || !to || !boundedNumber(from.x, 0, CONFIG.field.width) || !boundedNumber(from.y, 0, CONFIG.field.height)
-      || !boundedNumber(to.x, 0, CONFIG.field.width) || !boundedNumber(to.y, 0, CONFIG.field.height)
+      || !from || !to || !boundedNumber(from.x, 0, width) || !boundedNumber(from.y, 0, height)
+      || !boundedNumber(to.x, 0, width) || !boundedNumber(to.y, 0, height)
       || Math.hypot((to.x as number) - (from.x as number), (to.y as number) - (from.y as number)) > 32) return fail('Corrupt vehicle track.');
     vehicleTracks.push({ unitId: mark.unitId as number, tick: mark.tick as number, from: { x: from.x as number, y: from.y as number }, to: { x: to.x as number, y: to.y as number } });
   }
 
-  const treesRaw = obj.treeDamage ?? [], cells = Math.ceil(CONFIG.field.width / CONFIG.terrain.cell) * Math.ceil(CONFIG.field.height / CONFIG.terrain.cell);
+  const treesRaw = obj.treeDamage ?? [], cells = Math.ceil(width / CONFIG.terrain.cell) * Math.ceil(height / CONFIG.terrain.cell);
   if (!Array.isArray(treesRaw) || treesRaw.length > cells) return fail('Corrupt tree damage list.');
   const treeDamage: NonNullable<SimSnapshot['treeDamage']> = [], treeCells = new Set<number>();
   for (const raw of treesRaw) {
@@ -763,7 +770,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = cloud.pos;
     if (!boundedNumber(cloud.id, 1, Number.MAX_SAFE_INTEGER) || typeof pos !== 'object' || pos === null) return fail('Corrupt smoke cloud.');
     const p = pos as Record<string, unknown>;
-    if (!boundedNumber(p.x, 0, CONFIG.field.width) || !boundedNumber(p.y, 0, CONFIG.field.height) || !boundedNumber(cloud.radius, 1, 500) || !boundedNumber(cloud.ticksRemaining, 1, 1e6)) return fail('Corrupt smoke cloud.');
+    if (!boundedNumber(p.x, 0, width) || !boundedNumber(p.y, 0, height) || !boundedNumber(cloud.radius, 1, 500) || !boundedNumber(cloud.ticksRemaining, 1, 1e6)) return fail('Corrupt smoke cloud.');
     smokes.push({ id: cloud.id as number, pos: { x: p.x as number, y: p.y as number }, radius: cloud.radius as number, ticksRemaining: cloud.ticksRemaining as number });
   }
 
@@ -779,7 +786,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       || !Array.isArray(plan.unitIds) || !plan.unitIds.length || plan.unitIds.length > CONFIG.caps.liveEnemies
       || plan.unitIds.some((id) => !validId(id) || assignedSmokeUnits.has(id)) || new Set(plan.unitIds).size !== plan.unitIds.length
       || typeof plan.deployed !== 'boolean' || (!plan.deployed && !plan.unitIds.includes(plan.leaderId))
-      || !p || !boundedNumber(p.x, 0, CONFIG.field.width) || !boundedNumber(p.y, 0, CONFIG.field.height)
+      || !p || !boundedNumber(p.x, 0, width) || !boundedNumber(p.y, 0, height)
       || !boundedNumber(plan.deployTick, 0, Number.MAX_SAFE_INTEGER) || !Number.isSafeInteger(plan.deployTick)
       || !boundedNumber(plan.endTick, 0, Number.MAX_SAFE_INTEGER) || !Number.isSafeInteger(plan.endTick)
       || (plan.endTick as number) <= (plan.deployTick as number)) return fail('Corrupt enemy smoke assault.');
@@ -799,7 +806,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       || !boundedNumber(fire.unitId, 1, Number.MAX_SAFE_INTEGER) || !Number.isInteger(fire.unitId)
       || typeof fire.pos !== 'object' || fire.pos === null) return fail('Corrupt campfire.');
     const pos = fire.pos as Record<string, unknown>;
-    if (!boundedNumber(pos.x, 0, CONFIG.field.width) || !boundedNumber(pos.y, 0, CONFIG.field.height)
+    if (!boundedNumber(pos.x, 0, width) || !boundedNumber(pos.y, 0, height)
       || fire.radius !== CONFIG.campfire.radius
       || !boundedNumber(fire.ticksRemaining, 1, CONFIG.campfire.durationSeconds * CONFIG.tickRate)
       || !Number.isInteger(fire.ticksRemaining) || fireOwners.has(fire.unitId as number)) return fail('Corrupt campfire.');
@@ -811,7 +818,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (typeof value !== 'string' || value.length > 100) return false;
     const parts = value.split(':');
     return parts.length === 3 && parts[0]!.trim() !== '' && parts[1]!.trim() !== ''
-      && boundedNumber(Number(parts[0]), 0, CONFIG.field.width) && boundedNumber(Number(parts[1]), 0, CONFIG.field.height)
+      && boundedNumber(Number(parts[0]), 0, width) && boundedNumber(Number(parts[1]), 0, height)
       && (parts[2] === 'horizontal' || parts[2] === 'vertical');
   };
   const parseDemolitionTarget = (raw: unknown): DemolitionTarget | null => {
@@ -827,7 +834,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   const sapperPoint = (raw: unknown): raw is { x: number; y: number } => {
     if (typeof raw !== 'object' || raw === null) return false;
     const point = raw as Record<string, unknown>;
-    return boundedNumber(point.x, 4, CONFIG.field.width - 4) && boundedNumber(point.y, 4, CONFIG.field.height - 4);
+    return boundedNumber(point.x, 4, width - 4) && boundedNumber(point.y, 4, height - 4);
   };
   const positiveId = (raw: unknown): raw is number => Number.isSafeInteger(raw) && (raw as number) > 0;
   const teamsRaw = obj.enemySapperTeams ?? [], chargesRaw = obj.enemyDemolitionCharges ?? [];
@@ -882,7 +889,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       || !Number.isSafeInteger(charge.unitId) || (charge.unitId as number) < 1
       || typeof charge.pos !== 'object' || charge.pos === null) return fail('Corrupt satchel charge.');
     const pos = charge.pos as Record<string, unknown>;
-    if (!boundedNumber(pos.x, 4, CONFIG.field.width - 4) || !boundedNumber(pos.y, 4, CONFIG.field.height - 4)
+    if (!boundedNumber(pos.x, 4, width - 4) || !boundedNumber(pos.y, 4, height - 4)
       || !boundedNumber(charge.ticksRemaining, 1, CONFIG.satchel.fuseSeconds * CONFIG.tickRate)
       || !Number.isInteger(charge.ticksRemaining) || satchelIds.has(charge.id as number)
       || satchelOwners.has(charge.unitId as number)) return fail('Corrupt satchel charge.');
@@ -900,7 +907,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (!boundedNumber(flare.id, 1, Number.MAX_SAFE_INTEGER) || typeof pos !== 'object' || pos === null) return fail('Corrupt flare.');
     const p = pos as Record<string, unknown>;
     const pendingTicksRemaining = flare.pendingTicksRemaining ?? 0;
-    if (!boundedNumber(p.x, 0, CONFIG.field.width) || !boundedNumber(p.y, 0, CONFIG.field.height) || flare.radius !== CONFIG.flare.radius || !boundedNumber(flare.ticksRemaining, 1, CONFIG.flare.durationSeconds * CONFIG.tickRate) || !boundedNumber(pendingTicksRemaining, 0, CONFIG.flare.deploymentDelaySeconds * CONFIG.tickRate)) return fail('Corrupt flare.');
+    if (!boundedNumber(p.x, 0, width) || !boundedNumber(p.y, 0, height) || flare.radius !== CONFIG.flare.radius || !boundedNumber(flare.ticksRemaining, 1, CONFIG.flare.durationSeconds * CONFIG.tickRate) || !boundedNumber(pendingTicksRemaining, 0, CONFIG.flare.deploymentDelaySeconds * CONFIG.tickRate)) return fail('Corrupt flare.');
     flares.push({ id: flare.id as number, pos: { x: p.x as number, y: p.y as number }, radius: flare.radius as number, pendingTicksRemaining: pendingTicksRemaining as number, ticksRemaining: flare.ticksRemaining as number });
   }
 
@@ -914,7 +921,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = k.pos;
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt strike position.');
     const pp = pos as Record<string, unknown>;
-    if (!boundedNumber(pp.x, 0, CONFIG.field.width) || !boundedNumber(pp.y, 0, CONFIG.field.height)) return fail('Strike out of bounds.');
+    if (!boundedNumber(pp.x, 0, width) || !boundedNumber(pp.y, 0, height)) return fail('Strike out of bounds.');
     if (!boundedNumber(k.landTick, 0, 1e9) || !boundedNumber(k.radius, 1, 1e4) || !boundedNumber(k.damage, 0, 1e6) || !boundedNumber(k.suppressionAmount, 0, 1e4)) {
       return fail('Corrupt strike stats.');
     }
@@ -936,7 +943,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = b.pos;
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt sandbag position.');
     const pp = pos as Record<string, unknown>;
-    if (!boundedNumber(pp.x, 0, CONFIG.field.width) || !boundedNumber(pp.y, 0, CONFIG.field.height)) return fail('Sandbag out of bounds.');
+    if (!boundedNumber(pp.x, 0, width) || !boundedNumber(pp.y, 0, height)) return fail('Sandbag out of bounds.');
     if (b.health !== undefined && !boundedNumber(b.health, 0, CONFIG.fortification.sandbagHealth)) return fail('Corrupt sandbag health.');
     sandbags.push({ id: b.id as number, pos: { x: pp.x as number, y: pp.y as number }, ...(b.health === undefined ? {} : { health: b.health as number }) });
   }
@@ -953,7 +960,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = trench.pos;
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt trench position.');
     const pp = pos as Record<string, unknown>;
-    if (!boundedNumber(pp.x, 0, CONFIG.field.width) || !boundedNumber(pp.y, 0, CONFIG.field.height)) return fail('Trench out of bounds.');
+    if (!boundedNumber(pp.x, 0, width) || !boundedNumber(pp.y, 0, height)) return fail('Trench out of bounds.');
     if (trench.health !== undefined && !boundedNumber(trench.health, 0, CONFIG.fortification.trenchHealth)) return fail('Corrupt trench health.');
     trenches.push({ id: trench.id as number, pos: { x: pp.x as number, y: pp.y as number }, ...(trench.health === undefined ? {} : { health: trench.health as number }) });
   }
@@ -968,7 +975,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = bunker.pos;
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt bunker position.');
     const p = pos as Record<string, unknown>;
-    if (!boundedNumber(p.x, 0, CONFIG.field.width) || !boundedNumber(p.y, 0, CONFIG.field.height)) return fail('Bunker out of bounds.');
+    if (!boundedNumber(p.x, 0, width) || !boundedNumber(p.y, 0, height)) return fail('Bunker out of bounds.');
     if (bunker.health !== undefined && !boundedNumber(bunker.health, 1, CONFIG.bunker.health)) return fail('Corrupt bunker health.');
     bunkers.push({ id: bunker.id as number, pos: { x: p.x as number, y: p.y as number },
       ...(bunker.health === undefined ? {} : { health: bunker.health as number }) });
@@ -983,8 +990,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const wire = raw as Record<string, unknown>, p = wire.pos as Record<string, unknown> | undefined;
     if (!boundedNumber(wire.id, 1, Number.MAX_SAFE_INTEGER) || !Number.isSafeInteger(wire.id)
       || wireIds.has(wire.id as number)) return fail('Corrupt barbed wire id.');
-    if (!p || typeof p !== 'object' || !boundedNumber(p.x, CONFIG.barbedWire.halfLength, CONFIG.field.width - CONFIG.barbedWire.halfLength)
-      || !boundedNumber(p.y, CONFIG.barbedWire.halfDepth, CONFIG.field.height - CONFIG.barbedWire.halfDepth)) return fail('Barbed wire out of bounds.');
+    if (!p || typeof p !== 'object' || !boundedNumber(p.x, CONFIG.barbedWire.halfLength, width - CONFIG.barbedWire.halfLength)
+      || !boundedNumber(p.y, CONFIG.barbedWire.halfDepth, height - CONFIG.barbedWire.halfDepth)) return fail('Barbed wire out of bounds.');
     if (!boundedNumber(wire.cutTicks, 0, CONFIG.barbedWire.cutSeconds * CONFIG.tickRate - 1)
       || !Number.isInteger(wire.cutTicks)) return fail('Corrupt wire cutting progress.');
     wireIds.add(wire.id as number);
@@ -1001,7 +1008,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = pit.pos;
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt mortar pit position.');
     const p = pos as Record<string, unknown>;
-    if (!boundedNumber(p.x, 0, CONFIG.field.width) || !boundedNumber(p.y, 0, CONFIG.field.height)) return fail('Mortar pit out of bounds.');
+    if (!boundedNumber(p.x, 0, width) || !boundedNumber(p.y, 0, height)) return fail('Mortar pit out of bounds.');
     mortarPits.push({ id: pit.id as number, pos: { x: p.x as number, y: p.y as number } });
   }
 
@@ -1016,7 +1023,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = laid.pos;
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt mine position.');
     const mp = pos as Record<string, unknown>;
-    if (!boundedNumber(mp.x, 0, CONFIG.field.width) || !boundedNumber(mp.y, 0, CONFIG.field.height)) {
+    if (!boundedNumber(mp.x, 0, width) || !boundedNumber(mp.y, 0, height)) {
       return fail('Mine out of bounds.');
     }
     if (typeof laid.armed !== 'boolean') return fail('Corrupt mine arming state.');
@@ -1044,9 +1051,9 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = site.pos;
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt construction position.');
     const p = pos as Record<string, unknown>;
-    if (!boundedNumber(p.x, 0, CONFIG.field.width) || !boundedNumber(p.y, 0, CONFIG.field.height)) return fail('Construction site out of bounds.');
-    if (site.kind === 'barbedWire' && (!boundedNumber(p.x, CONFIG.barbedWire.halfLength, CONFIG.field.width - CONFIG.barbedWire.halfLength)
-      || !boundedNumber(p.y, CONFIG.barbedWire.halfDepth, CONFIG.field.height - CONFIG.barbedWire.halfDepth))) return fail('Wire construction out of bounds.');
+    if (!boundedNumber(p.x, 0, width) || !boundedNumber(p.y, 0, height)) return fail('Construction site out of bounds.');
+    if (site.kind === 'barbedWire' && (!boundedNumber(p.x, CONFIG.barbedWire.halfLength, width - CONFIG.barbedWire.halfLength)
+      || !boundedNumber(p.y, CONFIG.barbedWire.halfDepth, height - CONFIG.barbedWire.halfDepth))) return fail('Wire construction out of bounds.');
     if (!boundedNumber(site.totalTicks, 1, 1e6) || !boundedNumber(site.ticksRemaining, 0, site.totalTicks as number)) {
       return fail('Corrupt construction timer.');
     }
@@ -1062,7 +1069,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = bridge.pos;
     if (!boundedNumber(bridge.id, 1, Number.MAX_SAFE_INTEGER) || typeof pos !== 'object' || pos === null) return fail('Corrupt built bridge.');
     const p = pos as Record<string, unknown>;
-    if (!boundedNumber(p.x, 0, CONFIG.field.width) || !boundedNumber(p.y, 0, CONFIG.field.height)) return fail('Built bridge out of bounds.');
+    if (!boundedNumber(p.x, 0, width) || !boundedNumber(p.y, 0, height)) return fail('Built bridge out of bounds.');
     if (bridge.axis !== 'horizontal' && bridge.axis !== 'vertical') return fail('Corrupt bridge axis.');
     if (!boundedNumber(bridge.halfWidth, 5, 100) || !boundedNumber(bridge.halfLength, 5, 200)) return fail('Corrupt bridge dimensions.');
     builtBridges.push({ id: bridge.id as number, pos: { x: p.x as number, y: p.y as number }, axis: bridge.axis, halfWidth: bridge.halfWidth as number, halfLength: bridge.halfLength as number });
@@ -1089,7 +1096,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const pos = b.pos;
     if (typeof pos !== 'object' || pos === null) return fail('Corrupt building position.');
     const bp = pos as Record<string, unknown>;
-    if (!boundedNumber(bp.x, 0, CONFIG.field.width) || !boundedNumber(bp.y, 0, CONFIG.field.height)) {
+    if (!boundedNumber(bp.x, 0, width) || !boundedNumber(bp.y, 0, height)) {
       return fail('Building out of bounds.');
     }
     const footprint = CONFIG.buildings.footprints[b.kind as BuildingKind];
@@ -1293,14 +1300,15 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       if (a.species !== 'cow' && a.species !== 'sheep' && a.species !== 'deer') return fail('Unknown animal species.');
       if (typeof a.pos !== 'object' || a.pos === null) return fail('Corrupt animal position.');
       const pos = a.pos as Record<string, unknown>;
-      if (!boundedNumber(pos.x, 0, CONFIG.field.width) || !boundedNumber(pos.y, 0, CONFIG.field.height)
+      if (!boundedNumber(pos.x, 0, width) || !boundedNumber(pos.y, 0, height)
         || !boundedNumber(a.heading, -1e9, 1e9) || !boundedNumber(a.frightenedUntil, 0, Number.MAX_SAFE_INTEGER)) return fail('Corrupt animal state.');
       animals.push({ species: a.species, pos: { x: pos.x as number, y: pos.y as number }, heading: a.heading as number, frightenedUntil: a.frightenedUntil as number });
     }
   }
 
   const snap: SimSnapshot = {
-    schemaVersion: 33,
+    schemaVersion: 34,
+    battlefieldSize,
     personnel,
     ...(obj.runMode === 'operation' || obj.runMode === 'campaign' || obj.runMode === 'assault' ? { runMode: obj.runMode } : {}),
     season,

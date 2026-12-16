@@ -259,7 +259,7 @@ export class RadioDirector {
     const interrupted = this.interruptedBanter; this.interruptedBanter = false; return interrupted;
   }
 
-  consider(events: readonly SimEvent[], units: readonly Unit[], tick: number, weather?: WeatherKind, country?: CampaignCountry, wavePhase?: WavePhase, waveIndex = 0): ChatterResult | null {
+  consider(events: readonly SimEvent[], units: readonly Unit[], tick: number, weather?: WeatherKind, country?: CampaignCountry, wavePhase?: WavePhase, waveIndex = 0, field: { width: number; height: number } = CONFIG.field): ChatterResult | null {
     const combat = events.some((event) => ['shot', 'explosion', 'artilleryImpact', 'enemyBarrageIncoming', 'grenadeThrown', 'scoutContact', 'breakthrough', 'unitDied', 'buildingDestroyed'].includes(event.type)
       || (event.type === 'wavePhase' && event.phase === 'spawning'));
     const quiet = !combat && (wavePhase === undefined || wavePhase === 'prep' || wavePhase === 'advance')
@@ -276,7 +276,7 @@ export class RadioDirector {
         candidates.push({ team: 'friendly', cue: 'contact', priority: 2, speakerId: event.unitId, text: messages[event.kind] });
       } else if (event.type === 'scoutContact') {
         const label = event.role === 'vehicle' ? 'Tank' : event.role === 'mg_team' ? 'Machine-gun team' : event.role === 'sapper' ? 'Sappers' : event.role === 'troop_transport' ? 'Troop transport' : 'Enemy infantry';
-        candidates.push({ team: 'friendly', cue: 'contact', priority: event.role === 'vehicle' ? 4 : 2, speakerId: event.unitId, pos: event.pos, text: `${label} observed. ${directionCallout(event.pos, 'friendly')}` });
+        candidates.push({ team: 'friendly', cue: 'contact', priority: event.role === 'vehicle' ? 4 : 2, speakerId: event.unitId, pos: event.pos, text: `${label} observed. ${directionCallout(event.pos, 'friendly', field)}` });
       } else if (event.type === 'grenadesResupplied' || event.type === 'rocketsResupplied' || event.type === 'mortarBombsResupplied') {
         candidates.push({ team: 'friendly', cue: 'supplies', priority: 1, speakerId: event.officerId, text: `${event.type === 'rocketsResupplied' ? 'Rockets' : event.type === 'mortarBombsResupplied' ? 'Mortar bombs' : 'Grenades'} delivered.` });
       } else if (event.type === 'wavePhase'  && event.phase === 'spawning') {
@@ -284,8 +284,8 @@ export class RadioDirector {
       } else if (event.type === 'waveCleared') {
         candidates.push({ team: 'friendly', cue: 'clear', priority: 2, text: 'That attack is over. Reload and check the wounded.' });
       } else if (event.type === 'breakthrough') {
-        candidates.push({ team: 'friendly', cue: 'breakthrough', priority: 5, pos: event.pos, text: `Enemy through the line! Cover the gap! ${directionCallout(event.pos, 'friendly')}` });
-        candidates.push({ team: 'enemy', role: event.role, cue: 'breakthrough', priority: 4, speakerId: event.unitId, pos: event.pos, text: `Durchbruch! ${directionCallout(event.pos, 'enemy')}` });
+        candidates.push({ team: 'friendly', cue: 'breakthrough', priority: 5, pos: event.pos, text: `Enemy through the line! Cover the gap! ${directionCallout(event.pos, 'friendly', field)}` });
+        candidates.push({ team: 'enemy', role: event.role, cue: 'breakthrough', priority: 4, speakerId: event.unitId, pos: event.pos, text: `Durchbruch! ${directionCallout(event.pos, 'enemy', field)}` });
       } else if (event.type === 'unitDied') {
         const speakerTeam: Team = event.team === 'friendly' ? 'enemy' : 'friendly';
         const speakers = units.filter((unit) => unit.team === speakerTeam && unit.health > 0);
@@ -310,10 +310,10 @@ export class RadioDirector {
       } else if (event.type === 'enemyBarrageIncoming') {
         // Enemy guns ranging the line: the Axis call it to their own troops, and
         // the Allied line shouts the warning back.
-        candidates.push({ team: 'enemy', cue: 'artillery', priority: 4, pos: event.pos, text: `Feuerschlag angefordert! ${directionCallout(event.pos, 'enemy')}` });
-        candidates.push({ team: 'friendly', cue: 'artillery', priority: 5, pos: event.pos, text: `Incoming artillery! Take cover! ${directionCallout(event.pos, 'friendly')}` });
+        candidates.push({ team: 'enemy', cue: 'artillery', priority: 4, pos: event.pos, text: `Feuerschlag angefordert! ${directionCallout(event.pos, 'enemy', field)}` });
+        candidates.push({ team: 'friendly', cue: 'artillery', priority: 5, pos: event.pos, text: `Incoming artillery! Take cover! ${directionCallout(event.pos, 'friendly', field)}` });
       } else if (event.type === 'artilleryImpact') {
-        candidates.push({ team: 'enemy', cue: 'artillery', priority: 3, pos: event.pos, text: `Granateneinschlag! Deckung! ${directionCallout(event.pos, 'enemy')}` });
+        candidates.push({ team: 'enemy', cue: 'artillery', priority: 3, pos: event.pos, text: `Granateneinschlag! Deckung! ${directionCallout(event.pos, 'enemy', field)}` });
       } else if (event.type === 'constructionCompleted') {
         candidates.push({ team: 'friendly', role: 'engineer', cue: 'construction', priority: 2, pos: event.pos, text: `${event.kind === 'barbedWire' ? 'Barbed wire' : event.kind === 'sandbag' ? 'Sandbags' : event.kind === 'mine' ? 'Mine' : event.kind === 'mortarPit' ? 'Mortar pit' : event.kind === 'bridge' ? 'Bridge' : event.kind === 'bunker' ? 'Bunker' : 'Trench'} ready.` });
       } else if (event.type === 'weaponUpgraded') {
@@ -332,7 +332,7 @@ export class RadioDirector {
         if (target !== undefined) candidates.push({ team: target.team, role: target.role, cue: 'wounded', priority: 3, speakerId: target.id, pos: event.to, text: target.team === 'friendly' ? 'I’m hit! Need cover!' : 'Getroffen! Ich brauche Deckung!' });
       } else if (event.type === 'shot' && Math.random() < 0.012) {
         const shooter = units.find((unit) => unit.id === event.shooterId);
-        if (shooter) candidates.push({ team: event.shooterTeam, role: shooter.role, cue: 'contact', priority: 1, speakerId: shooter.id, pos: event.to, text: event.shooterTeam === 'friendly' ? `Contact! ${directionCallout(event.to, 'friendly')}` : `Feindkontakt! ${directionCallout(event.to, 'enemy')}` });
+        if (shooter) candidates.push({ team: event.shooterTeam, role: shooter.role, cue: 'contact', priority: 1, speakerId: shooter.id, pos: event.to, text: event.shooterTeam === 'friendly' ? `Contact! ${directionCallout(event.to, 'friendly', field)}` : `Feindkontakt! ${directionCallout(event.to, 'enemy', field)}` });
       }
     }
 
@@ -391,7 +391,7 @@ export class RadioDirector {
     const line = options[Math.floor(Math.random() * options.length)] ?? lines[0] ?? 'Stay alert. Keep your position.';
     let text = chosen.text ?? line;
     if (!chosen.text && chosen.pos !== undefined && ['contact', 'artillery', 'breakthrough', 'airSupport', 'flare'].includes(chosen.cue) && Math.random() < 0.72) {
-      text = `${text} ${directionCallout(chosen.pos, chosen.team)}`;
+      text = `${text} ${directionCallout(chosen.pos, chosen.team, field)}`;
     }
     this.recentLines.push(chosen.text ?? line);
     if (this.recentLines.length > 8) this.recentLines.shift();
@@ -405,11 +405,11 @@ export class RadioDirector {
   }
 }
 
-function directionCallout(pos: { x: number; y: number }, team: Team): string {
-  const centerX = CONFIG.field.width / 2;
-  const centerY = CONFIG.field.height / 2;
-  const horizontal = pos.x < centerX - CONFIG.field.width * 0.14 ? 'west' : pos.x > centerX + CONFIG.field.width * 0.14 ? 'east' : '';
-  const vertical = pos.y < centerY - CONFIG.field.height * 0.14 ? 'north' : pos.y > centerY + CONFIG.field.height * 0.14 ? 'south' : '';
+function directionCallout(pos: { x: number; y: number }, team: Team, field: { width: number; height: number } = CONFIG.field): string {
+  const centerX = field.width / 2;
+  const centerY = field.height / 2;
+  const horizontal = pos.x < centerX - field.width * 0.14 ? 'west' : pos.x > centerX + field.width * 0.14 ? 'east' : '';
+  const vertical = pos.y < centerY - field.height * 0.14 ? 'north' : pos.y > centerY + field.height * 0.14 ? 'south' : '';
   const direction = [vertical, horizontal].filter(Boolean).join('-');
   if (team === 'enemy') {
     const germanDirections: Record<string, string> = {

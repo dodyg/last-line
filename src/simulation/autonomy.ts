@@ -1,5 +1,6 @@
 import { SelfPreservation } from './self-preservation';
 import { CONFIG } from '../content/config';
+import { fieldHeight } from '../content/map-sizes';
 import type { FieldOrders } from './tactics';
 import type { SimState, Unit, Vec2 } from './types';
 
@@ -62,7 +63,7 @@ export class SquadAutonomy {
       if (!leader || leader.path.length || leader.pinned || leader.buildingPosition) continue;
       const lost = group.filter(u => free(u) && Math.hypot(u.pos.x - leader.pos.x, u.pos.y - leader.pos.y) > 145);
       if (lost.length) dispatch(lost.map(u => u.id), {
-        x: leader.pos.x, y: leader.pos.y > CONFIG.field.height - 50 ? leader.pos.y - 36 : leader.pos.y + 36,
+        x: leader.pos.x, y: leader.pos.y > fieldHeight(state.terrain) - 50 ? leader.pos.y - 36 : leader.pos.y + 36,
       });
     }
   }

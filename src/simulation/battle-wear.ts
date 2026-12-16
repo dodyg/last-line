@@ -1,4 +1,4 @@
-import { CONFIG } from '../content/config';
+import { fieldHeight, fieldWidth } from '../content/map-sizes';
 import { isRiverAt, type TerrainData } from './terrain';
 import { bridgeContains } from './bridges';
 import type { SimState, Vec2 } from './types';
@@ -19,7 +19,7 @@ export function recordVehicleTracks(state: SimState, zones: TerrainData['zones']
     const points = [unit.prevPos, { x: (unit.prevPos.x + unit.pos.x) / 2, y: (unit.prevPos.y + unit.pos.y) / 2 }, unit.pos];
     const nx = -dy / distance, ny = dx / distance;
     const footprint = points.flatMap((point) => [-7, 0, 7].map((offset) => ({ x: point.x + nx * offset, y: point.y + ny * offset })));
-    if (footprint.some((point) => point.x < 0 || point.y < 0 || point.x >= CONFIG.field.width || point.y >= CONFIG.field.height
+    if (footprint.some((point) => point.x < 0 || point.y < 0 || point.x >= fieldWidth(state.terrain) || point.y >= fieldHeight(state.terrain)
       || isRiverAt(zones, state.seed, point.x, point.y)
       || state.terrain.bridges?.some((bridge) => bridgeContains(bridge, point)))) continue;
     let last: VehicleTrack | undefined;

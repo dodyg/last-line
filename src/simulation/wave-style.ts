@@ -1,4 +1,5 @@
 import { CONFIG } from '../content/config';
+import { battlefieldMetrics } from '../content/map-sizes';
 import type { SimState, Unit, Vec2 } from './types';
 
 export const styles = ['Classic', 'Rally', 'Rush', 'Split'] as const;
@@ -33,12 +34,14 @@ export function waveCheckpoint(s: SimState, unit: Unit): Vec2 | undefined {
   if (unit.role !== 'rifle' && unit.role !== 'assault') return;
   const style = waveStyle(s);
   if (style === 'Classic' || style === 'Rush') return;
-  const limit = CONFIG.field.height * .65;
+  const metrics = battlefieldMetrics(s.terrain);
+  const limit = metrics.height * .65;
+  const targetY = metrics.height * 290 / 720;
   let best = Infinity;
   let point: Vec2 | undefined;
   const consider = (x: number, y: number) => {
     if (y < unit.pos.y + 60 || y > limit) return;
-    const score = Math.abs(x - unit.laneX) + Math.abs(y - 290) * .24;
+    const score = Math.abs(x - unit.laneX) + Math.abs(y - targetY) * .24;
     if (score < best && score < 200) { best = score; point = { x, y }; }
   };
   if (style === 'Rally') {

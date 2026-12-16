@@ -13,6 +13,7 @@ import { MAX_WRECKS, recordVehicleTracks } from './battle-wear';
 import { AMBUSH_ARCS, ambushShape, insideAmbushArc, supportsAmbush } from './ambush';
 import { campaignGoal, operationSector, operationTarget, OPERATION_RADIUS, sectorWaves } from '../content/operations';
 import { CONFIG } from '../content/config';
+import { battlefieldMetrics, startingSquadPositions } from '../content/map-sizes';
 import { campaignSeason } from '../content/campaign-story';
 import { demolitionSites, demolitionTargetExists, sameDemolitionTarget } from './sappers';
 import { fenceDemolitionError } from './fence-demolition';
@@ -150,6 +151,8 @@ export class Simulation {
   orders = new FieldOrders();
   readonly content: Content;
   state: SimState;
+  /** Size-relative anchors for the current map (cached per terrain). */
+  private get map() { return battlefieldMetrics(this.state.terrain); }
   /** Pause gate owned by the UI; a paused sim steps nothing and takes no commands. */
   paused = false;
   private pendingEvents: SimEvent[] = [];
@@ -190,9 +193,11 @@ export class Simulation {
     this.terrainKinds = terrain.kinds;
     this.buildingSpecs = terrain.buildings;
     const squad = CONFIG.start.squad;
+    const startPositions = startingSquadPositions(terrain.terrain, squad.length);
     const state: SimState = {
+      battlefieldSize: terrain.battlefieldSize ?? 'small',
       season: terrain.season,
-      schemaVersion: 33,
+      schemaVersion: 34,
       personnel: emptyPersonnel(),
       ...(terrain.campaignCountry === undefined ? {} : { campaignCountry: terrain.campaignCountry }),
       seed,
@@ -270,8 +275,8 @@ export class Simulation {
     };
     this.state = state;
     this.instantiateBuildings();
-    for (const member of squad) {
-      this.spawnFriendly(member.role, member.pos);
+    for (let index = 0; index < squad.length; index++) {
+      this.spawnFriendly(squad[index]!.role, startPositions[index]!);
     }
   }
 
@@ -325,11 +330,13 @@ export class Simulation {
     // A save from before buildings existed has no record of them, so its map is
     // generated without any rather than with structures the save cannot describe.
     const withBuildings = snap.terrainHasBuildings !== false;
+    const battlefieldSize = snap.battlefieldSize ?? 'small';
     const season = snap.campaignCountry !== undefined && (snap.terrainLayoutVersion ?? 1) >= 4
       ? campaignSeason(snap.campaignCountry, snap.mapsCleared ?? Math.max(0, mapNumber - 1), campaignGoal(snap))
       : snap.season ?? (snap.weather?.toLowerCase().includes('snow') ? 'winter' : seasonForSeed(snap.seed));
-    const sim = new Simulation(base, content, generateTerrain(mapTerrainSeed(base, mapNumber), withBuildings, snap.terrainLayoutVersion ?? 1, snap.campaignCountry, season), withBuildings);
+    const sim = new Simulation(base, content, generateTerrain(mapTerrainSeed(base, mapNumber), withBuildings, snap.terrainLayoutVersion ?? 1, snap.campaignCountry, season, battlefieldSize), withBuildings);
     const s = sim.state;
+    s.battlefieldSize = battlefieldSize;
     // The constructor uses the run seed for identity; terrain lookups need this map's seed.
     s.seed = mapTerrainSeed(base, mapNumber);
     const cloneUnit = (u: Unit): Unit => ({
@@ -463,6 +470,7 @@ export class Simulation {
     };
     return {
       schemaVersion: s.schemaVersion,
+      battlefieldSize: s.battlefieldSize,
       season: s.season,
       ...(s.campaignCountry === undefined ? {} : { campaignCountry: s.campaignCountry }),
       seed: s.seed,
@@ -821,7 +829,7 @@ export class Simulation {
    */
   terrainData(): TerrainData {
     const s = this.state;
-    const data = generateTerrain(s.seed, this.terrainHasBuildings, this.terrainLayoutVersion, s.campaignCountry, s.season);
+    const data = generateTerrain(s.seed, this.terrainHasBuildings, this.terrainLayoutVersion, s.campaignCountry, s.season, s.battlefieldSize);
     for (const cell of s.demolishedFenceCells ?? []) {
       data.kinds[cell] = TERRAIN_KIND.open;
       data.terrain.blocked[cell] = 0;
@@ -891,7 +899,7 @@ export class Simulation {
     // soldier cannot be left stranded on the line waiting for one more order.
     const reachedExit = s.units.filter(
       (unit) => unit.team === 'friendly' && unit.health > 0 && !unit.dead
-        && unit.crossed !== true && !unit.patrol && unit.pos.y <= CONFIG.crossing.thresholdY,
+        && unit.crossed !== true && !unit.patrol && unit.pos.y <= this.map.thresholdY,
     );
     for (const unit of reachedExit) {
       delete unit.buildingOrder;
@@ -910,7 +918,7 @@ export class Simulation {
     for (const unit of s.units) {
       if (unit.team !== 'friendly' || unit.crossed !== true || unit.health <= 0 || unit.dead) continue;
       const marched = this.stepMarcher(unit);
-      if (!marched || unit.pos.y > CONFIG.crossing.thresholdY) continue;
+      if (!marched || unit.pos.y > this.map.thresholdY) continue;
       leaving.push(unit);
       this.emit({ type: 'unitCrossed', unitId: unit.id, remaining: this.livingFriendlies().length });
     }
@@ -951,7 +959,7 @@ export class Simulation {
     const speedPerTick = this.speedOf(marcher) / CONFIG.tickRate;
     // South of the line by at least a full step, so it reads as off the map
     // rather than stopped exactly on the boundary.
-    marcher.pos = { x: marcher.pos.x, y: CONFIG.crossing.thresholdY - speedPerTick - 1 };
+    marcher.pos = { x: marcher.pos.x, y: this.map.thresholdY - speedPerTick - 1 };
     marcher.moveGoal = { ...marcher.pos };
     if (marcher.path.length > 0) marcher.path = [];
     return true;
@@ -1047,6 +1055,7 @@ export class Simulation {
     s.terrainHasBuildings = true;
     s.terrain = terrainData.terrain;
     s.terrain.bridges = terrainData.zones.bridges;
+    s.battlefieldSize = terrainData.battlefieldSize ?? 'small';
     this.terrainKinds = terrainData.kinds;
     s.animals = this.generateAnimals(terrainData, s.seed);
     // New map, new water, mud, and a fresh set of buildings. Nothing carries over:
@@ -1106,7 +1115,7 @@ export class Simulation {
       return;
     }
     if (s.scheduler.waveIndex < CONFIG.crossing.captureAfterWaves) return;
-    const zone = CONFIG.crossing.captureZone;
+    const zone = this.map.captureZone;
     const defenders = this.livingFriendlies().filter((unit) => dist(unit.pos, zone) <= CONFIG.crossing.captureRadius);
     const contested = s.units.some((unit) => unit.team === 'enemy' && unit.health > 0 && dist(unit.pos, zone) <= CONFIG.crossing.captureRadius);
     if (defenders.length >= CONFIG.crossing.captureMinSoldiers && !contested) {
@@ -1220,7 +1229,7 @@ export class Simulation {
         .sort((a, b) => dist(leader.pos, a.pos) - dist(leader.pos, b.pos) || a.id - b.id)[0];
       if (!target) continue;
       const pos = { x: leader.pos.x + (target.pos.x - leader.pos.x) * .55, y: leader.pos.y + (target.pos.y - leader.pos.y) * .55 };
-      const goal = nearestOpenCell(s.terrain, { x: pos.x, y: Math.min(CONFIG.breakthroughY + 8, pos.y + CONFIG.smoke.radius + s.terrain.cell) }, 3);
+      const goal = nearestOpenCell(s.terrain, { x: pos.x, y: Math.min(this.map.breakthroughY + 8, pos.y + CONFIG.smoke.radius + s.terrain.cell) }, 3);
       if (!goal || !this.findEnemyPath(leader.pos, goal, leader).reachable) continue;
       const deployTick = s.ticks + sec(tuning.warningSeconds);
       plans.push({ id: s.nextEntityId++, leaderId: leader.id, unitIds: squad.map((unit) => unit.id), pos, deployTick,
@@ -1237,7 +1246,7 @@ export class Simulation {
     if (smokeAssaultPhase(plan, this.state.ticks) === 'warning') { unit.advance = false; unit.path = []; return true; }
     const goal = nearestOpenCell(this.state.terrain, {
       x: plan.pos.x + Math.max(-CONFIG.smoke.radius * .6, Math.min(CONFIG.smoke.radius * .6, unit.pos.x - plan.pos.x)),
-      y: Math.min(CONFIG.breakthroughY + 8, plan.pos.y + CONFIG.smoke.radius + this.state.terrain.cell),
+      y: Math.min(this.map.breakthroughY + 8, plan.pos.y + CONFIG.smoke.radius + this.state.terrain.cell),
     }, 3);
     if (!goal || unit.pos.y >= goal.y - this.state.terrain.cell * .5) return false;
     if (!unit.path.length || !unit.moveGoal || dist(unit.moveGoal, goal) > this.state.terrain.cell) {
@@ -1283,7 +1292,7 @@ export class Simulation {
   private deployArrivals(squad: readonly Unit[], offset = 0): void {
     const slots = this.arrivalFormation(squad.length + offset).slice(offset);
     squad.forEach((unit, index) => {
-      const slot = slots[index] ?? { x: CONFIG.field.width / 2, y: CONFIG.assembly.endY };
+      const slot = slots[index] ?? { x: this.map.width / 2, y: this.map.assembly.endY };
       const snapped = nearestOpenCell(this.state.terrain, slot, 4) ?? slot;
       unit.pos = { x: snapped.x, y: snapped.y };
       unit.prevPos = { x: snapped.x, y: snapped.y };
@@ -1324,8 +1333,9 @@ export class Simulation {
   /** Column-major slots centred on the field, working north from the assembly end. */
   private arrivalFormation(count: number): Vec2[] {
     const { columns, rowSpacing } = CONFIG.crossing;
-    const { startY, endY, spacing } = CONFIG.assembly;
-    const centre = CONFIG.field.width / 2;
+    const { startY, endY } = this.map.assembly;
+    const { spacing } = CONFIG.assembly;
+    const centre = this.map.width / 2;
     const perRow = Math.max(1, Math.floor(columns));
     const gridRows = Math.max(1, Math.floor((endY - startY) / rowSpacing) + 1);
     const slots: Vec2[] = [];
@@ -1334,7 +1344,7 @@ export class Simulation {
       const column = index % perRow;
       const x = centre + (column - (perRow - 1) / 2) * spacing;
       slots.push({
-        x: Math.max(12, Math.min(CONFIG.field.width - 12, x)),
+        x: Math.max(12, Math.min(this.map.width - 12, x)),
         y: endY - row * rowSpacing,
       });
     }
@@ -1344,7 +1354,7 @@ export class Simulation {
       const row = index - perRow * gridRows;
       const column = index % perRow;
       slots.push({
-        x: Math.max(12, Math.min(CONFIG.field.width - 12, centre + (column - (perRow - 1) / 2) * spacing)),
+        x: Math.max(12, Math.min(this.map.width - 12, centre + (column - (perRow - 1) / 2) * spacing)),
         y: Math.max(12, startY + (row % 4) * rowSpacing),
       });
     }
@@ -1907,7 +1917,7 @@ export class Simulation {
     // Pick windows facing the enemy; roof positions use the same facade slots.
     const opposing = this.state.units.filter((u) => u.team !== unit.team && !u.dead && u.health > 0);
     const enemy = opposing.sort((a, b) => dist(a.pos, unit.pos) - dist(b.pos, unit.pos))[0];
-    const aim = enemy?.pos ?? { x: unit.pos.x, y: unit.team === 'friendly' ? 0 : CONFIG.field.height };
+    const aim = enemy?.pos ?? { x: unit.pos.x, y: unit.team === 'friendly' ? 0 : this.map.height };
     slots.sort((a, b) => dist(buildingSlot(building, { buildingId: building.id, level, slot: a }, this.state.terrain.cell), aim)
       - dist(buildingSlot(building, { buildingId: building.id, level, slot: b }, this.state.terrain.cell), aim));
     const position: BuildingPosition = { buildingId: building.id, level, slot: slots[0]! };
@@ -2037,7 +2047,7 @@ export class Simulation {
 
   private commandPatrol(unitIds: readonly number[], from: Vec2, to: Vec2): CommandResult {
     const area = patrolArea(from, to);
-    if (!validPatrolArea(area)) return { ok: false, reason: 'Mark an area at least 48 × 48 inside the battlefield.' };
+    if (!validPatrolArea(area, this.map)) return { ok: false, reason: 'Mark an area at least 48 × 48 inside the battlefield.' };
     const selected = this.state.units.filter((unit) => unitIds.includes(unit.id) && unit.team === 'friendly' && isPatrolRole(unit.role)
       && !unit.dead && unit.health > 0 && !unit.crossed && !unit.pinned);
     if (!selected.length) return { ok: false, reason: 'Select an unpinned rifleman, scout, sniper, or medic to patrol.' };
@@ -2147,7 +2157,7 @@ export class Simulation {
     // snapped - a spacing finer than the terrain cell, or a corner where slots
     // clamp together - and two soldiers sent to one tile would spend the march
     // shoving each other off it, so duplicates are dropped rather than shared.
-    const snapped = layout(pos, selected.length, formation).concat(this.formationSlots(pos, selected.length * 2 + 2))
+    const snapped = layout(pos, selected.length, formation, this.map).concat(this.formationSlots(pos, selected.length * 2 + 2))
       .map((slot) => nearestOpenCell(this.state.terrain, slot, 3))
       .filter((dest): dest is Vec2 => dest !== null);
     const slots: Vec2[] = [];
@@ -2216,8 +2226,8 @@ export class Simulation {
       for (let dy = -ring; dy <= ring; dy++) {
         for (let dx = -ring; dx <= ring; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-          const x = clamp(centre.x + dx * spacing, CONFIG.field.width);
-          const y = clamp(centre.y + dy * spacing, CONFIG.field.height);
+          const x = clamp(centre.x + dx * spacing, this.map.width);
+          const y = clamp(centre.y + dy * spacing, this.map.height);
           const key = `${Math.round(x)},${Math.round(y)}`;
           if (seen.has(key)) continue;
           seen.add(key);
@@ -2264,12 +2274,12 @@ export class Simulation {
     if (this.state.points < cost) return { ok: false, reason: `Not enough points for a ${def.label} (${cost}).` };
     const friendlies = this.rosterSize;
     if (friendlies >= CONFIG.caps.friendly) return { ok: false, reason: `Squad is at capacity (${CONFIG.caps.friendly}).` };
-    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 8 || pos.x > CONFIG.field.width - 8) return { ok: false, reason: 'Deploy inside the battlefield.' };
-    if (pos.y < CONFIG.deploymentZone.yMin || pos.y > CONFIG.deploymentZone.yMax) {
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 8 || pos.x > this.map.width - 8) return { ok: false, reason: 'Deploy inside the battlefield.' };
+    if (pos.y < this.map.deploymentZone.yMin || pos.y > this.map.deploymentZone.yMax) {
       return { ok: false, reason: 'Deploy in the southern zone.' };
     }
     const dest = nearestOpenCell(this.state.terrain, pos, 2);
-    if (dest === null || dest.y < CONFIG.deploymentZone.yMin) return { ok: false, reason: 'No room to deploy there.' };
+    if (dest === null || dest.y < this.map.deploymentZone.yMin) return { ok: false, reason: 'No room to deploy there.' };
     this.state.points -= cost;
     const unit = this.spawnFriendly(role, dest);
     if (prepared.build.weaponId && prepared.build.weaponId !== def.weapon) unit.assignedWeaponId = prepared.build.weaponId;
@@ -2374,8 +2384,8 @@ export class Simulation {
     if (engineerError !== null) return engineerError;
     if (s.points < CONFIG.costs.barbedWire) return `Barbed wire costs ${CONFIG.costs.barbedWire} points.`;
     if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < tuning.halfLength + 2
-      || pos.x > CONFIG.field.width - tuning.halfLength - 2 || pos.y < CONFIG.terrain.protectedTopRows * s.terrain.cell + tuning.halfDepth
-      || pos.y > CONFIG.field.height - tuning.halfDepth - 2) return 'Place the entire wire segment inside the battlefield, away from the enemy approach.';
+      || pos.x > this.map.width - tuning.halfLength - 2 || pos.y < CONFIG.terrain.protectedTopRows * s.terrain.cell + tuning.halfDepth
+      || pos.y > this.map.height - tuning.halfDepth - 2) return 'Place the entire wire segment inside the battlefield, away from the enemy approach.';
     // Check the entire footprint, including its north and south edges.
     for (let x = -tuning.halfLength; x <= tuning.halfLength; x += 6) for (const y of [-tuning.halfDepth, 0, tuning.halfDepth]) {
       const point = { x: pos.x + x, y: pos.y + y };
@@ -2473,7 +2483,7 @@ export class Simulation {
         .sort((a, b) => (dist(sapper.pos, a.pos) / a.priority) - (dist(sapper.pos, b.pos) / b.priority));
       for (const candidate of candidates) {
         const approaches = candidate.approaches.map((point) => nearestOpenCell(s.terrain, point, 1))
-          .filter((point): point is Vec2 => point !== null && this.inBounds(point, 8) && point.y < CONFIG.breakthroughY - 4)
+          .filter((point): point is Vec2 => point !== null && this.inBounds(point, 8) && point.y < this.map.breakthroughY - 4)
           .sort((a, b) => dist(sapper.pos, a) - dist(sapper.pos, b));
         let assigned = false;
         for (const approach of approaches) {
@@ -2498,7 +2508,7 @@ export class Simulation {
       if (!unit.moveGoal || dist(unit.moveGoal, charge.pos) < CONFIG.enemySappers.radius + 36) {
         for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) {
           const goal = nearestOpenCell(this.state.terrain, { x: charge.pos.x + dx! * 120, y: charge.pos.y + dy! * 120 }, 2);
-          if (!goal || dist(goal, charge.pos) < CONFIG.enemySappers.radius + 24 || goal.y >= CONFIG.breakthroughY) continue;
+          if (!goal || dist(goal, charge.pos) < CONFIG.enemySappers.radius + 24 || goal.y >= this.map.breakthroughY) continue;
           const route = this.findUnitPath(unit, unit.pos, goal);
           if (route.reachable) { unit.path = route.waypoints; unit.moveGoal = goal; unit.movementPace = 'run'; break; }
         }
@@ -2649,7 +2659,7 @@ export class Simulation {
     const engineerError = this.engineerRequirementError(pos);
     if (engineerError !== null) return engineerError;
     if (s.points < CONFIG.costs.trench) return `Trenches cost ${CONFIG.costs.trench} points.`;
-    if (pos.x < CONFIG.trench.halfLength || pos.x > CONFIG.field.width - CONFIG.trench.halfLength || !this.inBounds(pos, 10)) {
+    if (pos.x < CONFIG.trench.halfLength || pos.x > this.map.width - CONFIG.trench.halfLength || !this.inBounds(pos, 10)) {
       return 'Place trenches fully inside the battlefield.';
     }
     if (pos.y < CONFIG.terrain.protectedTopRows * CONFIG.terrain.cell + 8) return 'Too close to the enemy approach.';
@@ -2990,8 +3000,8 @@ export class Simulation {
     if (!validation.ok) return validation;
     // Bound the target to playable terrain; allow targeting near obstacles.
     const clamped: Vec2 = {
-      x: Math.min(CONFIG.field.width - CONFIG.spawnMargin, Math.max(CONFIG.spawnMargin, pos.x)),
-      y: Math.min(CONFIG.field.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
+      x: Math.min(this.map.width - CONFIG.spawnMargin, Math.max(CONFIG.spawnMargin, pos.x)),
+      y: Math.min(this.map.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
     };
     this.state.points -= CONFIG.costs.artillery;
     const operators = this.availableRadioEngineers();
@@ -3025,8 +3035,8 @@ export class Simulation {
     // line of bombs through the selected point. Keep the whole run on-map.
     const halfRun = (CONFIG.airSupport.bombCount - 1) * CONFIG.airSupport.bombSpacing / 2;
     const center: Vec2 = {
-      x: Math.min(CONFIG.field.width - CONFIG.spawnMargin - halfRun, Math.max(CONFIG.spawnMargin + halfRun, pos.x)),
-      y: Math.min(CONFIG.field.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
+      x: Math.min(this.map.width - CONFIG.spawnMargin - halfRun, Math.max(CONFIG.spawnMargin + halfRun, pos.x)),
+      y: Math.min(this.map.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
     };
     this.state.points -= CONFIG.costs.airSupport;
     this.state.airSupportCooldown = sec(CONFIG.airSupport.cooldownSeconds);
@@ -3436,11 +3446,11 @@ export class Simulation {
       if (s.points < cost) return { ok: false, reason: `Costs ${cost} points` };
       const friendlies = this.rosterSize;
       if (friendlies >= CONFIG.caps.friendly) return { ok: false, reason: 'Squad at capacity' };
-      if (pos.x < 8 || pos.x > CONFIG.field.width - 8 || pos.y < CONFIG.deploymentZone.yMin || pos.y > CONFIG.deploymentZone.yMax) {
+      if (pos.x < 8 || pos.x > this.map.width - 8 || pos.y < this.map.deploymentZone.yMin || pos.y > this.map.deploymentZone.yMax) {
         return { ok: false, reason: 'Deploy in the southern zone' };
       }
       const dest = nearestOpenCell(s.terrain, pos, 2);
-      if (dest === null || dest.y < CONFIG.deploymentZone.yMin) return { ok: false, reason: 'Blocked ground' };
+      if (dest === null || dest.y < this.map.deploymentZone.yMin) return { ok: false, reason: 'Blocked ground' };
       return { ok: true, reason: '' };
     }
     if (kind === 'barbedWire') {
@@ -3503,7 +3513,7 @@ export class Simulation {
   }
 
   private inBounds(pos: Vec2, margin: number): boolean {
-    return pos.x >= margin && pos.y >= margin && pos.x <= CONFIG.field.width - margin && pos.y <= CONFIG.field.height - margin;
+    return pos.x >= margin && pos.y >= margin && pos.x <= this.map.width - margin && pos.y <= this.map.height - margin;
   }
 
   // ---------------------------------------------------------------- systems
@@ -3722,8 +3732,8 @@ export class Simulation {
       const strike: Strike = {
         id: s.nextEntityId++,
         pos: {
-          x: Math.min(CONFIG.field.width - CONFIG.spawnMargin, Math.max(CONFIG.spawnMargin, aimAt.pos.x + Math.cos(angle) * distance)),
-          y: Math.min(CONFIG.field.height - 10, Math.max(tuning.minLandY, aimAt.pos.y + Math.sin(angle) * distance)),
+          x: Math.min(this.map.width - CONFIG.spawnMargin, Math.max(CONFIG.spawnMargin, aimAt.pos.x + Math.cos(angle) * distance)),
+          y: Math.min(this.map.height - 10, Math.max(tuning.minLandY, aimAt.pos.y + Math.sin(angle) * distance)),
         },
         landTick: s.ticks + sec(CONFIG.artillery.delaySeconds) + i * sec(tuning.shellSpacingSeconds),
         radius: CONFIG.artillery.radius,
@@ -4238,7 +4248,7 @@ export class Simulation {
         const onMission = team !== undefined && this.demolitionTeamBehavior(unit, team);
         if ((onMission && team!.sapperId === unit.id) || (!onMission && this.sapperBehavior(unit))) {
           this.advanceAlongPath(unit);
-          if (unit.health > 0 && unit.pos.y >= CONFIG.breakthroughY) this.breakthrough(unit);
+          if (unit.health > 0 && unit.pos.y >= this.map.breakthroughY) this.breakthrough(unit);
           continue;
         }
         if (!onMission) {
@@ -4330,7 +4340,7 @@ export class Simulation {
       }
 
       // Breakthrough: even an enemy that halts at the line to shoot has crossed it.
-      if (unit.team === 'enemy' && unit.tankCrew?.behavior !== 'retreat' && unit.health > 0 && unit.pos.y >= CONFIG.breakthroughY) {
+      if (unit.team === 'enemy' && unit.tankCrew?.behavior !== 'retreat' && unit.health > 0 && unit.pos.y >= this.map.breakthroughY) {
         this.breakthrough(unit);
       }
     }
@@ -4521,8 +4531,8 @@ export class Simulation {
   /** Nudge a unit without walking it into solid terrain or out of bounds. */
   private nudge(unit: Unit, dx: number, dy: number): void {
     if (unit.pinned || tankImmobilized(unit)) return;
-    const nx = Math.min(CONFIG.field.width - 2, Math.max(2, unit.pos.x + dx));
-    const ny = Math.min(CONFIG.field.height - 2, Math.max(-16, unit.pos.y + dy));
+    const nx = Math.min(this.map.width - 2, Math.max(2, unit.pos.x + dx));
+    const ny = Math.min(this.map.height - 2, Math.max(-16, unit.pos.y + dy));
     // Resolve axis-by-axis so corridors don't trap units.
     const mode = isVehicle(this.content, unit) ? 'vehicle' : 'infantry';
     const tryStep = (pos: Vec2): void => {
@@ -4559,7 +4569,7 @@ export class Simulation {
     if (!unit.path.length && this.state.ticks >= crew.retryTick) {
       crew.retryTick = this.state.ticks + CONFIG.tickRate;
       const cell = this.state.terrain.cell;
-      const exits = [crew.exit.x, unit.pos.x, cell / 2, CONFIG.field.width - cell / 2, CONFIG.field.width / 2];
+      const exits = [crew.exit.x, unit.pos.x, cell / 2, this.map.width - cell / 2, this.map.width / 2];
       for (const x of exits) {
         const goal = nearestOpenCell(this.state.terrain, { x, y: cell / 2 }, 1);
         if (!goal || goal.y > cell / 2) continue;
@@ -4589,8 +4599,8 @@ export class Simulation {
         const offsets = [{ x: 0, y: 0 }, { x: -step, y: 0 }, { x: step, y: 0 }, { x: 0, y: -step }, { x: 0, y: step },
           { x: -step, y: -step }, { x: step, y: -step }, { x: -step, y: step }, { x: step, y: step }];
         for (const offset of offsets) {
-          const proposed = { x: Math.max(12, Math.min(CONFIG.field.width - 12, destination.x + offset.x)),
-            y: withdrawing ? 12 : Math.max(12, Math.min(CONFIG.breakthroughY - 48, destination.y + offset.y)) };
+          const proposed = { x: Math.max(12, Math.min(this.map.width - 12, destination.x + offset.x)),
+            y: withdrawing ? 12 : Math.max(12, Math.min(this.map.breakthroughY - 48, destination.y + offset.y)) };
           const goal = nearestOpenCell(this.state.terrain, proposed, 3);
           if (!goal) continue;
           const route = this.findUnitPath(unit, unit.pos, goal);
@@ -4673,8 +4683,8 @@ export class Simulation {
       if (range < tuning.standOff) {
         const dx = unit.pos.x - nearest.pos.x, dy = unit.pos.y - nearest.pos.y;
         const goal = nearestOpenCell(this.state.terrain, {
-          x: Math.max(20, Math.min(CONFIG.field.width - 20, unit.pos.x + dx / Math.max(1, range) * 100)),
-          y: Math.max(20, Math.min(CONFIG.breakthroughY - 20, unit.pos.y + dy / Math.max(1, range) * 100)),
+          x: Math.max(20, Math.min(this.map.width - 20, unit.pos.x + dx / Math.max(1, range) * 100)),
+          y: Math.max(20, Math.min(this.map.breakthroughY - 20, unit.pos.y + dy / Math.max(1, range) * 100)),
         }, 3);
         if (goal && dist(unit.pos, goal) > 15) {
           if (!unit.path.length) {
@@ -4720,8 +4730,8 @@ export class Simulation {
     const threats = this.visibleEnemyThreats(unit);
     for (const direction of [side, -side]) {
       const goal = nearestOpenCell(s.terrain, {
-        x: Math.max(24, Math.min(CONFIG.field.width - 24, target.pos.x + direction * tuning.flankWidth)),
-        y: Math.max(24, Math.min(CONFIG.breakthroughY - 24, target.pos.y + 48)),
+        x: Math.max(24, Math.min(this.map.width - 24, target.pos.x + direction * tuning.flankWidth)),
+        y: Math.max(24, Math.min(this.map.breakthroughY - 24, target.pos.y + 48)),
       }, 3);
       if (!goal || dist(unit.pos, goal) < 60) continue;
       const route = this.findEnemyPath(unit.pos, goal, unit);
@@ -4764,7 +4774,7 @@ export class Simulation {
         const routeEntersLight = this.enemyRouteEntersFlare(unit);
         if (routeEntersLight && this.enemyFlareRouteSignatures.get(unit.id) !== flareSignature) {
           this.enemyFlareRouteSignatures.set(unit.id, flareSignature);
-          const goal = unit.moveGoal ?? { x: unit.laneX, y: CONFIG.breakthroughY + 8 };
+          const goal = unit.moveGoal ?? { x: unit.laneX, y: this.map.breakthroughY + 8 };
           const reroute = this.findEnemyPath(unit.pos, goal, unit);
           if (reroute.reachable) unit.path = reroute.waypoints;
         }
@@ -4972,8 +4982,8 @@ export class Simulation {
     for (let i = 0; i < 16; i++) {
       const angle = angleOffset + i * (Math.PI / 8);
       const proposed = {
-        x: Math.max(12, Math.min(CONFIG.field.width - 12, unit.pos.x + Math.cos(angle) * stepOut)),
-        y: Math.max(12, Math.min(CONFIG.field.height - 12, unit.pos.y + Math.sin(angle) * stepOut)),
+        x: Math.max(12, Math.min(this.map.width - 12, unit.pos.x + Math.cos(angle) * stepOut)),
+        y: Math.max(12, Math.min(this.map.height - 12, unit.pos.y + Math.sin(angle) * stepOut)),
       };
       const goal = nearestOpenCell(this.state.terrain, proposed, 3);
       if (goal === null) continue;
@@ -5163,7 +5173,7 @@ export class Simulation {
         }
       }
     }
-    const objective = { x: unit.laneX, y: CONFIG.breakthroughY + 8 };
+    const objective = { x: unit.laneX, y: this.map.breakthroughY + 8 };
     const goal = nearestOpenCell(this.state.terrain, objective, 5);
     if (goal !== null) {
       const result = this.findEnemyPath(unit.pos, goal, unit);
@@ -5174,7 +5184,7 @@ export class Simulation {
       }
     }
     // Fallback: walk straight south.
-    unit.path = [{ x: unit.pos.x, y: Math.min(CONFIG.breakthroughY + 10, unit.pos.y + 60) }];
+    unit.path = [{ x: unit.pos.x, y: Math.min(this.map.breakthroughY + 10, unit.pos.y + 60) }];
     unit.moveGoal = null;
   }
 
@@ -5409,8 +5419,8 @@ export class Simulation {
       y = unit.pos.y + dy * scale;
     }
     const pos = {
-      x: Math.min(CONFIG.field.width - 2, Math.max(2, x)),
-      y: Math.min(CONFIG.field.height - 2, Math.max(2, y)),
+      x: Math.min(this.map.width - 2, Math.max(2, x)),
+      y: Math.min(this.map.height - 2, Math.max(2, y)),
     };
     const strike: Strike = {
       id: s.nextEntityId++,
@@ -5598,8 +5608,8 @@ export class Simulation {
         const spread = 18 + (1 - chance) * 70 + Math.min(1, distance / weapon.range) * 42;
         const scatter = minimumScatter + rngNext(s.rng) * spread;
         impact = {
-          x: Math.min(CONFIG.field.width - 2, Math.max(2, target.pos.x + Math.cos(angle) * scatter)),
-          y: Math.min(CONFIG.field.height - 2, Math.max(2, target.pos.y + Math.sin(angle) * scatter)),
+          x: Math.min(this.map.width - 2, Math.max(2, target.pos.x + Math.cos(angle) * scatter)),
+          y: Math.min(this.map.height - 2, Math.max(2, target.pos.y + Math.sin(angle) * scatter)),
         };
       }
       // The projectile travels to the aimed or scattered impact point.
@@ -5705,7 +5715,7 @@ export class Simulation {
       for (let ring = 1; ring <= 3 && !position; ring++) {
         for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
           const candidate = nearestOpenCell(terrain, { x: tank.pos.x + dx! * cell * ring, y: tank.pos.y + dy! * cell * ring }, 1);
-          if (!candidate || !this.inBounds(candidate, 8) || candidate.y >= CONFIG.breakthroughY - 8
+          if (!candidate || !this.inBounds(candidate, 8) || candidate.y >= this.map.breakthroughY - 8
             || dist(tank.pos, candidate) > cell * 4
             || this.state.units.some((unit) => unit.health > 0 && !unit.dead && dist(unit.pos, candidate) < UNIT_SEPARATION.infantry + 1)) continue;
           const route = this.findUnitPath(infantry, tank.pos, candidate);
@@ -5760,19 +5770,19 @@ export class Simulation {
     const s = this.state;
     // Reinforcements look for a weak, reachable sector and avoid stacking into
     // the same approach lane. Explicitly placed enemies keep their authored lane.
-    const entry = at?.x ?? rngRange(s.rng, 160, CONFIG.field.width - 160);
+    const entry = at?.x ?? rngRange(s.rng, 160, this.map.width - 160);
     const spawnX = at || slot === undefined ? entry : planEntry(s, slot, entry);
     const laneX = at ? at.x : this.chooseEnemyApproachLane(spawnX, slot);
     const pos: Vec2 = at !== undefined ? { x: at.x, y: at.y } : { x: spawnX, y: -14 };
     const unit = this.baseUnit('enemy', archetype, pos);
     if (slot !== undefined) unit.waveSlot = slot;
-    unit.laneX = archetype === 'infiltrator' && at === undefined ? (spawnX < CONFIG.field.width / 2 ? 36 : CONFIG.field.width - 36) : laneX;
+    unit.laneX = archetype === 'infiltrator' && at === undefined ? (spawnX < this.map.width / 2 ? 36 : this.map.width - 36) : laneX;
     unit.health = this.content.enemy[archetype].health;
     if (archetype === 'troop_transport') {
       const tuning = CONFIG.troopTransport;
-      const defenderY = Math.min(CONFIG.lineY, ...this.livingFriendlies().map((u) => u.pos.y));
-      const y = Math.min(CONFIG.breakthroughY - 48, Math.max(pos.y, tuning.dropMinY, Math.min(tuning.dropMaxY, defenderY - tuning.standOff)));
-      unit.transport = { passengers: tuning.capacity, dropOff: { x: laneX, y }, exit: { x: Math.max(12, Math.min(CONFIG.field.width - 12, spawnX)), y: 12 }, unloadTicks: sec(tuning.unloadSeconds), retryTick: 0 };
+      const defenderY = Math.min(this.map.lineY, ...this.livingFriendlies().map((u) => u.pos.y));
+      const y = Math.min(this.map.breakthroughY - 48, Math.max(pos.y, tuning.dropMinY, Math.min(tuning.dropMaxY, defenderY - tuning.standOff)));
+      unit.transport = { passengers: tuning.capacity, dropOff: { x: laneX, y }, exit: { x: Math.max(12, Math.min(this.map.width - 12, spawnX)), y: 12 }, unloadTicks: sec(tuning.unloadSeconds), retryTick: 0 };
     }
     s.units.push(unit);
     this.emit({ type: 'unitSpawned', unitId: unit.id, team: 'enemy', role: archetype, pos: { ...pos } });
@@ -5783,7 +5793,7 @@ export class Simulation {
     const s = this.state;
     const step = Math.max(s.terrain.cell * 2, 48);
     const edge = s.terrain.cell * 1.5;
-    const objectiveY = CONFIG.breakthroughY + 8;
+    const objectiveY = this.map.breakthroughY + 8;
     const observedIds = new Set<number>();
     for (const observer of s.units) {
       if (observer.team !== 'enemy' || observer.dead || observer.health <= 0 || observer.pinned) continue;
@@ -5796,10 +5806,10 @@ export class Simulation {
     const plan = slot === undefined ? undefined : s.scheduler.plan;
     const grouped = plan === 'combined' || plan === 'final';
     const wide = plan === 'infiltration' || plan === 'diversion' || plan === 'night';
-    let bestLane = Math.max(edge, Math.min(CONFIG.field.width - edge, spawnX));
+    let bestLane = Math.max(edge, Math.min(this.map.width - edge, spawnX));
     let bestScore = Infinity;
 
-    for (let x = edge; x <= CONFIG.field.width - edge; x += step) {
+    for (let x = edge; x <= this.map.width - edge; x += step) {
       const goal = nearestOpenCell(s.terrain, { x, y: objectiveY }, 5);
       if (goal === null) continue;
       const route = this.findEnemyPath({ x: spawnX, y: 0 }, goal);
@@ -5821,7 +5831,7 @@ export class Simulation {
       const spawnDrift = Math.abs(x - spawnX);
       const score = defenderPressure * (plan === 'recon' || wide ? 2 : 1) + enemyTraffic * (grouped ? .35 : style === 'Rally' ? .5 : 1.35)
         + routeLength * (style === 'Rush' ? .004 : .0005) + spawnDrift * .001
-        + (wide || grouped ? spawnDrift * .014 : lanePreference(style, x, CONFIG.field.width, attackers.length, lastLane));
+        + (wide || grouped ? spawnDrift * .014 : lanePreference(style, x, this.map.width, attackers.length, lastLane));
       if (score < bestScore) {
         bestScore = score;
         bestLane = x;
@@ -5908,7 +5918,7 @@ export class Simulation {
     const weapon = unit ? this.weaponOf(unit) : null;
     if (!unit || unit.team !== 'friendly' || unit.dead || unit.crossed || unit.health <= 0 || !['mg', 'heavy_mg'].includes(unit.role)
       || unit.pinned || (unit.roleCooldown ?? 0) > 0 || !weapon || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)
-      || point.x < 0 || point.y < 0 || point.x > CONFIG.field.width || point.y > CONFIG.field.height) return { ok: false, reason: 'Select a ready machine gun and mark visible ground within range.' };
+      || point.x < 0 || point.y < 0 || point.x > this.map.width || point.y > this.map.height) return { ok: false, reason: 'Select a ready machine gun and mark visible ground within range.' };
     const probe = { ...unit, id: -1, team: 'enemy' as const, pos: point, buildingPosition: undefined, bridgePosition: undefined };
     return targetIsValid(this.content, this.state.terrain, this.state.sandbags, unit, probe, weapon, CONFIG, this.state.trenches, this.state.smokes, this.visibilityMultiplier())
       ? { ok: true } : { ok: false, reason: 'Mark visible ground within machine-gun range, clear of smoke.' };

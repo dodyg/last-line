@@ -1,4 +1,4 @@
-import { CONFIG } from '../content/config';
+import { fieldWidth } from '../content/map-sizes';
 import { sectorWaves } from '../content/operations';
 import { dayNightAtTick } from './daynight';
 import type { EnemyArchetype, SimState, Unit, WaveScheduler } from './types';
@@ -83,7 +83,7 @@ export function planEntry(s: SimState, slot: number, randomX: number): number {
   const sched = s.scheduler;
   if (sched.waveIndex === 0 && sched.plan === 'recon') return randomX;
   const start = squadStart(sched, slot);
-  const width = CONFIG.field.width;
+  const width = fieldWidth(s.terrain);
   const left = ((s.seed ^ sched.waveIndex) & 1) === 0;
   const edge = (west: boolean) => width * (west ? .16 : .84);
   const offset = (slot - start) * 26 * (slot % 2 ? 1 : -1);
