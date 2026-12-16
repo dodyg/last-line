@@ -187,6 +187,8 @@ export interface Unit {
   mortarTimer?: number;
   /** Absolute ticks keep tactical maneuvers deterministic across Continue. */
   nextTacticTick?: number;
+  /** Original queue position, stable even when earlier squad members leave play. */
+  waveSlot?: number;
   flankUntilTick?: number;
   /** Grenades left to throw; 0 for roles that carry none. */
   grenades: number;
@@ -661,6 +663,8 @@ export interface WaveScheduler {
   deploymentCell?: number;
   /** Archetypes still to spawn this wave, in order. */
   spawnQueue: EnemyArchetype[];
+  plan?: import('./wave-plan').WavePlan;
+  planSize?: number;
   /** Ticks until the next scheduled spawn (spawning phase only). */
   spawnTimer: number;
   /** True once the wave's clear reward has been granted. */

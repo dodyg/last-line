@@ -1,5 +1,6 @@
 import { landscapeAt, sightFactor, vegetationAt, vegetationLine } from './landscape-cover';
 import { waveStyle, waveCheckpoint, arrivalScale, lanePreference } from './wave-style';
+import { flankMember, forecastPlan, planEntry, planQueue, planSpacing, squadMate } from './wave-plan';
 import { pointSegmentDistance } from './combat';
 import { steady, updatePsychology } from './psychology';
 import { FieldOrders, layout, type Formation } from './tactics';
@@ -2410,17 +2411,17 @@ export class Simulation {
 
   /** Cutters expose themselves at the wire and cannot shoot while working. */
   /** Spawn a specialist and two escorts atomically, including their cap reservation. */
-  spawnEnemySapperTeam(at?: Vec2): boolean {
+  spawnEnemySapperTeam(at?: Vec2, slot?: number): boolean {
     const occupied = this.state.units.filter((unit) => unit.team === 'enemy' && unit.health > 0 && !unit.dead)
       .reduce((count, unit) => count + 1 + (unit.transport?.passengers ?? 0), 0);
     if (occupied + 3 > CONFIG.caps.liveEnemies) return false;
-    this.spawnEnemy('sapper', at);
+    this.spawnEnemy('sapper', at, slot);
     const sapper = this.state.units.at(-1)!;
     const escorts: number[] = [];
     for (const offset of [-20, 20]) {
       const desired = { x: sapper.pos.x + offset, y: sapper.pos.y - 20 };
       const point = desired.y < 0 ? desired : nearestOpenCell(this.state.terrain, desired, 2) ?? desired;
-      this.spawnEnemy('rifle', point);
+      this.spawnEnemy('rifle', point, slot === undefined ? undefined : slot + escorts.length + 1);
       const escort = this.state.units.at(-1)!;
       escort.laneX = sapper.laneX; escorts.push(escort.id);
     }
@@ -3374,6 +3375,8 @@ export class Simulation {
     this.state.endless = true;
     this.state.phase = 'running';
     this.state.scheduler.waveIndex += 1;
+    delete this.state.scheduler.plan;
+    delete this.state.scheduler.planSize;
     this.state.scheduler.phase = 'prep';
     this.state.scheduler.prepTicksLeft = this.state.scheduler.prepTotalTicks =
       sec(recoverySeconds(this.state.scheduler.waveIndex, 0, false));
@@ -3512,7 +3515,9 @@ export class Simulation {
     sched.startCasualties = s.battleRecord.casualties;
     sched.startBreakthroughs = s.battleRecord.breakthroughs;
     const built = buildSpawnQueue(s.rng, sched, s.endless, s.mapsCleared);
-    sched.spawnQueue = built.queue;
+    sched.plan = forecastPlan(s, s.ticks);
+    sched.planSize = built.queue.length;
+    sched.spawnQueue = planQueue(built.queue, sched.plan);
     sched.spawnTimer = 1;
     sched.prepTicksLeft = 0;
     sched.phase = 'spawning';
@@ -3545,14 +3550,17 @@ export class Simulation {
           && sched.spawnQueue.filter((role) => role === 'rifle').length >= 2;
         const spawnCost = sapperTeam ? 3 : sched.spawnQueue[0] === 'troop_transport' ? 1 + CONFIG.troopTransport.capacity : 1;
         if (sched.spawnTimer <= 0 && occupied + spawnCost <= CONFIG.caps.liveEnemies) {
+          const slot = sched.planSize === undefined ? undefined : sched.planSize - sched.spawnQueue.length;
           const archetype = sched.spawnQueue.shift() as EnemyArchetype;
           if (sapperTeam) {
             for (let escort = 0; escort < 2; escort++) sched.spawnQueue.splice(sched.spawnQueue.indexOf('rifle'), 1);
-            this.spawnEnemySapperTeam();
-          } else this.spawnEnemy(archetype);
+            this.spawnEnemySapperTeam(undefined, slot);
+          } else this.spawnEnemy(archetype, undefined, slot);
           const def = currentWaveDef(sched);
           const interval = def && !s.endless ? def.spawnIntervalSeconds : buildSpawnQueue(s.rng, sched, true).spawnIntervalSeconds;
-          sched.spawnTimer = Math.max(1, Math.round(sec(interval) * rngRange(s.rng, 0.85, 1.15) * arrivalScale(s)));
+          const jitter = rngRange(s.rng, 0.85, 1.15);
+          const pace = (sched.plan === 'siege' ? 1 : jitter) * arrivalScale(s);
+          sched.spawnTimer = Math.max(1, Math.round(sec(interval) * pace * planSpacing(sched)));
         }
         if (sched.spawnQueue.length === 0) {
           sched.phase = 'active';
@@ -3600,6 +3608,8 @@ export class Simulation {
         s.dayNightStartTick = s.ticks;
         this.emit({ type: 'dayNightStarted' });
       }
+      delete sched.plan;
+      delete sched.planSize;
       const authored = sectorWaves(s);
       if (!s.endless && sched.waveIndex >= authored - 1) {
         s.score += s.integrity * CONFIG.rewards.integrityBonusScore;
@@ -4688,12 +4698,14 @@ export class Simulation {
     if (!['rifle', 'assault', 'infiltrator'].includes(unit.role) || !weapon) return false;
     const experience = s.scheduler.waveIndex + 1 + s.mapsCleared * tuning.sectorWaveBonus
       + (s.endless ? s.scheduler.endlessWavesCleared ?? 0 : 0);
-    if (experience < tuning.firstWave || !target || unit.health < this.maxHealthOf(unit) * .4
+    const assigned = flankMember(s.scheduler, unit);
+    if ((!assigned && experience < tuning.firstWave) || !target || unit.health < this.maxHealthOf(unit) * .4
       || unit.morale <= CONFIG.morale.rattledThreshold) {
       if (unit.flankUntilTick) { unit.path = []; unit.moveGoal = null; delete unit.flankUntilTick; }
       return false;
     }
     const covering = () => s.units.some((ally) => ally.team === 'enemy' && ally.id !== unit.id && !ally.dead && ally.health > 0
+      && (!assigned || squadMate(s.scheduler, unit, ally))
       && !ally.pinned && !ally.advance && ally.targetId === target.id && dist(ally.pos, unit.pos) <= tuning.supportRadius
       && this.weaponOf(ally)?.kind === 'hitscan');
     if ((unit.flankUntilTick ?? 0) > s.ticks && unit.path.length && covering()) { unit.advance = true; return true; }
@@ -4701,7 +4713,7 @@ export class Simulation {
     delete unit.flankUntilTick;
     if (s.ticks < (unit.nextTacticTick ?? 0)) return false;
     unit.nextTacticTick = s.ticks + sec(tuning.decisionSeconds) + unit.id % CONFIG.tickRate;
-    if (unit.id % (experience >= 12 ? 2 : 4) !== 0) return false;
+    if (!assigned && unit.id % (experience >= 12 ? 2 : 4) !== 0) return false;
     if (!covering()) return false;
     const side = unit.pos.x < target.pos.x ? -1 : 1;
     const options: Array<{ goal: Vec2; waypoints: Vec2[]; score: number }> = [];
@@ -4866,7 +4878,8 @@ export class Simulation {
         if (assigned.has(member.id)) continue;
         const match = group.filter((other) => other.id !== member.id && !assigned.has(other.id)
           && dist(member.pos, other.pos) <= CONFIG.enemy.tactics.supportRadius)
-          .sort((a, b) => dist(member.pos, a.pos) - dist(member.pos, b.pos) || a.id - b.id)[0];
+          .sort((a, b) => Number(squadMate(this.state.scheduler, member, b)) - Number(squadMate(this.state.scheduler, member, a))
+            || dist(member.pos, a.pos) - dist(member.pos, b.pos) || a.id - b.id)[0];
         if (!match) continue;
         assigned.add(member.id); assigned.add(match.id);
         if (member.id === unit.id) partner = match;
@@ -5743,14 +5756,16 @@ export class Simulation {
     return unit;
   }
 
-  spawnEnemy(archetype: EnemyArchetype, at?: Vec2): void {
+  spawnEnemy(archetype: EnemyArchetype, at?: Vec2, slot?: number): void {
     const s = this.state;
     // Reinforcements look for a weak, reachable sector and avoid stacking into
     // the same approach lane. Explicitly placed enemies keep their authored lane.
-    const spawnX = at !== undefined ? at.x : rngRange(s.rng, 160, CONFIG.field.width - 160);
-    const laneX = at !== undefined ? at.x : this.chooseEnemyApproachLane(spawnX);
+    const entry = at?.x ?? rngRange(s.rng, 160, CONFIG.field.width - 160);
+    const spawnX = at || slot === undefined ? entry : planEntry(s, slot, entry);
+    const laneX = at ? at.x : this.chooseEnemyApproachLane(spawnX, slot);
     const pos: Vec2 = at !== undefined ? { x: at.x, y: at.y } : { x: spawnX, y: -14 };
     const unit = this.baseUnit('enemy', archetype, pos);
+    if (slot !== undefined) unit.waveSlot = slot;
     unit.laneX = archetype === 'infiltrator' && at === undefined ? (spawnX < CONFIG.field.width / 2 ? 36 : CONFIG.field.width - 36) : laneX;
     unit.health = this.content.enemy[archetype].health;
     if (archetype === 'troop_transport') {
@@ -5764,7 +5779,7 @@ export class Simulation {
   }
 
   /** Choose a flanking lane with less defender pressure and less enemy traffic. */
-  private chooseEnemyApproachLane(spawnX: number): number {
+  private chooseEnemyApproachLane(spawnX: number, slot?: number): number {
     const s = this.state;
     const step = Math.max(s.terrain.cell * 2, 48);
     const edge = s.terrain.cell * 1.5;
@@ -5778,6 +5793,9 @@ export class Simulation {
     const attackers = s.units.filter((unit) => unit.team === 'enemy' && unit.health > 0 && unit.crossed !== true);
     const style = waveStyle(s);
     const lastLane = attackers.at(-1)?.laneX;
+    const plan = slot === undefined ? undefined : s.scheduler.plan;
+    const grouped = plan === 'combined' || plan === 'final';
+    const wide = plan === 'infiltration' || plan === 'diversion' || plan === 'night';
     let bestLane = Math.max(edge, Math.min(CONFIG.field.width - edge, spawnX));
     let bestScore = Infinity;
 
@@ -5801,9 +5819,9 @@ export class Simulation {
         return total + Math.max(0, 1 - spacing / (step * 2)) * (attacker.pos.y < objectiveY ? 1 : 0.35);
       }, 0);
       const spawnDrift = Math.abs(x - spawnX);
-      const score = defenderPressure + enemyTraffic * (style === 'Rally' ? .5 : 1.35)
+      const score = defenderPressure * (plan === 'recon' || wide ? 2 : 1) + enemyTraffic * (grouped ? .35 : style === 'Rally' ? .5 : 1.35)
         + routeLength * (style === 'Rush' ? .004 : .0005) + spawnDrift * .001
-        + lanePreference(style, x, CONFIG.field.width, attackers.length, lastLane);
+        + (wide || grouped ? spawnDrift * .014 : lanePreference(style, x, CONFIG.field.width, attackers.length, lastLane));
       if (score < bestScore) {
         bestScore = score;
         bestLane = x;

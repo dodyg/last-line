@@ -1,12 +1,14 @@
 import { CONFIG } from '../content/config';
 import { getContent } from '../content/validate';
 import { buildSpawnQueue, earlyWaveReward } from '../simulation/waves';
+import { forecastPlan, planIntel, plans } from '../simulation/wave-plan';
 import type { SimState } from '../simulation/types';
 
 /** A compact readout for the next tactical decision, outside the playfield. */
 export class BattlePaceHud {
   private readonly root = document.createElement('div');
   private readonly title = document.createElement('strong');
+  private readonly plan = document.createElement('span');
   private readonly detail = document.createElement('span');
   private readonly streak = document.createElement('span');
   private readonly call = document.createElement('button');
@@ -33,7 +35,8 @@ export class BattlePaceHud {
     this.speed.title = 'Toggle normal / double battle speed. Movement, combat, and preparation all advance together. Pause still stops the battle.';
     this.speed.addEventListener('click', onSpeed);
     this.setSpeed(1);
-    this.root.append(this.title, this.detail, this.streak, this.call, this.speed);
+    this.plan.id = 'wave-plan';
+    this.root.append(this.title, this.plan, this.detail, this.streak, this.call, this.speed);
     parent.append(this.root);
   }
 
@@ -50,6 +53,12 @@ export class BattlePaceHud {
     this.speed.disabled = paused;
     const marching = sched.phase === 'advance' || sched.phase === 'crossing';
     this.streak.hidden = marching;
+    const plan = prep ? forecastPlan(state) : sched.plan;
+    this.plan.hidden = marching || !plan;
+    if (!this.plan.hidden && plan) {
+      this.plan.textContent = planIntel(state);
+      this.plan.title = plans[plan][1];
+    }
     if (marching) {
       this.title.textContent = sched.phase === 'crossing' ? 'Moving out' : state.sectorCaptured ? 'Sector secured' : 'Secure the objective';
       this.detail.textContent = state.sectorCaptured || sched.phase === 'crossing' ? 'Move the squad through the north exit.' : 'Hold the marked position to secure this sector.';
@@ -62,7 +71,7 @@ export class BattlePaceHud {
     if (key !== this.previewKey) {
       this.previewKey = key;
       // Scouting must never advance the simulation's random stream.
-      const preview = buildSpawnQueue({ ...state.rng }, sched, state.endless);
+      const preview = buildSpawnQueue({ ...state.rng }, sched, state.endless, state.mapsCleared);
       const counts = new Map<string, number>();
       for (const role of preview.queue) {
         const label = getContent().enemy[role].label;

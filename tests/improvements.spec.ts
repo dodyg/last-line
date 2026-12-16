@@ -13,6 +13,7 @@ test('wave scouting and early calls give the player control of battle pace', asy
   await page.evaluate(() => (window as any).__lastlineTest.startRun(2026));
   await expect(page.locator('#wave-intel')).toContainText('4');
   await expect(page.locator('#battle-pace')).toContainText('First Contact');
+  await expect(page.locator('#wave-plan')).toHaveText('Reconnaissance');
   await expect(page.locator('#clean-streak')).toContainText('+1 pts');
   await expect(page.locator('#btn-call-wave')).toContainText('+3 pts');
   const points = await page.evaluate(() => (window as any).__lastlineTest.getState().points);
@@ -20,6 +21,7 @@ test('wave scouting and early calls give the player control of battle pace', asy
   await page.locator('#btn-call-wave').click();
   await expect(page.locator('#btn-call-wave')).toBeHidden();
   await expect(page.locator('#wave-intel')).toContainText('on field');
+  await expect(page.locator('#wave-plan')).toHaveText('Reconnaissance');
   expect(await page.evaluate(() => (window as any).__lastlineTest.getState().points)).toBe(points + 3);
   await page.locator('#btn-battle-speed').click();
   await expect(page.locator('#btn-battle-speed')).toHaveText('2× speed');

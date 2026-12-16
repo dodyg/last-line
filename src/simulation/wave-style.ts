@@ -16,6 +16,7 @@ export function arrivalScale(s: SimState): number {
   if (style === 'Classic') return 1;
   const remaining = s.integrity / CONFIG.start.integrity;
   const relief = remaining <= .35 ? 1.16 : remaining <= .65 ? 1.07 : remaining >= .95 ? .96 : 1;
+  if (s.scheduler.plan === 'siege') return relief;
   const index = s.scheduler.spawnQueue.length;
   const rhythm = style === 'Rally' ? (index % 3 ? .82 : 1.36) : style === 'Rush' ? .92 : (index % 2 ? .91 : 1.09);
   return Math.max(.78, Math.min(1.5, relief * rhythm));

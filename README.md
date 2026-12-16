@@ -50,6 +50,18 @@ Soldiers who finish 3 waves within 128 pixels of each other form a lasting bond.
 
 Soldiers consider nearby foliage, trenches, bunkers, stone fences and sandbags. They stay put if already protected. Fatigue limits how far they move, shaken soldiers avoid moving closer to a contact, and veterans give stronger protection more weight. Cover moves use a clear direct path and yield to player routes, patrols, ambushes, construction and specialist duties. Vehicles and deployed crews do not seek cover.
 
+**Wave plans** appear beside the wave name. The forecast assumes you wait out preparation. Calling early can change a night raid into a daylight attack. Once the wave starts, the plan and squad assignments persist across saves.
+
+| Plan | What to watch for |
+| --- | --- |
+| Reconnaissance | After first contact, pairs probe different lanes and favor less defended routes. |
+| Infiltration | Groups enter along alternating edges. Watch for a member moving around your position while a squadmate holds contact. |
+| Combined assault | Mixed groups arrive close together, with a longer gap between groups. |
+| Diversion | A small group arrives first. The HUD identifies the main push on the opposite side when it appears. |
+| Night raid | Groups enter near the map edges in darkness. |
+| Siege | Arrivals keep a steady pace, slowing when line integrity drops. |
+| Desperate assault | The last third of the wave arrives in quick succession. |
+
 **Wave styles** appear on the field map. The opening wave uses Classic behavior. Later waves rotate between Rally (group arrivals and village checkpoints), Rush (shorter routes and faster arrivals) and Split (alternating lanes and crossing checkpoints). New paths use the remaining buildings and crossings. Low line integrity gives you more time between arrivals. Wave size, rewards and unit stats stay unchanged.
 
 **Squad morale** is available under Map. The four bars show morale, stamina, fatigue and cohesion from top to bottom. Amber rings mark shaken or tired soldiers and red rings mark panic. Select a soldier for exact percentages. Nearby members of the same numbered group build cohesion over 20 seconds. Cohesion and nearby steady veterans help morale recover. Casualties, panic and movement to a fallback point can shake nearby soldiers. Combat fatigue gradually slows movement. Above 70% fatigue, walking and running slow more sharply, reaching a 25% penalty at full fatigue. Crawling retains its original pace and 15% maximum fatigue penalty. Resting away from combat clears it fastest.

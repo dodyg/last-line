@@ -1,4 +1,5 @@
 import { ROLE_ABILITIES } from './simulation/role-abilities';
+import { plans, type WavePlan } from './simulation/wave-plan';
 import { CRITICAL_HEALTH, emptyPersonnel, LEADER_WAVES, MAX_MEMORIAL } from './simulation/personnel';
 import { isInfantry } from './simulation/movement';
 import { operationSector } from './content/operations';
@@ -1234,6 +1235,20 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   if (deploymentCell !== undefined && (!Number.isInteger(deploymentCell) || !boundedNumber(deploymentCell, 0, cells - 1))) return fail('Invalid deployment position.');
   if (!Array.isArray(sched.spawnQueue)) return fail('Corrupt spawn queue.');
   if (sched.spawnQueue.length > 1000) return fail('Spawn queue too long.');
+  if (sched.plan !== undefined || sched.planSize !== undefined) {
+    if (typeof sched.plan !== 'string' || !Object.hasOwn(plans, sched.plan)
+      || !Number.isSafeInteger(sched.planSize) || !boundedNumber(sched.planSize, Math.max(1, sched.spawnQueue.length), 1000)) {
+      return fail('Corrupt wave plan.');
+    }
+  }
+  const occupiedSlotsInWave = new Set<number>();
+  for (const u of units) {
+    if (u.waveSlot === undefined) continue;
+    if (u.team !== 'enemy' || sched.planSize === undefined || !Number.isInteger(u.waveSlot)
+      || u.waveSlot < 0 || u.waveSlot >= Number(sched.planSize) - sched.spawnQueue.length
+      || occupiedSlotsInWave.has(u.waveSlot)) return fail('Corrupt squad assignment.');
+    occupiedSlotsInWave.add(u.waveSlot);
+  }
   for (const a of sched.spawnQueue) {
     if (typeof a !== 'string' || !enemyRoles.includes(a)) return fail('Unknown archetype in spawn queue.');
   }
@@ -1341,6 +1356,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       cleanStreak: sched.cleanStreak as number | undefined,
       calledEarly: sched.calledEarly as boolean | undefined,
       spawnQueue: (sched.spawnQueue as EnemyArchetype[]).slice(),
+      ...(sched.plan ? { plan: sched.plan as WavePlan, planSize: sched.planSize as number } : {}),
       spawnTimer: sched.spawnTimer as number,
       rewardGranted: sched.rewardGranted as boolean,
       endlessWavesCleared: endlessWavesCleared as number,

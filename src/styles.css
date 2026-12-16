@@ -92,6 +92,7 @@ html, body {
   pointer-events: none;
 }
 .battle-pace strong { color: var(--accent); white-space: nowrap; }
+#wave-plan { padding-left: .55rem; border-left: 2px solid var(--accent); color: var(--ink); font-weight: 600; }
 .wave-intel { flex: 1; min-width: 0; color: var(--ink-dim); }
 .clean-streak { color: var(--ok); white-space: nowrap; }
 .clean-streak.broken { color: var(--ink-dim); }
