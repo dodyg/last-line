@@ -82,6 +82,40 @@ describe('per-sector battlefield sizes', () => {
     expect(Simulation.fromSnapshot(migrated.snap).state.terrain.cols).toBe(40);
   });
 
+  it('normalizes survivors and hospital patients when advancing to a smaller sector', () => {
+    // France seed 34 runs Large on map 1 and Small on map 2.
+    const sim = new Simulation(34, undefined, generateTerrain(34, true, 4, 'france'));
+    expect(sim.state.battlefieldSize).toBe('large');
+    const friendlies = sim.state.units.filter((unit) => unit.team === 'friendly' && !unit.dead);
+    const patient = friendlies[0]!;
+    const survivor = friendlies[1]!;
+    patient.health = 10; // critical, so the transition keeps this soldier in hospital
+    patient.pos = { x: 1400, y: 600 }; patient.prevPos = { ...patient.pos };
+    survivor.laneX = 1400;
+    const thresholdY = battlefieldMetrics(sim.state.terrain).thresholdY;
+    for (const unit of friendlies) {
+      unit.pos.y = thresholdY; unit.prevPos = { ...unit.pos };
+      unit.path = []; unit.moveGoal = null;
+    }
+    sim.state.sectorCaptured = true;
+    for (let tick = 0; tick < 200 && sim.state.mapNumber === 1; tick++) sim.step();
+    expect(sim.state.mapNumber).toBe(2);
+    expect(sim.state.battlefieldSize).toBe('small');
+    expect(sim.state.terrain.cols).toBe(40);
+    expect(sim.state.personnel!.recovering).toContainEqual(expect.objectContaining({ id: patient.id }));
+    const metrics = battlefieldMetrics(sim.state.terrain);
+    for (const unit of [...sim.state.units, ...sim.state.personnel!.recovering]) {
+      expect(unit.laneX).toBeLessThanOrEqual(metrics.width + 100);
+      expect(unit.pos.x).toBeLessThan(metrics.width);
+      expect(unit.pos.x).toBeGreaterThanOrEqual(0);
+      expect(unit.pos.y).toBeLessThan(metrics.height);
+      expect(unit.pos.y).toBeGreaterThanOrEqual(0);
+    }
+    const saved = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
+    if ('error' in saved) throw new Error(saved.error);
+    expect(saved.snap.battlefieldSize).toBe('small');
+  });
+
   it('rejects unknown battlefield sizes', () => {
     const save = new Simulation(7).snapshot();
     expect(validateSnapshot({ ...save, battlefieldSize: 'enormous' })).toHaveProperty('error');

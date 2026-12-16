@@ -1084,6 +1084,24 @@ export class Simulation {
       delete unit.comfortItem; delete unit.comfortReadyAt; delete unit.weatherExposure;
       if (unit.team === 'friendly' && unit.role === 'supply_officer') unit.supplyStock = CONFIG.supplyStock.starting;
     }
+    // Hospital patients are not deployed yet, but their positions and lanes still
+    // belong to the new map so saves remain valid after a smaller replacement sector.
+    const recovering = s.personnel!.recovering;
+    const recoverySlots = this.arrivalFormation(squad.length + recovering.length);
+    recovering.forEach((unit, index) => {
+      const slot = recoverySlots[squad.length + index] ?? { x: this.map.width / 2, y: this.map.assembly.endY };
+      const snapped = nearestOpenCell(s.terrain, slot, 4) ?? slot;
+      unit.pos = { x: snapped.x, y: snapped.y };
+      unit.prevPos = { x: snapped.x, y: snapped.y };
+      unit.laneX = snapped.x;
+      unit.path = [];
+      unit.moveGoal = null;
+      unit.targetId = null;
+      delete unit.dodgingStrike;
+      unit.suppression = 0;
+      unit.pinned = false;
+      unit.running = false;
+    });
     this.deployArrivals(squad);
     if (s.runMode === 'assault' && !s.endless && s.mapsCleared < campaignGoal(s)) this.setupAssault();
     this.emit({
@@ -1296,6 +1314,7 @@ export class Simulation {
       const snapped = nearestOpenCell(this.state.terrain, slot, 4) ?? slot;
       unit.pos = { x: snapped.x, y: snapped.y };
       unit.prevPos = { x: snapped.x, y: snapped.y };
+      unit.laneX = snapped.x;
       unit.dead = false;
       // Back on the order of battle: the crossing flag is the opposite of "is on
       // the field", so it is cleared here and nowhere else.
