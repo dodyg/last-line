@@ -3236,6 +3236,14 @@ test.describe('Last Line smoke', () => {
     expect(await call<number[]>(page, 'selectionIds')).toEqual(selectionBeforePan);
     await expect(canvas).not.toHaveClass(/pan-active/);
 
+    // Keyboard arrows pan the view while the battlefield owns focus.
+    const beforeKeys = await probePoint();
+    await canvas.focus();
+    await page.keyboard.down('ArrowLeft');
+    await page.waitForTimeout(250);
+    await page.keyboard.up('ArrowLeft');
+    await expect.poll(async () => (await probePoint()).x).toBeGreaterThan(beforeKeys.x + 5);
+
     await canvas.focus();
     await page.keyboard.press('-');
     const zoomedOutDistance = await pointDistance();
@@ -3260,6 +3268,14 @@ test.describe('Last Line smoke', () => {
     expect(await pointDistance()).toBeCloseTo(defaultDistance, 1);
     await page.keyboard.press('-');
     expect(await pointDistance()).toBeCloseTo(defaultDistance, 1);
+
+    // Arrow navigation consumed by the command tabs must not pan the battlefield.
+    const beforeTabKey = await probePoint();
+    await page.locator('#tab-squad').focus();
+    await page.keyboard.down('ArrowRight');
+    await page.waitForTimeout(150);
+    await page.keyboard.up('ArrowRight');
+    expect((await probePoint()).x).toBeCloseTo(beforeTabKey.x, 1);
     await page.screenshot({ path: testInfo.outputPath('battlefield-without-zoom-buttons.png') });
   });
 

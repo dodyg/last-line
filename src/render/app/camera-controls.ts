@@ -116,9 +116,14 @@ export class CameraControls {
 
   stopPan(): void { this.vx = this.vy = 0; }
 
-  pan(x: number, y: number, width: number, height: number): void {
+  /** Move the camera without adding drag inertia, for held keyboard panning. */
+  panBy(x: number, y: number, width: number, height: number): void {
     if (this.following) this.setFollow(false);
     this.renderer.panByScreenPixels(x, y, width, height);
+  }
+
+  pan(x: number, y: number, width: number, height: number): void {
+    this.panBy(x, y, width, height);
     this.vx = Math.max(-25, Math.min(25, x));
     this.vy = Math.max(-25, Math.min(25, y));
     this.lastMove = performance.now();

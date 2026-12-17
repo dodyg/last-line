@@ -32,6 +32,8 @@ Click or tap a soldier to select them. A subtle ring at their feet marks selecti
 
 Plans, pending steps, cohesion groups, control groups and fallback markers are local to the current sector and session. Save/Continue preserves active movement through the existing unit path system.
 
+**Camera:** zoom with the mouse wheel or **+** / **−**. Hold **Ctrl** (or **⌘** on macOS) and drag with the left mouse button to pan, or use the **arrow keys** (hold **Shift** for faster panning). Press **0** to restore the full-field view; double-click a squad card to focus it.
+
 **Map** opens a clickable overview. Select a blue dot or tap the map to center the camera. Amber contacts fade over eight seconds. The overlay menu estimates visibility from the selected observers, shows physical cover or concealment, or displays squad condition bars. Click a pinned or wounded alert to focus that soldier. While planning or aiming a move, the travel hint estimates the lead soldier’s time and stamina using their current footing. Ground overlays are approximate and routes can change.
 
 **Terrain, cover and concealment** are shown separately on the field map. Green estimates physical protection and gold shows how much vegetation reduces spotting range. Inspect a tile for its terrain values. The cover estimate includes nearby structures and potential shelter from any direction. Actual protection depends on the direction of contact. The strongest local cover applies once.
