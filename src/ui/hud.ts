@@ -9,6 +9,7 @@ import { CONFIG } from '../content/config';
 import { battlefieldMetrics } from '../content/map-sizes';
 import type { PreviewInfo } from '../game/render-contract';
 
+import { isVehicle } from '../simulation/combat';
 import { cellCenter } from '../simulation/terrain';
 import { campfireError } from '../simulation/campfires';
 
@@ -1020,7 +1021,7 @@ export class Hud {
 
     this.el.btnSatchel.textContent = `Satchel charge · ${CONFIG.satchel.cost} pts · ${CONFIG.satchel.fuseSeconds}s fuse`;
 
-    this.el.btnSmoke.title = `Select a rifleman or engineer and throw a smoke grenade within ${CONFIG.smoke.throwRange}px. Blocks rifle fire for ${CONFIG.smoke.durationSeconds} seconds; explosives still pass through.`;
+    this.el.btnSmoke.title = `Select a rifleman, engineer, or assault infantry and throw a smoke grenade within ${CONFIG.smoke.throwRange}px. Blocks rifle fire for ${CONFIG.smoke.durationSeconds} seconds; explosives still pass through.`;
 
     const range = CONFIG.construction.engineerRange;
 
@@ -2805,7 +2806,9 @@ export class Hud {
 
       && !u.dead && !u.crossed && u.health > 0);
 
-    const reason = patient.health >= maxHealthOf(patient) ? 'This soldier is at full health.'
+    const reason = isVehicle(getContent(), patient) ? 'Medics do not treat vehicles.'
+
+      : patient.health >= maxHealthOf(patient) ? 'This soldier is at full health.'
 
       : assigned ? 'A medic is already attending this soldier.'
 

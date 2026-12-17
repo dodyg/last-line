@@ -590,7 +590,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         : 'auto';
       const headlightsOn = u.headlightsOn ?? (role === 'vehicle' || role === 'gun_truck' || role === 'troop_transport');
       if (typeof headlightsOn !== 'boolean') return fail('Corrupt vehicle headlight state.');
-      const smokeGrenades = u.smokeGrenades ?? (team === 'friendly' && (role === 'rifleman' || role === 'engineer') ? CONFIG.smoke.startingGrenades : 0);
+      const smokeGrenades = u.smokeGrenades ?? (team === 'friendly' && (role === 'rifleman' || role === 'engineer' || role === 'assault_infantry') ? CONFIG.smoke.startingGrenades : 0);
       if (!boundedNumber(smokeGrenades, 0, 20) || !Number.isInteger(smokeGrenades)) return fail('Corrupt smoke ammunition.');
       const specialistCapacity = team === 'friendly' ? content.friendly[role as FriendlyRole]?.specialistAmmo ?? 0 : 0;
       const specialistAmmo = u.specialistAmmo === undefined ? specialistCapacity : u.specialistAmmo;

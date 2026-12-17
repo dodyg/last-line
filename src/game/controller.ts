@@ -1441,7 +1441,7 @@ export class GameController {
   beginSmoke(): void {
     const selected = this.selectedUnits();
     if (selected.length !== 1 || (selected[0]!.smokeGrenades ?? 0) <= 0) {
-      this.hud.notice('Select one rifleman or engineer with smoke remaining.', 'warn');
+      this.hud.notice('Select a rifleman, engineer, or assault infantry soldier with smoke remaining.', 'warn');
       return;
     }
     this.setMode({ kind: 'smoke' });

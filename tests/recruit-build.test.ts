@@ -63,6 +63,7 @@ describe('custom recruitment', () => {
     expect(recruitBuild(content, 'gun_truck', { stance: 'prone' })).toHaveProperty('error');
     expect(recruitBuild(content, 'mg', { weaponId: 'bren' })).toHaveProperty('cost', CONFIG.costs.recruit.mg + 7);
     expect(recruitBuild(content, 'at_gun')).toHaveProperty('build.fireOrder', 'antiArmor');
+    expect(recruitBuild(content, 'at')).toHaveProperty('build.fireOrder', 'antiArmor');
   });
 });
 

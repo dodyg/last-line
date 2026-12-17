@@ -100,6 +100,32 @@ describe('specialist field abilities', () => {
     expect(posted.sniper.targetId).toBe(posted.observed.id);
   });
 
+  it('holds friendly mortar fire when a comrade is inside the blast area', () => {
+    const { sim, recruit } = fixture();
+    const mortar = recruit('mortarman', 480, 612); mortar.mortarTimer = 0;
+    const ally = recruit('rifleman', 480, 400);
+    sim.spawnEnemy('rifle', { x: 480, y: 350 }); const target = sim.state.units.at(-1)!;
+    target.reloadTimer = 100_000; target.grenades = 0; target.pinned = true; target.suppression = CONFIG.suppression.max;
+    expect(sim.step().some((event) => event.type === 'mortarFired')).toBe(false);
+    expect(mortar.mortarBombs).toBe(6);
+    ally.pos = { x: 480, y: 520 }; ally.prevPos = { ...ally.pos };
+    expect(sim.step()).toContainEqual(expect.objectContaining({ type: 'mortarFired', unitId: mortar.id }));
+  });
+
+  it('avoids throwing fragmentation grenades into a friendly blast radius', () => {
+    const { sim, recruit } = fixture();
+    const thrower = recruit('rifleman', 492, 612); thrower.reloadTimer = 0; thrower.grenades = 4;
+    const ally = recruit('rifleman', 492, 420);
+    sim.spawnEnemy('rifle', { x: 492, y: 400 }); const first = sim.state.units.at(-1)!;
+    sim.spawnEnemy('rifle', { x: 520, y: 400 }); const second = sim.state.units.at(-1)!;
+    for (const target of [first, second]) {
+      target.reloadTimer = 100_000; target.grenades = 0; target.pinned = true; target.suppression = CONFIG.suppression.max;
+    }
+    expect(sim.step().some((event) => event.type === 'grenadeThrown')).toBe(false);
+    ally.pos = { x: 700, y: 612 }; ally.prevPos = { ...ally.pos };
+    expect(sim.step()).toContainEqual(expect.objectContaining({ type: 'grenadeThrown', unitId: thrower.id }));
+  });
+
   it('suppresses visible infantry without dealing direct damage and refuses blocked ground', () => {
     const { sim, recruit } = fixture(); const mg = recruit('mg'); mg.reloadTimer = 0;
     sim.spawnEnemy('rifle', { x: 492, y: 470 }); const enemy = sim.state.units.at(-1)!;

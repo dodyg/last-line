@@ -174,6 +174,15 @@ describe('Call medic', () => {
     expect(validateSnapshot(snapshot)).toHaveProperty('error');
   });
 
+  it('does not treat vehicles', () => {
+    const { medic, patient, call, tick } = fixture();
+    patient.role = 'gun_truck'; patient.health = 40;
+    expect(call().ok).toBe(false);
+    tick(600);
+    expect(patient.health).toBe(40);
+    expect(medic.medicalTargetId).toBeUndefined();
+  });
+
   it('preserves treatment priority through a validated save and Continue', () => {
     const sim = new Simulation(2026), patient = sim.state.units[0]!, medic = structuredClone(patient);
     medic.id = sim.state.nextEntityId++; medic.role = 'medic'; medic.health = 100; medic.pos = { x: 360, y: 600 };

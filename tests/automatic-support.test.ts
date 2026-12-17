@@ -56,7 +56,7 @@ describe('veteran automatic support requests', () => {
     const { sim, soldier, officer } = fixture(role);
     if (role === 'at') soldier.rockets = 1; else soldier.mortarBombs = 1;
     soldier.reloadTimer = 0; soldier.mortarTimer = 0;
-    sim.spawnEnemy('rifle', { x: 588, y: 432 }); const enemy = sim.state.units.at(-1)!;
+    sim.spawnEnemy(role === 'at' ? 'vehicle' : 'rifle', { x: 588, y: 432 }); const enemy = sim.state.units.at(-1)!;
     enemy.health = 10_000; enemy.pinned = true; enemy.suppression = CONFIG.suppression.max; enemy.reloadTimer = 100_000;
     const events = sim.step();
     expect(events).toContainEqual(expect.objectContaining(role === 'at' ? { type: 'shot', shooterId: soldier.id, weapon: 'M1A1 Bazooka' } : { type: 'mortarFired', unitId: soldier.id }));

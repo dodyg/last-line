@@ -80,14 +80,14 @@ export class RecruitmentScreen {
     orders.replaceChildren(...fireOrdersForRole(role).map((order) => {
       const option = document.createElement('option'); option.value = order; option.textContent = labels[order]; return option;
     }));
-    orders.value = role === 'at_gun' ? 'antiArmor' : 'auto';
+    orders.value = role === 'at_gun' || role === 'at' ? 'antiArmor' : 'auto';
     const kit = [`${def.health} HP`, `${def.speed} base movement`];
     if (def.grenades) kit.push(`${def.grenades} grenades`);
     if (def.specialistAmmo) kit.push(`${def.specialistAmmo} ${role === 'flamethrower' ? 'fuel bursts' : 'rifle grenades'}`);
     if (def.rockets) kit.push(`${def.rockets} rockets`);
     if (def.mortarBombs) kit.push(`${def.mortarBombs} mortar bombs`);
     if (def.heal) kit.push(`Medical supplies · ${def.heal.amount} HP per treatment`);
-    if (role === 'rifleman' || role === 'engineer') kit.push(`${CONFIG.smoke.startingGrenades} smoke grenade${CONFIG.smoke.startingGrenades === 1 ? '' : 's'}`);
+    if (role === 'rifleman' || role === 'engineer' || role === 'assault_infantry') kit.push(`${CONFIG.smoke.startingGrenades} smoke grenade${CONFIG.smoke.startingGrenades === 1 ? '' : 's'}`);
     this.get('#recruit-role-kit').textContent = kit.join(' · ');
     this.root.hidden = false; this.render();
     this.get<HTMLButtonElement>('#btn-recruit-cancel').focus({ preventScroll: true });

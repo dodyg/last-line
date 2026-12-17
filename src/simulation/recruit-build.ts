@@ -46,7 +46,7 @@ export function recruitBuild(content: Content, role: FriendlyRole, raw: RecruitB
   const vehicle = ['gun_truck', 'vehicle', 'troop_transport'].includes(role);
   const stance = raw.stance === undefined ? 'standing' : raw.stance;
   if (!['standing', 'crouching', 'prone'].includes(stance) || vehicle && stance !== 'standing') return { error: 'Invalid posture for this role.' };
-  const fireOrder = raw.fireOrder === undefined ? (role === 'at_gun' ? 'antiArmor' : 'auto') : raw.fireOrder;
+  const fireOrder = raw.fireOrder === undefined ? (role === 'at_gun' || role === 'at' ? 'antiArmor' : 'auto') : raw.fireOrder;
   if (!fireOrdersForRole(role).includes(fireOrder)) return { error: 'Invalid fire order for this role.' };
   return { build: { weaponId, upgrades, stance, fireOrder }, cost };
 }

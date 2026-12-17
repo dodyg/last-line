@@ -26,6 +26,50 @@ describe('bazooka ammunition and supply deliveries', () => {
     const rifleman = sim.spawnFriendly('rifleman', { x: 300, y: 612 }); expect(rifleman.rockets).toBe(0);
   });
 
+  it('uses the Garand against infantry and saves bazooka rockets', () => {
+    const { sim, soldier } = fixture();
+    sim.spawnEnemy('rifle', { x: 588, y: 432 }); const enemy = sim.state.units.at(-1)!;
+    enemy.health = 10_000; enemy.reloadTimer = 100_000; enemy.grenades = 0;
+    soldier.reloadTimer = 0;
+    const events = [];
+    for (let i = 0; i < CONFIG.tickRate * 2; i++) {
+      enemy.pinned = true; enemy.suppression = CONFIG.suppression.max;
+      events.push(...sim.step());
+    }
+    expect(events).toContainEqual(expect.objectContaining({ type: 'shot', shooterId: soldier.id, weapon: 'M1 Garand' }));
+    expect(events.some((event) => event.type === 'shot' && event.shooterId === soldier.id && event.weapon === 'M1A1 Bazooka')).toBe(false);
+    expect(soldier.rockets).toBe(4);
+  });
+
+  it('prioritizes a vehicle with the bazooka over closer infantry', () => {
+    const { sim, soldier } = fixture();
+    sim.spawnEnemy('rifle', { x: 588, y: 500 }); const infantry = sim.state.units.at(-1)!;
+    sim.spawnEnemy('vehicle', { x: 588, y: 380 }); const vehicle = sim.state.units.at(-1)!;
+    for (const enemy of [infantry, vehicle]) {
+      enemy.health = 10_000; enemy.reloadTimer = 100_000; enemy.pinned = true; enemy.suppression = CONFIG.suppression.max;
+    }
+    soldier.reloadTimer = 0;
+    const events = sim.step();
+    expect(events).toContainEqual(expect.objectContaining({ type: 'shot', shooterId: soldier.id, weapon: 'M1A1 Bazooka', targetId: vehicle.id }));
+    expect(soldier.rockets).toBe(3);
+  });
+
+  it('switches from infantry to a vehicle when armor enters range', () => {
+    const { sim, soldier } = fixture();
+    sim.spawnEnemy('rifle', { x: 588, y: 500 }); const infantry = sim.state.units.at(-1)!;
+    infantry.health = 10_000; infantry.reloadTimer = 100_000; infantry.pinned = true; infantry.suppression = CONFIG.suppression.max;
+    soldier.reloadTimer = 100_000;
+    sim.step();
+    expect(soldier.targetId).toBe(infantry.id);
+    sim.spawnEnemy('vehicle', { x: 588, y: 380 }); const vehicle = sim.state.units.at(-1)!;
+    vehicle.health = 10_000; vehicle.reloadTimer = 100_000; vehicle.pinned = true; vehicle.suppression = CONFIG.suppression.max;
+    soldier.reloadTimer = 0;
+    const events = sim.step();
+    expect(events).toContainEqual(expect.objectContaining({ type: 'shot', shooterId: soldier.id, weapon: 'M1A1 Bazooka', targetId: vehicle.id }));
+    expect(soldier.targetId).toBe(vehicle.id);
+    expect(soldier.rockets).toBe(3);
+  });
+
   it('spends exactly one rocket on each hit or miss, and direct firing cannot bypass an empty loadout', () => {
     const { sim, soldier } = fixture(); sim.spawnEnemy('rifle', { x: 588, y: 432 }); const enemy = sim.state.units.at(-1)!;
     for (const seed of [7, 4, 7, 4]) {
@@ -43,7 +87,7 @@ describe('bazooka ammunition and supply deliveries', () => {
   });
 
   it('does not spend rockets while moving, pinned, reloading, or upgrading a weapon', () => {
-    const { sim, soldier, tick } = fixture(); sim.spawnEnemy('rifle', { x: 588, y: 432 });
+    const { sim, soldier, tick } = fixture(); sim.spawnEnemy('vehicle', { x: 588, y: 432 });
     soldier.path = [{ x: 800, y: 612 }]; soldier.moveGoal = { x: 800, y: 612 }; tick(5);
     expect(soldier.rockets).toBe(4); soldier.path = []; soldier.moveGoal = null;
     soldier.pinned = true; soldier.suppression = CONFIG.suppression.max; tick(5);
@@ -54,7 +98,7 @@ describe('bazooka ammunition and supply deliveries', () => {
 
   it('switches to rifle fire after four rockets and resumes bazooka fire after resupply', () => {
     const { sim, soldier, officer, call } = fixture();
-    sim.spawnEnemy('rifle', { x: 588, y: 432 }); const enemy = sim.state.units.at(-1)!; enemy.health = 100_000; enemy.reloadTimer = 100_000;
+    sim.spawnEnemy('vehicle', { x: 588, y: 432 }); const enemy = sim.state.units.at(-1)!; enemy.health = 100_000; enemy.reloadTimer = 100_000;
     const events = [];
     const duration = sim.weaponOf(soldier)!.reloadTicks * 6;
     for (let i = 0; i < duration; i++) {

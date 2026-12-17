@@ -1608,7 +1608,7 @@ export class Simulation {
 
   private needsMedic(patient: Unit | undefined): patient is Unit {
     return !!patient && patient.team === 'friendly' && !patient.dead && !patient.crossed
-      && patient.health > 0 && patient.health < this.maxHealthOf(patient);
+      && !isVehicle(this.content, patient) && patient.health > 0 && patient.health < this.maxHealthOf(patient);
   }
 
   private supportInRange(medic: Unit, patient: Unit, range: number): boolean {
@@ -4413,18 +4413,22 @@ export class Simulation {
         && (!unit.ambush || unit.ambush.triggered || (unit.ambush.prepTicks === 0 && insideAmbushArc(unit.pos, unit.ambush, u.pos)
           && this.ambushSees(unit, u))));
       const visibility = (target: Unit): number => this.visibilityMultiplierFor(unit, target);
+      const candidates = this.targetCandidatesFor(unit, enemies, weapon, visibility);
 
       // Target retention: keep a valid target; re-acquire only when invalid.
       let target = unit.targetId !== null ? enemies.find((e) => e.id === unit.targetId) ?? null : null;
       const wasEngaged = target !== null;
       const previousTarget = target;
-      if (weapon && target !== null && !targetIsValid(this.content, s.terrain, s.sandbags, unit, target, weapon, CONFIG, s.trenches, s.smokes, visibility)) {
+      const targetWeapon = this.weaponAgainstTarget(unit, target, weapon);
+      if (weapon && target !== null && (targetWeapon === null || !candidates.includes(target)
+        || !targetIsValid(this.content, s.terrain, s.sandbags, unit, target, targetWeapon, CONFIG, s.trenches, s.smokes, visibility))) {
         target = null;
       }
-      if (weapon && (target === null || unit.role === 'at_gun' || unit.role === 'sharpshooter') && !unit.pinned) {
-        const postPriority = unit.team === 'friendly' && unit.role === 'sniper'
-          ? (candidate: Unit) => this.observationPostObserves(candidate) ? 0.6 : 1 : undefined;
-        target = acquireTarget(this.content, s.terrain, s.sandbags, unit, enemies, weapon, CONFIG, s.trenches, unit.team === 'friendly' ? (unit.fireOrder ?? 'auto') : 'auto', s.smokes, visibility, (candidate) => nightContactFor(s, unit, candidate) !== undefined, postPriority);
+      const armorInRange = unit.team === 'friendly' && unit.role === 'at' && target !== null
+        && !isVehicle(this.content, target) && weapon !== null
+        && candidates.some((candidate) => isVehicle(this.content, candidate) && dist(unit.pos, candidate.pos) <= weapon.range);
+      if (weapon && (target === null || unit.role === 'at_gun' || unit.role === 'sharpshooter' || armorInRange) && !unit.pinned) {
+        target = acquireTarget(this.content, s.terrain, s.sandbags, unit, candidates, weapon, CONFIG, s.trenches, unit.team === 'friendly' ? (unit.fireOrder ?? 'auto') : 'auto', s.smokes, visibility, (candidate) => nightContactFor(s, unit, candidate) !== undefined, this.targetPriorityFor(unit, enemies, weapon));
       }
       let supportingPinnedComrade = false;
       if (unit.team === 'enemy' && unit.role !== 'sharpshooter' && unit.role !== 'infiltrator' && weapon?.kind === 'hitscan' && !unit.pinned) {
@@ -4501,9 +4505,10 @@ export class Simulation {
         this.tryMortarFire(unit, enemies);
       }
       const canFireWhileMoving = unit.role === 'gun_truck' || unit.role === 'vehicle';
-      if (!holdingFire && crewReady && (unit.role !== 'at_infantry' || unit.aim?.ticks === 0) && !unit.pinned && unit.tankCrew?.behavior !== 'retreat' && (!moved || canFireWhileMoving) && !upgrading && unit.roleDuty?.kind !== 'suppress' && unit.roleDuty?.kind !== 'observe' && unit.roleDuty?.kind !== 'repair' && ((weapon && target) || unit.grenades > 0)) {
+      const fireWeapon = this.weaponAgainstTarget(unit, target, weapon);
+      if (!holdingFire && crewReady && (unit.role !== 'at_infantry' || unit.aim?.ticks === 0) && !unit.pinned && unit.tankCrew?.behavior !== 'retreat' && (!moved || canFireWhileMoving) && !upgrading && unit.roleDuty?.kind !== 'suppress' && unit.roleDuty?.kind !== 'observe' && unit.roleDuty?.kind !== 'repair' && ((fireWeapon && target) || unit.grenades > 0)) {
         const threw = !unit.ambush && !moved && (unit.fireOrder ?? 'auto') !== 'holdGrenades' && this.tryThrowGrenade(unit, enemies);
-        if (!threw && weapon && target) this.tryFire(unit, target, weapon, moved);
+        if (!threw && fireWeapon && target) this.tryFire(unit, target, fireWeapon, moved);
       }
 
       // German armor keeps its cannon on the primary firing cycle and sweeps
@@ -5485,6 +5490,7 @@ export class Simulation {
       && unit.buildingPosition.buildingId === patient.buildingPosition.buildingId;
     const wounded = this.state.units
       .filter((u) => u.team === 'friendly' && u.id !== unit.id && !u.dead && !u.crossed && !u.buildingOrder
+        && !isVehicle(this.content, u)
         && (unit.medicalTargetId === undefined || u.id === unit.medicalTargetId)
         && (unit.medicalTargetId !== undefined || !this.state.medicalQueue?.includes(u.id))
         && u.health > 0 && u.health < this.maxHealthOf(u)
@@ -5574,7 +5580,9 @@ export class Simulation {
   private tryThrowGrenade(unit: Unit, enemies: readonly Unit[]): boolean {
     if (unit.grenades <= 0) return false;
     const s = this.state;
-    const target = chooseGrenadeTarget(s.terrain, s.sandbags, unit, enemies, CONFIG, s.trenches);
+    const safe = enemies.filter((enemy) => !s.units.some((ally) => ally.team === unit.team && !ally.dead && ally.health > 0
+      && dist(ally.pos, enemy.pos) <= CONFIG.grenade.radius));
+    const target = chooseGrenadeTarget(s.terrain, s.sandbags, unit, safe, CONFIG, s.trenches);
     if (target === null) return false;
     const grenade = CONFIG.grenade;
     unit.grenades -= 1;
@@ -5606,6 +5614,8 @@ export class Simulation {
     if (unit.team === 'enemy' && unit.pos.y < 24) return false;
     if (remaining <= 0 || (unit.mortarTimer ?? 0) > 0 || unit.path.length > 0) return false;
     const targets = enemies.filter((enemy) => {
+      if (unit.team === 'friendly' && s.units.some((ally) => ally.team === 'friendly' && !ally.dead && ally.health > 0
+        && dist(ally.pos, enemy.pos) <= mortar.radius + mortar.scatterRadius)) return false;
       if (unit.team === 'enemy' && (!this.enemyMortarSpots(enemy)
         || s.units.some((ally) => ally.team === 'enemy' && ally.health > 0 && !ally.dead
           && dist(ally.pos, enemy.pos) <= mortar.radius + mortar.scatterRadius))) return false;
@@ -5978,7 +5988,7 @@ export class Simulation {
     const def = this.content.friendly[role];
     const unit: Unit = this.baseUnit('friendly', role, pos);
     unit.health = def.health;
-    if (role === 'at_gun') unit.fireOrder = 'antiArmor';
+    if (role === 'at_gun' || role === 'at') unit.fireOrder = 'antiArmor';
     this.state.units.push(unit);
     this.emit({ type: 'unitSpawned', unitId: unit.id, team: 'friendly', role, pos: { ...pos } });
     return unit;
@@ -6093,7 +6103,7 @@ export class Simulation {
       grenades: team === 'friendly' ? (this.content.friendly[role as FriendlyRole]?.grenades ?? 0) : 0,
       rockets: team === 'friendly' && role === 'at' ? (this.content.friendly.at.rockets ?? 0) : 0,
       mortarBombs: role === 'mortar_team' ? CONFIG.enemy.mortarTeam.bombs : team === 'friendly' && role === 'mortarman' ? (this.content.friendly.mortarman.mortarBombs ?? 0) : 0,
-      smokeGrenades: (team === 'friendly' && (role === 'rifleman' || role === 'engineer')) || (team === 'enemy' && role === 'assault') ? CONFIG.smoke.startingGrenades : 0,
+      smokeGrenades: (team === 'friendly' && (role === 'rifleman' || role === 'engineer' || role === 'assault_infantry')) || (team === 'enemy' && role === 'assault') ? CONFIG.smoke.startingGrenades : 0,
       ...(team === 'friendly' && role === 'supply_officer' ? { supplyStock: CONFIG.supplyStock.starting } : {}),
       grenadeTimer: 0,
       xp: 0,
@@ -6124,6 +6134,54 @@ export class Simulation {
     const id = equippedWeaponId(unit, this.content);
     if (!id) return null;
     return this.content.weapons[id] ?? null;
+  }
+
+  /** Friendly anti-tank soldiers save bazooka rockets for vehicles and use the Garand on infantry. */
+  private weaponAgainstTarget(unit: Unit, target: Unit | null, weapon: WeaponStats | null): WeaponStats | null {
+    if (weapon === null || target === null) return weapon;
+    if (unit.team === 'friendly' && unit.role === 'at' && weapon.name === this.content.weapons.at?.name
+      && !isVehicle(this.content, target)) return this.content.weapons.rifle ?? weapon;
+    return weapon;
+  }
+
+  /** Automatic target candidates; direct fireShot calls remain unrestricted. */
+  private targetCandidatesFor(unit: Unit, enemies: readonly Unit[], weapon: WeaponStats | null, visibility: (target: Unit) => number): readonly Unit[] {
+    if (unit.team !== 'friendly' || weapon === null) return enemies;
+    if (unit.role === 'at' && weapon.name === this.content.weapons.at?.name) {
+      const rifle = this.content.weapons.rifle;
+      if (!rifle) return enemies;
+      return enemies.filter((candidate) => isVehicle(this.content, candidate)
+        || targetIsValid(this.content, this.state.terrain, this.state.sandbags, unit, candidate, rifle, CONFIG, this.state.trenches, this.state.smokes, visibility));
+    }
+    if (unit.role === 'grenadier' && weapon.name === this.content.weapons.rifle_grenade?.name) {
+      return enemies.filter((candidate) => !this.state.units.some((ally) => ally.team === 'friendly'
+        && !ally.dead && ally.health > 0 && dist(ally.pos, candidate.pos) <= weapon.splashRadius));
+    }
+    return enemies;
+  }
+
+  /** Weapon-appropriate target acquisition preference for friendly specialists. Lower is better. */
+  private targetPriorityFor(unit: Unit, enemies: readonly Unit[], weapon: WeaponStats | null): ((target: Unit) => number) | undefined {
+    if (unit.team !== 'friendly' || weapon === null) return undefined;
+    if (unit.role === 'sniper') return (candidate) => this.observationPostObserves(candidate) ? 0.6 : 1;
+    if (unit.role === 'grenadier' && weapon.name === this.content.weapons.rifle_grenade?.name) {
+      const splash = weapon.splashRadius;
+      return (candidate) => {
+        const cluster = enemies.filter((other) => dist(other.pos, candidate.pos) <= splash).length;
+        const sheltered = candidate.buildingPosition !== undefined
+          || hasDirectionalCover(this.state.sandbags, candidate.pos, unit.pos, CONFIG, this.state.trenches, this.state.terrain);
+        return (cluster >= 2 ? 0.7 : 1) * (sheltered ? 0.8 : 1);
+      };
+    }
+    if (unit.role === 'flamethrower' && weapon.name === this.content.weapons.flamethrower?.name) {
+      return (candidate) => {
+        if (isVehicle(this.content, candidate)) return 3;
+        const cluster = enemies.filter((other) => !isVehicle(this.content, other)
+          && dist(other.pos, candidate.pos) <= weapon.suppressionRadius).length;
+        return cluster >= 2 ? 0.8 : 1;
+      };
+    }
+    return undefined;
   }
 
   private secondaryWeaponOf(unit: Unit): WeaponStats | null {

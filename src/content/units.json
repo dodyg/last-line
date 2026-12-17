@@ -35,7 +35,7 @@
         "cooldownSeconds": 3,
         "seekRange": 190
       },
-      "blurb": "Carries medical supplies and treats the nearest wounded soldier. Cannot revive or shoot in this game."
+      "blurb": "Carries medical supplies and treats the nearest wounded soldier. Cannot revive, treat vehicles, or shoot in this game."
     },
     "supply_officer": {
       "label": "Supply Officer",
@@ -56,7 +56,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.88,
       "threat": 3,
-      "blurb": "Carries an M1A1 Bazooka with four rockets and an M1 Garand for use when rockets run out. A Supply Officer refill restores bazooka fire. Slow rockets with splash are the answer to vehicles."
+      "blurb": "Carries an M1A1 Bazooka with four rockets and an M1 Garand. Automatically uses the Garand against infantry and saves rockets for vehicles. A Supply Officer refill restores bazooka fire. Slow rockets with splash are the answer to vehicles."
     },
     "sniper": {
       "label": "Sniper",
@@ -108,7 +108,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.78,
       "threat": 3.2,
-      "blurb": "Operates a U.S. M2 60 mm mortar with six bombs, switching to an M1 Garand when empty. A Supply Officer refill restores mortar fire. Fires an inaccurate bomb every 16 seconds while stationary. A mortar pit improves protection and reload time. Blast can hit friendlies."
+      "blurb": "Operates a U.S. M2 60 mm mortar with six bombs, switching to an M1 Garand when empty. A Supply Officer refill restores mortar fire. Fires an inaccurate bomb every 16 seconds while stationary. A mortar pit improves protection and reload time. Automatic fire avoids targets with friendlies in the blast area."
     },
     "gun_truck": {
       "label": "Machine Gun Truck",
@@ -148,7 +148,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.9,
       "threat": 2,
-      "blurb": "Thompson SMG and six grenades. Order into a hostile building to approach an entrance, clear occupants in close combat, then garrison. Vulnerable in the open.",
+      "blurb": "Thompson SMG, six grenades and smoke. Order into a hostile building to approach an entrance, clear occupants in close combat, then garrison. Vulnerable in the open.",
       "grenades": 6
     },
     "at_gun": {
@@ -170,7 +170,7 @@
       "initialAccuracySkill": 0.96,
       "threat": 2.6,
       "specialistAmmo": 6,
-      "blurb": "Six rifle grenades reach 340px and arc over cover. Slow reload; blast can hurt friendlies. Uses an M1 Garand when empty. Request ammunition from a Supply Officer to restore rifle grenades."
+      "blurb": "Six rifle grenades reach 340px and arc over cover. Automatically prefers clustered or sheltered targets and avoids automatic fire when friendlies are in the blast, though manual fire can still hurt them. Uses an M1 Garand when empty. Request ammunition from a Supply Officer to restore rifle grenades."
     },
     "flamethrower": {
       "label": "Flamethrower Operator",
@@ -181,7 +181,7 @@
       "initialAccuracySkill": 0.9,
       "threat": 3,
       "specialistAmmo": 12,
-      "blurb": "Twelve fuel bursts. Sweeps a short 110px cone, ignoring infantry cover protection and suppressing survivors. Solid obstacles and smoke block the stream. Slow and weak against armor. Uses an M1 Garand indoors or when empty; a Supply Officer refills fuel."
+      "blurb": "Twelve fuel bursts. Sweeps a short 110px cone, ignoring infantry cover protection and suppressing survivors. Automatically prefers infantry over vehicles. Solid obstacles and smoke block the stream. Slow and weak against armor. Uses an M1 Garand indoors or when empty; a Supply Officer refills fuel."
     }
   },
   "enemy": {
