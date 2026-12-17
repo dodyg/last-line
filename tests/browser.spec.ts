@@ -2255,7 +2255,7 @@ test.describe('Last Line smoke', () => {
     await expect(page.locator('#overlay-map-review')).toBeVisible();
     await expect(page.locator('#overlay-title')).toBeHidden();
     await expect(page.locator('#overlay-settings')).toBeHidden();
-    await expect(page.locator('#map-review-country option')).toHaveCount(6);
+    await expect(page.locator('#map-review-country option')).toHaveCount(CAMPAIGN_COUNTRIES.length);
     expect(await call<boolean>(page, 'paused')).toBe(true);
 
     await page.locator('#map-review-country').selectOption('belgium');
@@ -2306,7 +2306,7 @@ test.describe('Last Line smoke', () => {
       await page.waitForFunction(() => (window as unknown as { __lastlineTest?: unknown }).__lastlineTest !== undefined);
       await page.locator('#btn-new').click();
       await expect(page.locator('#overlay-campaign')).toBeVisible();
-      await expect(page.locator('.campaign-choice')).toHaveCount(6);
+      await expect(page.locator('.campaign-choice')).toHaveCount(CAMPAIGN_COUNTRIES.length);
       await page.locator(`[data-country="${country}"]`).click();
       await expect(page.locator(`[data-country="${country}"]`)).toHaveAttribute('aria-pressed', 'true');
       if (country === 'italy') await page.screenshot({ path: testInfo.outputPath('campaign-selector.png') });

@@ -15,6 +15,7 @@ import { campaignGoal, operationSector, operationTarget, OPERATION_RADIUS, secto
 import { CONFIG } from '../content/config';
 import { battlefieldMetrics, startingSquadPositions } from '../content/map-sizes';
 import { campaignSeason } from '../content/campaign-story';
+import { isNorthAfricanCountry } from '../content/campaigns';
 import { demolitionSites, demolitionTargetExists, sameDemolitionTarget } from './sappers';
 import { fenceDemolitionError } from './fence-demolition';
 import type { EnemySapperTeam } from './types';
@@ -56,7 +57,7 @@ import type { BuildingFacing, BuildingLevel, BuildingPosition } from './types';
 import { ELEVATION, elevationAt, elevationTraversal, slopeAt } from './elevation';
 import { canRun, isInfantry, runDuration, updateStamina } from './movement';
 import { damageTankComponent, tankImmobilized, TANK_COMPONENTS } from './tank-damage';
-import { nextSeasonalWeather, seasonForSeed, SEASON_WEATHER } from './seasons';
+import { nextSeasonalWeather, seasonForSeed, seasonWeatherFor } from './seasons';
 import { strikeIsImminent } from './incoming-fire';
 import { insidePatrolArea, isPatrolRole, patrolArea, patrolPoints, patrolTerrain, validPatrolArea } from './patrol';
 import { defenseStations } from './defense';
@@ -294,6 +295,13 @@ export class Simulation {
         maxHealth: CONFIG.buildings.health[spec.kind],
         destroyed: false,
       };
+      if (isNorthAfricanCountry(s.campaignCountry)) {
+        const variant = Math.abs(Math.floor(building.pos.x / 24) + Math.floor(building.pos.y / 24));
+        building.roofStyle = 'flat';
+        building.floors = building.kind === 'barn' || building.kind === 'church' ? 1 : building.kind === 'castle' ? 2 : 1 + variant % 2;
+        building.rooftopAccess = building.kind !== 'church';
+        building.balcony = false;
+      }
       Object.assign(building, buildingArchitecture(building));
       this.indexBuilding(building);
       return building;
@@ -421,7 +429,7 @@ export class Simulation {
     s.flares = (snap.flares ?? []).map((flare) => ({ ...flare, pos: { ...flare.pos } }));
     s.campfires = (snap.campfires ?? []).map((fire) => ({ ...fire, pos: { ...fire.pos } }));
     s.satchelCharges = (snap.satchelCharges ?? []).map((charge) => ({ ...charge, pos: { ...charge.pos } }));
-    s.weather = snap.weather !== undefined && (snap.campaignCountry === undefined || SEASON_WEATHER[season].includes(snap.weather))
+    s.weather = snap.weather !== undefined && seasonWeatherFor(snap.campaignCountry, season).includes(snap.weather)
       ? snap.weather : weatherForSeed(snap.seed, snap.campaignCountry, season);
     s.weatherChangeTick = snap.weatherChangeTick ?? snap.ticks + sec(CONFIG.weatherChangeSeconds);
     s.wavesCompleted = snap.wavesCompleted ?? Math.max(snap.scheduler.waveIndex, snap.scheduler.endlessWavesCleared ?? 0);
@@ -631,7 +639,7 @@ export class Simulation {
   private updateWeather(): void {
     const s = this.state;
     if (s.ticks < s.weatherChangeTick) return;
-    s.weather = nextSeasonalWeather(s.season ?? seasonForSeed(s.seed), s.weather);
+    s.weather = nextSeasonalWeather(s.season ?? seasonForSeed(s.seed), s.weather, s.campaignCountry);
     s.weatherChangeTick = s.ticks + sec(CONFIG.weatherChangeSeconds);
     const before = s.scheduler.plan;
     const adapted = before === undefined ? undefined : weatherAdjustedPlan(before, s.weather);

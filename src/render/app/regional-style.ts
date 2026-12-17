@@ -7,4 +7,9 @@ export const REGIONAL_STYLE: Record<CampaignCountry, { ground: string; wall: num
   germany: { ground: '#7d896a', wall: 0xa99883, roof: 0x62666c, shutter: 0x644f43, stone: '#a5a499' },
   luxembourg: { ground: '#81957d', wall: 0xb1a98d, roof: 0x576370, shutter: 0x617479, stone: '#aaa995' },
   netherlands: { ground: '#8b9d70', wall: 0xa2765d, roof: 0x7e5546, shutter: 0x4c665b, stone: '#b0a28b' },
+  morocco: { ground: '#b7a36f', wall: 0xd8c7a3, roof: 0xa9744d, shutter: 0x3c7580, stone: '#cbb88f' },
+  algeria: { ground: '#b3a170', wall: 0xdcc9a6, roof: 0xa86f49, shutter: 0x386f79, stone: '#c8b48b' },
+  tunisia: { ground: '#b09a68', wall: 0xe0cda8, roof: 0xb37b4e, shutter: 0x3b7880, stone: '#c7b088' },
+  libya: { ground: '#c3aa74', wall: 0xe2d0ad, roof: 0xb08459, shutter: 0x3a7782, stone: '#cdb78c' },
+  egypt: { ground: '#bea56c', wall: 0xd9c39a, roof: 0xa87850, shutter: 0x427a76, stone: '#c6ae82' },
 };

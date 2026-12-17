@@ -6,6 +6,7 @@ import { seasonPalette } from './season-palette';
 import { roadBasePasses } from '../../game/road-drawing';
 import type { Vec2 } from '../../simulation/types';
 import { REGIONAL_STYLE } from './regional-style';
+import { isNorthAfricanCountry } from '../../content/campaigns';
 
 /** Follow the simulation's continuous banks rather than its cell-center samples. */
 export function riverOutline(data: TerrainData, widthScale = 1, padding = 0): Vec2[] {
@@ -80,7 +81,8 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
   const scale = canvas.width / width;
   ctx.scale(scale, scale);
   const rng = deriveRng(data.seed, 0x53555246);
-  const palette = seasonPalette(data.season);
+  const arid = isNorthAfricanCountry(data.campaignCountry);
+  const palette = seasonPalette(data.season, data.campaignCountry);
   const color = (value: number): string => `#${value.toString(16).padStart(6, '0')}`;
 
   // Broad, filtered color variation avoids both a flat fill and a visible grid.
@@ -94,10 +96,10 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
   }
   ctx.drawImage(grass, 0, 0, width, height);
   const region = REGIONAL_STYLE[data.campaignCountry ?? 'france'];
-  ctx.save(); ctx.globalAlpha = data.season === 'winter' ? .035 : .11;
+  ctx.save(); ctx.globalAlpha = arid ? .3 : data.season === 'winter' ? .035 : .11;
   ctx.fillStyle = region.ground; ctx.fillRect(0, 0, width, height); ctx.restore();
   // Break up vegetation boundaries without changing the movement footprint.
-  const boundaryKinds = new Set<number>([TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.pine, TERRAIN_KIND.shrub]);
+  const boundaryKinds = new Set<number>([TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.pine, TERRAIN_KIND.palm, TERRAIN_KIND.shrub]);
   for (let index = 0; index < data.kinds.length; index++) {
     const kind = data.kinds[index]!;
     if (!boundaryKinds.has(kind)) continue;
@@ -117,7 +119,7 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
     const w = field.cols * data.terrain.cell, h = field.rows * data.terrain.cell;
     const shape = fieldBoundary(x, y, w, h, fieldRng);
     ctx.save();
-    const corn = field.crop === 'corn' && data.season !== 'winter';
+    const corn = field.crop === 'corn' && data.season !== 'winter' && !arid;
     ctx.fillStyle = corn ? (data.season === 'summer' ? '#7e883e' : data.season === 'autumn' ? '#b99851' : '#8d995b')
       : field.crop === 'ploughed' ? palette.ploughed : field.crop === 'wheat' ? palette.wheat : field.crop === 'orchard' ? palette.orchard : palette.pasture;
     ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 5 * scale;

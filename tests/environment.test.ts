@@ -78,7 +78,7 @@ describe('inhabited battlefields', () => {
       }
     }
     expect(lots).toBeGreaterThan(40); expect(defenses).toBeGreaterThan(36);
-  }, 60000);
+  }, 120000);
 
   it.each(CAMPAIGN_COUNTRIES)('preserves the new %s map and scenery through save validation', (country) => {
     const sim = new Simulation(2026, undefined, generateTerrain(2026, true, 4, country));

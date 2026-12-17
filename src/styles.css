@@ -695,7 +695,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #save-status { margin: 0.2rem 0 0.6rem; color: var(--danger); }
 
 .help-panel { max-width: min(94vw, 720px); }
-.campaign-panel { max-width: min(94vw, 760px); text-align: left; }
+.campaign-panel { max-width: min(94vw, 760px); max-height: 92vh; overflow-y: auto; text-align: left; }
 .campaign-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 18px 0; }
 .campaign-choice { cursor: pointer; border: 1px solid #6b7053; background: #22271c; color: var(--ink); padding: 14px; text-align: left; font: inherit; }
 .campaign-choice strong { display: block; color: var(--accent); margin-bottom: 7px; }

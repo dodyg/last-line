@@ -9,7 +9,7 @@ import { campaignGoal, operationOrders, sectorWaves, type RunMode } from '../con
 import { campaignRouteChoices } from '../content/campaign-routes';
 import { CONFIG } from '../content/config';
 import { battlefieldMetrics, battlefieldMetricsForSize } from '../content/map-sizes';
-import { CAMPAIGNS } from '../content/campaigns';
+import { CAMPAIGNS, isNorthAfricanCountry } from '../content/campaigns';
 import { campaignChapter, type FieldDispatch } from '../content/campaign-story';
 import type { CampaignCountry } from '../simulation/types';
 import { getContent, unitDef } from '../content/validate';
@@ -91,6 +91,20 @@ const BUILDING_KIND_LABELS: Record<BuildingKind, string> = {
   generalStore: 'General store',
   bar: 'Bar',
   barn: 'Barn',
+};
+
+const NORTH_AFRICAN_BUILDING_KIND_LABELS: Record<BuildingKind, string> = {
+  church: 'Mosque',
+  castle: 'Kasbah',
+  house: 'House',
+  hospital: 'Hospital',
+  school: 'School / madrasa',
+  restaurant: 'Café',
+  bakery: 'Bakery',
+  clinic: 'Clinic',
+  generalStore: 'Souk',
+  bar: 'Café',
+  barn: 'Storehouse',
 };
 
 /** Human-readable summary of what soft ground costs, for the terrain inspector. */
@@ -2096,7 +2110,7 @@ export class GameController {
       const w = building.cols * CONFIG.terrain.cell;
       const h = building.rows * CONFIG.terrain.cell;
       if (worldX < building.pos.x || worldX > building.pos.x + w || worldY < building.pos.y || worldY > building.pos.y + h) continue;
-      const kindLabel = BUILDING_KIND_LABELS[building.kind];
+      const kindLabel = (isNorthAfricanCountry(state.campaignCountry) ? NORTH_AFRICAN_BUILDING_KIND_LABELS : BUILDING_KIND_LABELS)[building.kind];
       if (building.destroyed) {
         this.hud.showTerrainTooltip({
           title: `${building.name} (ruin)`,

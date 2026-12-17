@@ -1,4 +1,5 @@
-import type { Season } from '../../simulation/types';
+import { isNorthAfricanCountry } from '../../content/campaigns';
+import type { CampaignCountry, Season } from '../../simulation/types';
 
 export interface SeasonPalette {
   ground: readonly [number, number, number];
@@ -31,9 +32,26 @@ export const SEASON_PALETTES: Record<Season, SeasonPalette> = {
     foliage: [0x655c4d, 0x7c7361, 0x9c9a89], sky: 0x323c42 },
 };
 
-export function seasonPalette(season: Season = 'summer'): SeasonPalette { return SEASON_PALETTES[season]; }
+const ARID_SEASON_PALETTES: Record<Season, SeasonPalette> = {
+  spring: { ground: [166, 146, 101], pasture: '#9b955f', wheat: '#c2aa62', ploughed: '#8c7357', orchard: '#7c8553',
+    yard: '#b5a27b', mud: '#8c7453', bank: '#b8a476', shoulder: '#b39f70', snowCover: 0, snow: 0xe4e8e3,
+    foliage: [0x6f8050, 0x87915a, 0x9b9a62], sky: 0x3c392d },
+  summer: { ground: [184, 158, 102], pasture: '#b29d62', wheat: '#d1b36a', ploughed: '#9a7c56', orchard: '#7d8050',
+    yard: '#c0a878', mud: '#967b55', bank: '#c2aa76', shoulder: '#b8a06c', snowCover: 0, snow: 0xe4e8e3,
+    foliage: [0x5e6f44, 0x73804d, 0x8c8a55], sky: 0x453a28 },
+  autumn: { ground: [174, 143, 91], pasture: '#b59a61', wheat: '#c8a765', ploughed: '#8c6d4d', orchard: '#84804f',
+    yard: '#b79d70', mud: '#8d7452', bank: '#b99b68', shoulder: '#b09563', snowCover: 0, snow: 0xe4e8e3,
+    foliage: [0x877546, 0x97834d, 0xa39055], sky: 0x3b3023 },
+  winter: { ground: [152, 136, 106], pasture: '#988f6b', wheat: '#b4a06f', ploughed: '#84725b', orchard: '#737a54',
+    yard: '#a29173', mud: '#7f6f55', bank: '#a99b77', shoulder: '#a39572', snowCover: 0, snow: 0xe4e8e3,
+    foliage: [0x646c48, 0x747b4e, 0x868456], sky: 0x35342c },
+};
 
-export function seasonGroundColor(season: Season = 'summer'): number {
-  const [r, g, b] = seasonPalette(season).ground;
+export function seasonPalette(season: Season = 'summer', country?: CampaignCountry): SeasonPalette {
+  return isNorthAfricanCountry(country) ? ARID_SEASON_PALETTES[season] : SEASON_PALETTES[season];
+}
+
+export function seasonGroundColor(season: Season = 'summer', country?: CampaignCountry): number {
+  const [r, g, b] = seasonPalette(season, country).ground;
   return (r << 16) | (g << 8) | b;
 }

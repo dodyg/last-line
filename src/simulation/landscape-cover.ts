@@ -15,6 +15,7 @@ const vegetation: Record<number, typeof open> = {
   [K.pine]: profile(.26, .32, 1.1, 1),
   [K.birch]: profile(.21, .27, 1, .9),
   [K.fruitTree]: profile(.22, .26, 1, .8),
+  [K.palm]: profile(.25, .25, 1.05, .9),
   [K.shrub]: profile(.20, .08, .8, .2),
   [K.tallGrass]: profile(.18, .02, .65, .05),
 };

@@ -29,8 +29,8 @@ function crownGeometry(phase: number): THREE.BufferGeometry {
 export function vegetationBatches(kind: number, season: Season) {
   const bark: THREE.BufferGeometry[] = [], leaves: THREE.BufferGeometry[] = [];
   for (const { geometry, color, woody } of vegetationParts(kind, season)) {
-    // Fruit trees mix indexed blossoms with non-indexed crowns.
-    const part = !woody && kind === TERRAIN_KIND.fruitTree && geometry.index ? geometry.toNonIndexed() : geometry;
+    // Fruit trees and palms mix indexed leaves/blossoms with non-indexed crowns.
+    const part = !woody && (kind === TERRAIN_KIND.fruitTree || kind === TERRAIN_KIND.palm) && geometry.index ? geometry.toNonIndexed() : geometry;
     if (part !== geometry) geometry.dispose();
     part.deleteAttribute('uv');
     const normals = part.getAttribute('normal');
@@ -65,7 +65,7 @@ export function vegetationParts(kind: number, season: Season = 'summer'): Vegeta
   const crown = (color: number, x: number, y: number, z: number, sx: number, sy: number, sz: number): void => {
     const leaf = season === 'summer' ? color : palette.foliage[(crownIndex + (kind === TERRAIN_KIND.birch ? 1 : 0)) % palette.foliage.length]!;
     add(crownGeometry(kind + crownIndex++ * 2.4), leaf, x, y, z, sx, sy, sz);
-    if (season === 'winter') add(new THREE.IcosahedronGeometry(1, 0), palette.snow, x, y + sy * .7, z, sx * .8, sy * .25, sz * .8);
+    if (season === 'winter' && kind !== TERRAIN_KIND.palm) add(new THREE.IcosahedronGeometry(1, 0), palette.snow, x, y + sy * .7, z, sx * .8, sy * .25, sz * .8);
   };
   const trunk = (color: number, height: number, radius: number): void => {
     add(new THREE.CylinderGeometry(radius * .7, radius, height, 6), color, 0, height / 2, 0);
@@ -114,6 +114,19 @@ export function vegetationParts(kind: number, season: Season = 'summer'): Vegeta
       add(new THREE.ConeGeometry(.3, .46, 7), palette.snow, 0, 1.42, 0);
       add(new THREE.ConeGeometry(.2, .42, 7), palette.snow, 0, 1.7, 0);
     }
+  } else if (kind === TERRAIN_KIND.palm) {
+    // A tall, slightly leaning trunk topped by drooping date fronds.
+    const trunk = new THREE.CylinderGeometry(.055, .085, 1.45, 6);
+    trunk.rotateZ(.08).translate(0, .72, 0);
+    add(trunk, 0x806643, 0, 0, 0);
+    parts[parts.length - 1]!.woody = true;
+    for (let frond = 0; frond < 7; frond++) {
+      const angle = frond / 7 * Math.PI * 2 + .2;
+      const leaf = new THREE.ConeGeometry(.11, .74, 4);
+      leaf.rotateZ(Math.PI * .42).rotateY(angle).translate(Math.sin(angle) * .36, 1.48, Math.cos(angle) * .36);
+      add(leaf, frond % 2 ? 0x5d7047 : 0x6c7d4f, 0, 0, 0);
+    }
+    add(new THREE.IcosahedronGeometry(.14, 0), 0x7b6842, 0, 1.42, 0, 1.1, .85, 1.1);
   } else if (kind === TERRAIN_KIND.fruitTree) {
     trunk(0x715338, .6, .065);
     crown(0x5d713b, -.14, .78, 0, .32, .29, .34);

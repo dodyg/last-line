@@ -2,7 +2,7 @@ import { CONFIG } from '../content/config';
 import { fieldWidth } from '../content/map-sizes';
 import { sectorWaves } from '../content/operations';
 import { dayNightAtTick } from './daynight';
-import { SEASON_WEATHER, seasonForSeed } from './seasons';
+import { seasonForSeed, seasonWeatherFor } from './seasons';
 import type { EnemyArchetype, SimState, Unit, WaveScheduler, WeatherKind } from './types';
 
 export const plans = {
@@ -40,7 +40,7 @@ export function weatherAtTick(s: SimState, tick: number): WeatherKind {
   if (tick < s.weatherChangeTick || interval <= 0) return s.weather;
   const changes = Math.floor((tick - s.weatherChangeTick) / interval) + 1;
   const season = s.season ?? seasonForSeed(s.seed);
-  const cycle = SEASON_WEATHER[season];
+  const cycle = seasonWeatherFor(s.campaignCountry, season);
   const start = cycle.indexOf(s.weather);
   const index = start < 0 ? (changes - 1) % cycle.length : (start + changes) % cycle.length;
   return cycle[index]!;

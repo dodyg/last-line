@@ -20,6 +20,7 @@ import { UnitBatches } from './app/unit-batches';
 import { AdaptiveResolution } from './app/adaptive-resolution';
 import { operationSector, operationTarget, OPERATION_RADIUS } from '../content/operations';
 import { CONFIG } from '../content/config';
+import { isNorthAfricanCountry } from '../content/campaigns';
 import { battlefieldMetrics, MAX_SQUAD_CAP } from '../content/map-sizes';
 import { getContent, unitDef } from '../content/validate';
 import { equippedWeaponId, usesBackupRifle } from '../simulation/loadout';
@@ -525,7 +526,7 @@ export class BattleRenderer3D implements RendererPort {
     this.unitHitTargets.length = 0;
 
     // Recreate only the ground and terrain-owned geometry. Shared primitives/materials remain cached.
-    this.fieldMaterial = this.material(seasonGroundColor(this.season), .98);
+    this.fieldMaterial = this.material(seasonGroundColor(this.season, this.country), .98);
     this.sharedMaterials.push(this.fortificationMaterial, this.soilMaterial);
     this.wreckage = new Wreckage();
     this.groundImpactGroup.add(this.wreckage.mesh);
@@ -671,7 +672,7 @@ export class BattleRenderer3D implements RendererPort {
     const cell = terrain.cell;
     const rockGeo = this.geometry(new THREE.DodecahedronGeometry(0.2, 0));
     const flowerGeo = this.geometry(new THREE.SphereGeometry(0.035, 5, 4));
-    const kindsToProps: number[] = [TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch, TERRAIN_KIND.pine, TERRAIN_KIND.fruitTree, TERRAIN_KIND.shrub, TERRAIN_KIND.tallGrass, TERRAIN_KIND.rocks, TERRAIN_KIND.obstacle, TERRAIN_KIND.stoneFence, TERRAIN_KIND.woodFence, TERRAIN_KIND.wildflower, TERRAIN_KIND.ruins];
+    const kindsToProps: number[] = [TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch, TERRAIN_KIND.pine, TERRAIN_KIND.fruitTree, TERRAIN_KIND.palm, TERRAIN_KIND.shrub, TERRAIN_KIND.tallGrass, TERRAIN_KIND.rocks, TERRAIN_KIND.obstacle, TERRAIN_KIND.stoneFence, TERRAIN_KIND.woodFence, TERRAIN_KIND.wildflower, TERRAIN_KIND.ruins];
     const groups = new Map<number, Array<{ x: number; y: number }>>();
     const windDepth = foliageDepthMaterial(this.foliageWind);
     const bark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 });
@@ -772,6 +773,7 @@ export class BattleRenderer3D implements RendererPort {
     const damageStage = buildingDamageStage(building);
     root.userData.damageStage = damageStage; this.buildingViews.set(building.id, root);
     const architecture = buildingArchitecture(building);
+    const northAfrica = isNorthAfricanCountry(this.country);
     const floorHeight = FLOOR_HEIGHT * WORLD_UNITS_PER_PIXEL;
     const height = architecture.floors * floorHeight;
     const box = (w: number, h: number, d: number, px: number, py: number, pz: number, color: number): THREE.Mesh => {
@@ -789,7 +791,8 @@ export class BattleRenderer3D implements RendererPort {
     const style = deriveRng(seed ^ Math.floor(building.pos.x * 13 + building.pos.y * 37), 0x484f5553);
     const variant = Math.floor(rngRange(style, 0, 4));
     const tint = (color: number, amount: number) => new THREE.Color(color).multiplyScalar(amount).getHex();
-    const masonry = damagedBuildingColor(building.kind === 'hospital' ? 0xb5ac91 : building.kind === 'barn' ? 0x947b5e : this.region.wall, damageStage);
+    const masonry = damagedBuildingColor(northAfrica ? this.region.wall
+      : building.kind === 'hospital' ? 0xb5ac91 : building.kind === 'barn' ? 0x947b5e : this.region.wall, damageStage);
     const exposed = damageStage >= 3 && building.kind !== 'church' && building.kind !== 'castle';
     const shellHeight = exposed ? height - floorHeight * .56 : height;
     box(width * .94, shellHeight, depth * .94, 0, shellHeight / 2, 0, tint(masonry, rngRange(style, .9, 1.1))).userData.surface = 'plaster';
@@ -809,8 +812,10 @@ export class BattleRenderer3D implements RendererPort {
       box(.23, .4, .035, 0, .2, side * depth * .48, 0x494232);
       box(.035, .4, .23, side * width * .48, .2, 0, 0x494232);
     }
-    const snowRoof = (color: number): number => new THREE.Color(color).lerp(new THREE.Color(seasonPalette(this.season).snow), seasonPalette(this.season).snowCover).getHex();
-    const roofColor = snowRoof(damagedBuildingColor(building.kind === 'church' ? 0x62666c : tint(this.region.roof, rngRange(style, .82, 1.16)), damageStage));
+    const seasonal = seasonPalette(this.season, this.country);
+    const snowRoof = (color: number): number => new THREE.Color(color).lerp(new THREE.Color(seasonal.snow), seasonal.snowCover).getHex();
+    const roofColor = snowRoof(damagedBuildingColor(northAfrica ? tint(this.region.roof, rngRange(style, .82, 1.16))
+      : building.kind === 'church' ? 0x62666c : tint(this.region.roof, rngRange(style, .82, 1.16)), damageStage));
     let chimneyBase = height;
     if (exposed) {
       // A recessed, soot-darkened upper room and broken beams share the shell draw.
@@ -858,7 +863,7 @@ export class BattleRenderer3D implements RendererPort {
         if (variant === 1 && building.kind === 'house') box(.3, .22, .25, 0, height + rise * .46, depth * .22, masonry);
       }
     } else {
-      box(width, .1, depth, 0, height, 0, snowRoof(damagedBuildingColor(0x8d8878, damageStage))).userData.surface = 'deck';
+      box(width, .1, depth, 0, height, 0, snowRoof(damagedBuildingColor(northAfrica ? tint(this.region.wall, .76) : 0x8d8878, damageStage))).userData.surface = 'deck';
       for (const side of [-1, 1]) {
         box(width, .17, .07, 0, height + .13, side * depth * .47, masonry);
         box(.07, .17, depth, side * width * .47, height + .13, 0, masonry);
@@ -876,7 +881,22 @@ export class BattleRenderer3D implements RendererPort {
       box(.34, .055, .18, 0, .04, side * depth * .49, 0x8c826a);
     }
     // Small regional construction details reinforce the generated local names.
-    if (this.country === 'germany') {
+    if (northAfrica) {
+      // Blue-painted shutters, shaded windows, and a sun awning mark a North
+      // African street front; parapets and flat roofs come from the architecture.
+      for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
+        box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
+        box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
+        box(width * .3, .035, .17, width * fraction, .68, side * depth * .56, tint(this.region.shutter, .9));
+      }
+      box(width * .94, .035, .055, 0, height + .025, depth * .46, tint(masonry, .8));
+      if (building.kind === 'house' && variant % 2 === 0) {
+        // Rooftop shade pergola: four short posts and a reed mat.
+        for (const side of [-1, 1]) for (const zSide of [-1, 1])
+          box(.04, .34, .04, side * width * .28, height + .17, zSide * depth * .28, 0x6f5b40);
+        box(width * .58, .035, depth * .58, 0, height + .35, 0, 0x8c7b58);
+      }
+    } else if (this.country === 'germany') {
       for (const side of [-1, 1]) {
         box(width * .95, .055, .035, 0, floorHeight * .9, side * depth * .48, 0x5a4b3e);
         for (const fraction of [-.4, 0, .4]) box(.045, height, .035, width * fraction, height / 2, side * depth * .48, 0x5a4b3e);
@@ -893,7 +913,7 @@ export class BattleRenderer3D implements RendererPort {
         box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
       }
     }
-    if (!exposed && building.kind !== 'church' && building.kind !== 'castle') {
+    if (!exposed && !northAfrica && building.kind !== 'church' && building.kind !== 'castle') {
       const top = chimneyBase + .38, x = width * .22, z = depth * .18;
       box(.18, top - height, .2, x, (height + top) / 2, z, damagedBuildingColor(0x895a44, damageStage));
       box(.24, .055, .26, x, top, z, snowRoof(0xa69379));
@@ -917,11 +937,39 @@ export class BattleRenderer3D implements RendererPort {
       for (const side of [-1, 1]) box(.035, .25, .55, side * balconyWidth / 2, floorHeight + .13, balconyZ, 0x4d544c);
     }
     if (building.kind === 'church' || building.kind === 'castle') {
-      const tower = new THREE.Mesh(this.geometry(new THREE.CylinderGeometry(.22, .3, .65, 6)), this.material(0x777467));
-      tower.position.set(width * .28, height + .4, depth * .28); tower.castShadow = true; root.add(tower);
-      if (building.kind === 'church') {
-        const spire = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.34, .8, 4)), this.material(snowRoof(0x555e5c)));
-        spire.position.set(width * .28, height + 1.08, depth * .28); spire.rotation.y = Math.PI / 4; spire.castShadow = true; root.add(spire);
+      if (northAfrica) {
+        if (building.kind === 'church') {
+          // Mosque: a low dome and a corner minaret replace the European steeple.
+          const span = Math.min(width, depth);
+          const dome = new THREE.Mesh(this.geometry(new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2)),
+            this.material(tint(this.region.wall, 1.05)));
+          dome.scale.set(span * .28, span * .22, span * .28);
+          dome.position.set(0, height + .02, 0); dome.castShadow = true; root.add(dome);
+          box(span * .56, .06, span * .56, 0, height + .02, 0, tint(masonry, .9));
+          const minaretX = width * .3, minaretZ = depth * .3;
+          box(.23, 1.2, .23, minaretX, height + .6, minaretZ, tint(this.region.wall, .98));
+          box(.31, .08, .31, minaretX, height + 1.23, minaretZ, tint(masonry, .88));
+          const cap = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.2, .32, 4)), this.material(tint(this.region.roof, .9)));
+          cap.position.set(minaretX, height + 1.42, minaretZ); cap.rotation.y = Math.PI / 4; cap.castShadow = true; root.add(cap);
+        } else {
+          // Kasbah: corner towers and a crenellated parapet.
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+            const tx = sx * width * .42, tz = sz * depth * .4;
+            box(.36, .42, .36, tx, height + .19, tz, tint(masonry, .94));
+            for (const dx of [-.11, 0, .11]) box(.075, .12, .36, tx + dx, height + .45, tz, tint(masonry, .88));
+          }
+          for (const side of [-1, 1]) {
+            box(width * .9, .12, .08, 0, height + .11, side * depth * .45, tint(masonry, .9));
+            box(.08, .12, depth * .86, side * width * .45, height + .11, 0, tint(masonry, .9));
+          }
+        }
+      } else {
+        const tower = new THREE.Mesh(this.geometry(new THREE.CylinderGeometry(.22, .3, .65, 6)), this.material(0x777467));
+        tower.position.set(width * .28, height + .4, depth * .28); tower.castShadow = true; root.add(tower);
+        if (building.kind === 'church') {
+          const spire = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.34, .8, 4)), this.material(snowRoof(0x555e5c)));
+          spire.position.set(width * .28, height + 1.08, depth * .28); spire.rotation.y = Math.PI / 4; spire.castShadow = true; root.add(spire);
+        }
       }
     }
     if (damageStage > 0) root.add(buildingDamage(building, width, depth, height, architecture.roofStyle === 'pitched', (color) => this.material(color), exposed));
@@ -1610,10 +1658,10 @@ export class BattleRenderer3D implements RendererPort {
     const weatherDef = this.weatherBlend;
     weatherDef.update(weather, dt, this.effectTime, weatherMotion);
     this.lighting.update(time, weather, flash * weatherDef.rainIntensity, weatherDef);
-    const palette = seasonPalette(this.season);
+    const palette = seasonPalette(this.season, this.country);
     (this.scene.background as THREE.Color).set(0x151b24).lerp(this.weatherColor.set(palette.sky), time.daylight);
     // Continuous tint avoids a visible color jump as either body crosses the horizon.
-    this.fieldMaterial.color.set(this.fieldMaterial.map ? 0xffffff : seasonGroundColor(this.season));
+    this.fieldMaterial.color.set(this.fieldMaterial.map ? 0xffffff : seasonGroundColor(this.season, this.country));
     this.fieldMaterial.color.lerp(this.weatherColor.set(this.fieldMaterial.map ? 0xd2ddeb : 0x404b47), darkness);
 
     this.weatherFog.color.set(0x242932).lerp(this.weatherColor.set(0x899086), time.daylight);

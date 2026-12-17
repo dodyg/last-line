@@ -119,7 +119,12 @@ export function settlementScore(building: Pick<GeneratedBuilding, 'col' | 'row'>
 }
 
 export function regionalRelief(country?: CampaignCountry): number {
-  return country === 'netherlands' ? .2 : country === 'italy' ? 1.2 : country === 'luxembourg' ? 1.1 : 1;
+  if (country === 'netherlands') return .2;
+  if (country === 'italy') return 1.2;
+  if (country === 'luxembourg') return 1.1;
+  if (country === 'libya' || country === 'egypt') return .5;
+  if (country === 'morocco' || country === 'algeria' || country === 'tunisia') return .8;
+  return 1;
 }
 
 /** A road can graze a tributary without intersecting its centreline. Fit its entire wet run. */

@@ -495,6 +495,18 @@ describe('tracer frame animation', () => {
     } finally { renderer.destroy(); }
   });
 
+  it('rebuilds North African regional buildings and palm terrain without errors', () => {
+    const data = generateTerrain(2026, true, 4, 'tunisia');
+    const sim = new Simulation(2026, undefined, data);
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      renderer.rebuildStatic(sim.state, sim.terrainData());
+      const shells = renderer.scene.getObjectsByProperty('name', 'building-shell');
+      expect(shells.length).toBeGreaterThan(0);
+      expect(renderer.scene.getObjectByName('village-details')).toBeDefined();
+    } finally { renderer.destroy(); }
+  });
+
   it('rebuilds rough field fortifications without consuming gameplay RNG or retaining old meshes', () => {
     const sim = new Simulation(2026);
     sim.state.sandbags = [{ id: sim.state.nextEntityId++, pos: { x: 380, y: 440 } }];

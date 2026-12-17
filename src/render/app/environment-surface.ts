@@ -4,6 +4,7 @@ import { nearestRoadPoint } from '../../simulation/landscape-details';
 import { deriveRng, rngRange } from '../../simulation/rng';
 import { fieldHeight, fieldWidth } from '../../content/map-sizes';
 import { seasonPalette } from './season-palette';
+import { isNorthAfricanCountry } from '../../content/campaigns';
 import { fenceSegments } from './fences';
 
 /** Map-owned wear and soft contact shading cost no additional runtime passes. */
@@ -78,12 +79,14 @@ export function drawGroundTransitions(ctx: CanvasRenderingContext2D, data: Terra
 export function drawMeadows(ctx: CanvasRenderingContext2D, data: TerrainData): void {
   const rng = deriveRng(data.seed, 0x4d454144);
   const winter = data.season === 'winter';
+  const arid = isNorthAfricanCountry(data.campaignCountry);
   const width = fieldWidth(data.terrain), height = fieldHeight(data.terrain);
   ctx.save(); ctx.filter = 'blur(3px)';
   for (let patch = 0; patch < 150; patch++) {
     const x = rngRange(rng, 0, width), y = rngRange(rng, 0, height);
     const radius = rngRange(rng, 9, 48);
-    ctx.fillStyle = winter ? 'rgba(140,145,128,.06)' : patch % 3 === 0 ? 'rgba(179,153,89,.14)' : 'rgba(40,65,38,.12)';
+    ctx.fillStyle = arid ? (patch % 3 === 0 ? 'rgba(201,170,105,.16)' : 'rgba(114,108,66,.1)')
+      : winter ? 'rgba(140,145,128,.06)' : patch % 3 === 0 ? 'rgba(179,153,89,.14)' : 'rgba(40,65,38,.12)';
     ctx.beginPath();
     for (let i = 0; i < 14; i++) {
       const angle = i / 14 * Math.PI * 2, r = radius * rngRange(rng, .65, 1.1);
@@ -94,7 +97,7 @@ export function drawMeadows(ctx: CanvasRenderingContext2D, data: TerrainData): v
   }
   ctx.restore();
   // Short blades remain below unit contrast at the normal tactical zoom.
-  ctx.strokeStyle = winter ? 'rgba(94,100,85,.06)' : 'rgba(53,70,33,.10)'; ctx.lineWidth = .45;
+  ctx.strokeStyle = arid ? 'rgba(110,104,66,.09)' : winter ? 'rgba(94,100,85,.06)' : 'rgba(53,70,33,.10)'; ctx.lineWidth = .45;
   ctx.beginPath();
   for (let blade = 0; blade < 6500; blade++) {
     const x = rngRange(rng, 0, width), y = rngRange(rng, 0, height);
@@ -106,10 +109,11 @@ export function drawMeadows(ctx: CanvasRenderingContext2D, data: TerrainData): v
 export function drawHabitation(ctx: CanvasRenderingContext2D, data: TerrainData): void {
   if (!data.layout) return;
   const rng = deriveRng(data.seed, 0x59415244), cell = data.terrain.cell;
-  const palette = seasonPalette(data.season);
+  const palette = seasonPalette(data.season, data.campaignCountry);
+  const arid = isNorthAfricanCountry(data.campaignCountry);
   for (const lot of data.layout.lots ?? []) {
     const x = lot.col * cell, y = lot.row * cell, w = lot.cols * cell, h = lot.rows * cell;
-    ctx.fillStyle = lot.use === 'farmyard' ? palette.yard : lot.use === 'churchyard' ? '#7f8660' : '#7a8051';
+    ctx.fillStyle = lot.use === 'farmyard' ? palette.yard : lot.use === 'churchyard' ? (arid ? palette.yard : '#7f8660') : arid ? palette.pasture : '#7a8051';
     ctx.globalAlpha = .6; ctx.fillRect(x + 3, y + 3, w - 6, h - 6); ctx.globalAlpha = 1;
     if (lot.use === 'garden') {
       for (let row = 12; row < h - 8; row += 7) {
@@ -131,9 +135,18 @@ export function drawHabitation(ctx: CanvasRenderingContext2D, data: TerrainData)
         ctx.fillRect(x + u, y + h - 7, 3, 2.5);
       }
     } else if (lot.use === 'churchyard') {
-      for (let row = 16; row < h - 10; row += 14) for (let col = 15; col < w - 10; col += 15) {
-        ctx.fillStyle = 'rgba(63,65,48,.3)'; ctx.fillRect(x + col + 1, y + row + 1, 4, 7);
-        ctx.fillStyle = '#aca78d'; ctx.fillRect(x + col, y + row, 3, 5);
+      if (arid) {
+        // A mosque or zaouia courtyard: pale paving with a few palms and a basin.
+        ctx.fillStyle = 'rgba(204,188,152,.5)'; ctx.fillRect(x + 10, y + 10, w - 20, h - 20);
+        ctx.strokeStyle = 'rgba(128,112,82,.4)'; ctx.lineWidth = 1.3; ctx.strokeRect(x + 10, y + 10, w - 20, h - 20);
+        for (let u = 16; u < w - 12; u += 18) for (let v = 16; v < h - 12; v += 18) {
+          ctx.fillStyle = 'rgba(76,104,63,.65)'; ctx.beginPath(); ctx.arc(x + u, y + v, 2.2, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        for (let row = 16; row < h - 10; row += 14) for (let col = 15; col < w - 10; col += 15) {
+          ctx.fillStyle = 'rgba(63,65,48,.3)'; ctx.fillRect(x + col + 1, y + row + 1, 4, 7);
+          ctx.fillStyle = '#aca78d'; ctx.fillRect(x + col, y + row, 3, 5);
+        }
       }
     } else {
       ctx.strokeStyle = 'rgba(73,59,40,.24)'; ctx.lineWidth = 1.3;

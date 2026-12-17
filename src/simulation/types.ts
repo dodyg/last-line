@@ -19,7 +19,7 @@ export interface PatrolOrder {
 }
 
 export type Team = 'friendly' | 'enemy';
-export type CampaignCountry = 'france' | 'belgium' | 'italy' | 'germany' | 'luxembourg' | 'netherlands';
+export type CampaignCountry = 'france' | 'belgium' | 'italy' | 'germany' | 'luxembourg' | 'netherlands' | 'morocco' | 'algeria' | 'tunisia' | 'libya' | 'egypt';
 export type SoldierStance = 'standing' | 'crouching' | 'prone';
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 /** `rain` is the steady, medium intensity retained for older saves. */

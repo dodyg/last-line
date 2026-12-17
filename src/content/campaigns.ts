@@ -2,7 +2,7 @@ import type { BuildingKind, CampaignCountry, Team } from '../simulation/types';
 import { deriveRng } from '../simulation/rng';
 import type { BattlefieldSizeId } from './map-sizes';
 
-export type LocalLanguage = 'french' | 'dutch' | 'italian' | 'german' | 'luxembourgish';
+export type LocalLanguage = 'french' | 'dutch' | 'italian' | 'german' | 'luxembourgish' | 'arabic' | 'northAfricanFrench' | 'northAfricanItalian';
 export interface CampaignSector {
   label: string;
   /** Existing landscape families: bocage, orchard, hamlet, forest, fields, town. */
@@ -18,11 +18,15 @@ export interface CountryCampaign {
   riverChance: number;
   groundTint: number;
   roof: readonly [number, number];
-  trees: readonly ('oak' | 'beech' | 'birch' | 'pine')[];
+  trees: readonly ('oak' | 'beech' | 'birch' | 'pine' | 'palm' | 'fruitTree')[];
   chatter: Record<Team, readonly string[]>;
 }
 
-export const CAMPAIGN_COUNTRIES: readonly CampaignCountry[] = ['france', 'belgium', 'italy', 'germany', 'luxembourg', 'netherlands'];
+export const CAMPAIGN_COUNTRIES: readonly CampaignCountry[] = ['france', 'belgium', 'italy', 'germany', 'luxembourg', 'netherlands', 'morocco', 'algeria', 'tunisia', 'libya', 'egypt'];
+export const NORTH_AFRICAN_COUNTRIES: readonly CampaignCountry[] = ['morocco', 'algeria', 'tunisia', 'libya', 'egypt'];
+export function isNorthAfricanCountry(country?: CampaignCountry): boolean {
+  return country !== undefined && NORTH_AFRICAN_COUNTRIES.includes(country);
+}
 export const CAMPAIGNS: Record<CampaignCountry, CountryCampaign> = {
   france: {
     name: 'France', description: 'Normandy hedgerows, orchards, stone villages, and woodland. French signs and building names.',
@@ -96,6 +100,66 @@ export const CAMPAIGNS: Record<CampaignCountry, CountryCampaign> = {
     ], riverChance: 0.9, groundTint: 0xb0bd98, roof: [0x9a674f, 0x603e31], trees: ['oak', 'birch', 'beech'],
     chatter: { friendly: ['Kerkstraat on the sign. Watch that Dutch church street.', 'Another water crossing. Keep the bridge clear for the squad.'], enemy: ['Holländisches Dorf voraus. Die Brücke freihalten.', 'Die Felder sind offen. Hinter dem Deich bleiben.'] },
   },
+  morocco: {
+    name: 'Morocco', description: 'Atlantic ports, Marrakech medinas, Atlas foothills, palm oases, and dry stone-walled farms. Arabic and French local names.',
+    sectors: [
+      { label: 'Casablanca · Port et médina', setting: 5, language: 'northAfricanFrench', size: 'medium' },
+      { label: 'Marrakech · Palmeraie', setting: 1, language: 'arabic', size: 'large' },
+      { label: 'Moyen Atlas · Vallée', setting: 3, language: 'arabic', size: 'small' },
+      { label: 'Fès · Campagne', setting: 2, language: 'northAfricanFrench', size: 'small' },
+      { label: 'Chaouia · Plaines', setting: 4, language: 'arabic', size: 'large' },
+      { label: 'Tanger · Collines', setting: 0, language: 'northAfricanFrench', size: 'medium' },
+    ], riverChance: 0.28, groundTint: 0xc0aa7b, roof: [0xb07a52, 0x7b5438], trees: ['palm', 'palm', 'pine', 'fruitTree'],
+    chatter: { friendly: ['The medina gate is ahead. Keep the Kasbah road covered.', 'Palms and dry walls break the sightline. Watch the gaps.'], enemy: ['Marokkanische Medina voraus. Die Gasse im Auge behalten.', 'Hinter den Palmen Deckung nehmen.'] },
+  },
+  algeria: {
+    name: 'Algeria', description: 'Algiers whitewashed hillsides, Kabylie ridges, Oran vineyards, and the dry Hauts Plateaux. Arabic and French local names.',
+    sectors: [
+      { label: 'Alger · Hauteurs blanches', setting: 5, language: 'northAfricanFrench', size: 'medium' },
+      { label: 'Kabylie · Crêtes', setting: 3, language: 'arabic', size: 'small' },
+      { label: 'Oran · Vignobles', setting: 1, language: 'northAfricanFrench', size: 'medium' },
+      { label: 'Aurès · Djebel', setting: 2, language: 'arabic', size: 'small' },
+      { label: 'Hauts Plateaux · Steppe', setting: 4, language: 'arabic', size: 'large' },
+      { label: 'Constantine · Vallée', setting: 0, language: 'northAfricanFrench', size: 'large' },
+    ], riverChance: 0.3, groundTint: 0xbfae82, roof: [0xa9704a, 0x6f4b34], trees: ['palm', 'pine', 'fruitTree', 'pine'],
+    chatter: { friendly: ['White walls on the ridge. Keep the road through the village clear.', 'The plateau is open and dusty. Watch the dry wadi beds.'], enemy: ['Algerisches Dorf voraus. Die Straße kontrollieren.', 'Auf dem Plateau gibt es wenig Deckung.'] },
+  },
+  tunisia: {
+    name: 'Tunisia', description: 'Medjerda farms, Cap Bon orchards, Kasserine ridges, Sfax olive groves, and Tunis medinas. Arabic and French local names.',
+    sectors: [
+      { label: 'Tunis · Médina', setting: 5, language: 'northAfricanFrench', size: 'medium' },
+      { label: 'Kasserine · Djebel', setting: 2, language: 'arabic', size: 'small' },
+      { label: 'Sfax · Oliveraies', setting: 1, language: 'arabic', size: 'large' },
+      { label: 'Cap Bon · Vergers', setting: 1, language: 'northAfricanFrench', size: 'medium' },
+      { label: 'Medjerda · Plaines', setting: 4, language: 'arabic', size: 'large' },
+      { label: 'Bizerte · Collines', setting: 3, language: 'arabic', size: 'small' },
+    ], riverChance: 0.34, groundTint: 0xb8a06d, roof: [0xb47c4f, 0x795036], trees: ['palm', 'fruitTree', 'pine', 'fruitTree'],
+    chatter: { friendly: ['Tunis medina ahead. The minaret is the best landmark.', 'Olive groves and stone walls. Keep the squad off the skyline.'], enemy: ['Tunesische Medina voraus. Die Gassen sichern.', 'Zwischen den Olivenbäumen bleibt die Sicht kurz.'] },
+  },
+  libya: {
+    name: 'Libya', description: 'Tripolitanian medinas, Cyrenaican uplands, Benghazi lanes, Tobruk desert, and Fezzan oases. Arabic and Italian local names.',
+    sectors: [
+      { label: 'Tripoli · Medina', setting: 5, language: 'northAfricanItalian', size: 'medium' },
+      { label: 'Tobruk · Deserto', setting: 0, language: 'arabic', size: 'small' },
+      { label: 'Cirenaica · Alture', setting: 3, language: 'northAfricanItalian', size: 'large' },
+      { label: 'Bengasi · Dintorni', setting: 2, language: 'northAfricanItalian', size: 'medium' },
+      { label: 'Sirte · Sabbia', setting: 4, language: 'arabic', size: 'large' },
+      { label: 'Fezzan · Oasi', setting: 1, language: 'arabic', size: 'small' },
+    ], riverChance: 0.08, groundTint: 0xc7ab73, roof: [0xb4895d, 0x7c5c40], trees: ['palm', 'palm', 'pine', 'fruitTree'],
+    chatter: { friendly: ['The desert track runs past the kasbah. Watch the open ground.', 'Palm shade and low walls. Keep water and the crossroads covered.'], enemy: ['Libysche Wüste voraus. Weite Sicht, wenig Deckung.', 'In der Oase bleiben. Die Palmen verdecken viel.'] },
+  },
+  egypt: {
+    name: 'Egypt', description: 'Nile Delta canals, Western Desert tracks, El Alamein positions, Suez approaches, and Cairo quarters. Arabic local names.',
+    sectors: [
+      { label: 'Cairo · Quartiers', setting: 5, language: 'arabic', size: 'large' },
+      { label: 'El Alamein · Désert', setting: 0, language: 'arabic', size: 'small' },
+      { label: 'Alexandrie · Faubourgs', setting: 2, language: 'arabic', size: 'medium' },
+      { label: 'Delta du Nil · Canaux', setting: 4, language: 'arabic', size: 'large' },
+      { label: 'Suez · Approches', setting: 3, language: 'arabic', size: 'small' },
+      { label: 'Désert Occidental · Pistes', setting: 1, language: 'arabic', size: 'medium' },
+    ], riverChance: 0.35, groundTint: 0xc4aa71, roof: [0xb17d54, 0x765238], trees: ['palm', 'palm', 'fruitTree'],
+    chatter: { friendly: ['Cairo rooftops ahead. Keep the lane beside the mosque clear.', 'Open desert to the west. Watch the ridge and the palm line.'], enemy: ['Ägyptische Stadt voraus. Die Straßen kreuzen sich.', 'Im Delta die Kanäle im Auge behalten.'] },
+  },
 };
 
 export function isCampaignCountry(value: unknown): value is CampaignCountry {
@@ -147,9 +211,35 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     clinic: ['Dokterpraxis', 'Clinique du village'], generalStore: ['Duerfbuttek', 'Épicerie Schmit'],
     bar: ['Café de la Place', 'Café beim Millen'], barn: ['Scheier', 'Scheier beim Haff'],
   },
+  arabic: {
+    church: ['مسجد سيدي بوقرين', 'المسجد الكبير'], hospital: ['المستشفى المدني', 'مستشفى سيدي سليمان'],
+    castle: ['قصبة المدينة', 'برج الساحل', 'قلعة الواحة'],
+    house: ['دار المدينة', 'دار سيدي علي', 'بيت النخيل'], school: ['مدرسة المدينة', 'مدرسة الكتّاب'],
+    restaurant: ['مقهى الساحة', 'مطعم الميناء'], bakery: ['فرن الحي', 'مخبز المدينة'],
+    clinic: ['المستوصف', 'عيادة الحي'], generalStore: ['سوق المدينة', 'دكان الحي'],
+    bar: ['مقهى المدينة', 'مقهى الواحة'], barn: ['مخزن القصبة', 'مزرعة الواحة'],
+  },
+  northAfricanFrench: {
+    church: ['Mosquée Sidi Bou Saïd', 'Grande Mosquée de la Kasbah'], hospital: ['Hôpital Saint-Louis', 'Hôpital civil'],
+    castle: ['Kasbah des Oudayas', 'Bordj El Kébir', 'Kasbah de la Médina'],
+    house: ['Dar El Bahia', 'Dar Sidi Yahia', 'Maison de la Médina'], school: ['École de la Kasbah', 'Madrasa El Attarine'],
+    restaurant: ['Café Maure', 'Restaurant de la Place'], bakery: ['Boulangerie du Souk', 'Four de la Médina'],
+    clinic: ['Dispensaire central', 'Cabinet médical'], generalStore: ['Souk El Attarine', 'Épicerie de la Médina'],
+    bar: ['Café de la Kasbah', 'Café des Voyageurs'], barn: ['Dépôt du Fondouk', 'Ferme des Oasis'],
+  },
+  northAfricanItalian: {
+    church: ['Moschea di Tripoli', 'Moschea della Medina'], hospital: ['Ospedale di Bengasi', 'Ospedale civile'],
+    castle: ['Kasbah di Tripoli', 'Forti di Tobruch', 'Kasbah della Città Vecchia'],
+    house: ['Casa della Medina', 'Casa del Souk', 'Villa di Bengasi'], school: ['Scuola della Medina', 'Scuola di Tobruch'],
+    restaurant: ['Caffè della Piazza', 'Trattoria del Porto'], bakery: ['Panificio del Souk', 'Forno della Medina'],
+    clinic: ['Ambulatorio della Medina', 'Dispensario del Port'], generalStore: ['Souk dei Mercanti', 'Emporio della Città'],
+    bar: ['Caffè del Porto', 'Caffè della Medina'], barn: ['Magazzino del Fondaco', 'Fattoria del Deserto'],
+  },
 };
 export const LOCAL_STREET_SIGNS: Record<LocalLanguage, readonly string[]> = {
   french: ['Rue de l’Église', 'Place du Marché'], dutch: ['Kerkstraat', 'Dorpsstraat'],
   italian: ['Via Roma', 'Piazza della Chiesa'], german: ['Kirchstraße', 'Marktplatz'],
   luxembourgish: ['Duerfstrooss', 'Kierchewee'],
+  arabic: ['شارع المدينة', 'سوق المدينة'], northAfricanFrench: ['Rue de la Kasbah', 'Avenue du Souk'],
+  northAfricanItalian: ['Via della Medina', 'Corso del Porto'],
 };

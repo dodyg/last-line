@@ -12,7 +12,7 @@ export function damagedTreeGeometry(tree: TreeDamage, season: Season, seed: numb
   const rng = deriveRng(seed, tree.cell), rand = (lo: number, hi: number) => rngRange(rng, lo, hi);
   const stage = treeDamageStage(tree.health), parts: THREE.BufferGeometry[] = [];
   const low = tree.kind === TERRAIN_KIND.trees, bark = stage === 3 ? 0x30271e : tree.kind === TERRAIN_KIND.birch ? 0xb4b29c : 0x5c4935;
-  const height = low ? .42 : tree.kind === TERRAIN_KIND.fruitTree ? .7 : tree.kind === TERRAIN_KIND.birch || tree.kind === TERRAIN_KIND.pine ? 1.35 : 1;
+  const height = low ? .42 : tree.kind === TERRAIN_KIND.fruitTree ? .7 : tree.kind === TERRAIN_KIND.birch || tree.kind === TERRAIN_KIND.pine ? 1.35 : tree.kind === TERRAIN_KIND.palm ? 1.5 : 1;
   const add = (geometry: THREE.BufferGeometry, color: number) => {
     const geo = geometry.index ? geometry.toNonIndexed() : geometry; if (geo !== geometry) geometry.dispose();
     geo.deleteAttribute('uv');
