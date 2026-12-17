@@ -223,9 +223,8 @@
                   <strong class="mine-queue-title"></strong>
                   <ol class="mine-queue-list"></ol>
                 </section>
-                <details id="weapon-issue" class="weapon-issue" open>
-                  <summary>Weapon issue</summary>
-                  <p id="weapon-current" class="subtle"></p>
+                <details id="weapon-issue" class="weapon-issue">
+                  <summary>Weapon issue <span id="weapon-current"></span></summary>
                   <label for="weapon-choice">Choose a firearm</label>
                   <select id="weapon-choice" aria-describedby="weapon-description weapon-stats"></select>
                   <p id="weapon-handling"></p>
@@ -240,7 +239,7 @@
                     <a id="weapon-source" target="_blank" rel="noopener noreferrer">Historical reference</a>
                   </details>
                 </details>
-                <details id="sel-attributes" class="soldier-attributes" open>
+                <details id="sel-attributes" class="soldier-attributes">
                   <summary>Attributes <span class="subtle">/ 100</span></summary>
                   <div class="attribute-grid">
                     <label data-attribute="strength"><span>Strength</span><meter min="1" max="100" value="50" aria-label="Strength"></meter><output>50</output></label>

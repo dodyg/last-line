@@ -2859,7 +2859,7 @@ export class Hud {
     if (!selected || selectionSize !== 1 || !choices.length) return;
     const content = getContent();
     const currentId = equippedWeaponId(selected, content);
-    this.el.weaponCurrent.textContent = `Carrying: ${content.weapons[currentId ?? '']?.name ?? 'None'}`;
+    this.el.weaponCurrent.textContent = content.weapons[currentId ?? '']?.name ?? 'None';
     const key = `${selected.id}:${selected.role}`;
     if (this.el.weaponChoice.dataset.soldier !== key) {
       this.el.weaponChoice.replaceChildren(...choices.map((choice) => {
@@ -2910,6 +2910,7 @@ export class Hud {
   private updateWeaponUpgradeButton(button: HTMLButtonElement, type: WeaponUpgradeType, state: SimState, selected: Unit | null, selectionSize: number): void {
 
     const labels: Record<WeaponUpgradeType, string> = { accuracy: 'Aim training', reload: 'Faster reload', damage: 'Improved ammunition' };
+    const shortLabels: Record<WeaponUpgradeType, string> = { accuracy: 'Aim', reload: 'Reload', damage: 'Damage' };
 
     const upgrade = CONFIG.weaponUpgrades;
 
@@ -2983,9 +2984,9 @@ export class Hud {
 
     button.textContent = cost === undefined
 
-      ? `${labels[type]} · MAX (${level}/${upgrade.maxLevel})`
+      ? `${shortLabels[type]} · MAX`
 
-      : `${labels[type]} · ${bonus} (${cost} pts) · ${level}/${upgrade.maxLevel}`;
+      : `${shortLabels[type]} ${level}/${upgrade.maxLevel} · ${cost}pt`;
 
     button.title = cost === undefined
 

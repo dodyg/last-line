@@ -456,11 +456,11 @@ html, body {
 #personal-upgrades {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: .35rem;
+  gap: .3rem;
 }
 
-#personal-upgrades .panel-title { grid-column: 1 / -1; }
-#personal-upgrades .action-button { width: 100%; min-width: 0; padding: .4rem .25rem; font-size: .75rem; white-space: normal; overflow-wrap: anywhere; }
+#personal-upgrades .panel-title { grid-column: 1 / -1; margin: .1rem 0; }
+#personal-upgrades .action-button { width: 100%; min-width: 0; padding: .32rem .2rem; font-size: .68rem; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
 
 .unit-command-buttons {
   order: -2;
@@ -895,8 +895,8 @@ button:focus-visible, input:focus-visible {
 
 #panel-squad:has(#sel-details[hidden]) #personal-upgrades { display: none; }
 
-.soldier-attributes { margin: .6rem 0; font-size: .78rem; }
-.soldier-attributes summary { cursor: pointer; margin-bottom: .35rem; }
+.soldier-attributes { margin: .4rem 0; font-size: .78rem; }
+.soldier-attributes summary { cursor: pointer; padding: .25rem 0; }
 .service-file { margin: .55rem 0; padding: .48rem .6rem; border: 1px solid var(--panel-edge); font-size: .8rem; line-height: 1.4; text-align: left; }
 .service-file summary { cursor: pointer; color: var(--accent); font-weight: 700; }
 .service-file p { margin: .4rem 0 0; }
@@ -911,12 +911,16 @@ button:focus-visible, input:focus-visible {
 .attribute-grid meter { grid-column: 1 / -1; grid-row: 2; width: 100%; min-width: 0; height: .65rem; accent-color: #b3bd86; }
 .attribute-grid output { grid-column: 2; grid-row: 1; text-align: right; font-variant-numeric: tabular-nums; }
 
-.weapon-issue { margin: .6rem 0; font-size: .78rem; }
-.weapon-issue summary { cursor: pointer; font-weight: 600; }
-.weapon-issue p { line-height: 1.45; margin: .45rem 0; }
-.weapon-issue select { width: 100%; margin: .35rem 0; background: var(--bg); color: var(--ink); border: 1px solid var(--panel-edge); padding: .4rem; }
+.weapon-issue { margin: .4rem 0; padding: .2rem 0; border-top: 1px solid var(--panel-edge); border-bottom: 1px solid var(--panel-edge); font-size: .78rem; }
+.weapon-issue > summary { display: flex; align-items: center; gap: .35rem; list-style: none; cursor: pointer; padding: .32rem 0; font-weight: 600; }
+.weapon-issue > summary::-webkit-details-marker { display: none; }
+.weapon-issue > summary::after { content: '▸'; margin-left: .35rem; color: var(--ink-dim); }
+.weapon-issue[open] > summary::after { content: '▾'; }
+#weapon-current { margin-left: auto; color: var(--ink-dim); font-weight: 400; font-size: .74rem; }
+.weapon-issue p { line-height: 1.35; margin: .3rem 0; }
+.weapon-issue select { width: 100%; margin: .25rem 0; background: var(--bg); color: var(--ink); border: 1px solid var(--panel-edge); padding: .3rem; font-size: .78rem; }
 .weapon-issue a { color: var(--friendly); }
-.weapon-issue .action-button { margin-top: .5rem; }
+.weapon-issue .action-button { margin-top: .3rem; }
 .weapon-stats { display: grid; grid-template-columns: 1fr auto; gap: .25rem .5rem; }
 .weapon-stats dt { color: var(--ink-dim); }
 .weapon-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }

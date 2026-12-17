@@ -223,6 +223,7 @@ test.describe('Last Line smoke', () => {
     await call<void>(page, 'givePoints', 106);
     expect(await call<boolean>(page, 'recruit', 'supply_officer', 250, 680)).toBe(true);
     await page.locator('#squad-roster button').first().click();
+    await page.locator('#weapon-issue > summary').click();
     const choice = page.locator('#weapon-choice');
     await expect(choice).toBeVisible();
     await choice.selectOption('m3');
@@ -254,6 +255,7 @@ test.describe('Last Line smoke', () => {
     await page.locator('#squad-roster button').nth(0).click();
     const panel = page.locator('#sel-attributes');
     await expect(panel).toBeVisible();
+    await panel.locator('summary').click();
     await expect(panel.locator('meter')).toHaveCount(7);
     for (const index of [0, 1]) {
       if (index > 0) await page.locator('#squad-roster button').nth(index).click();
