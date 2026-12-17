@@ -5,7 +5,8 @@ import type { Terrain, Vec2 } from './types';
 export const TREE_HEALTH = 100;
 export const isTreeKind = (kind: number): boolean => kind === TERRAIN_KIND.trees || kind === TERRAIN_KIND.oak
   || kind === TERRAIN_KIND.beech || kind === TERRAIN_KIND.birch || kind === TERRAIN_KIND.pine
-  || kind === TERRAIN_KIND.fruitTree || kind === TERRAIN_KIND.palm;
+  || kind === TERRAIN_KIND.fruitTree || kind === TERRAIN_KIND.palm || kind === TERRAIN_KIND.cypress
+  || kind === TERRAIN_KIND.olive || kind === TERRAIN_KIND.acacia;
 
 export function treeCellPosition(terrain: Pick<Terrain, 'cell' | 'cols'>, cell: number): Vec2 {
   return { x: (cell % terrain.cols + .5) * terrain.cell, y: (Math.floor(cell / terrain.cols) + .5) * terrain.cell };
@@ -26,7 +27,9 @@ export function treeOnShot(terrain: Terrain, kinds: Uint8Array, from: Vec2, to: 
       const center = treeCellPosition(terrain, cell), t = ((center.x - from.x) * dx + (center.y - from.y) * dy) / squared;
       if (t <= 0 || t > 1 || t >= best || Math.hypot(center.x - from.x, center.y - from.y) < terrain.cell * .65) continue;
       if (Math.hypot(center.x - from.x - dx * t, center.y - from.y - dy * t) > terrain.cell * .38) continue;
-      const height = kinds[cell] === TERRAIN_KIND.trees ? 19 : kinds[cell] === TERRAIN_KIND.fruitTree ? 29 : kinds[cell] === TERRAIN_KIND.palm ? 52 : 45;
+      const height = kinds[cell] === TERRAIN_KIND.trees ? 19 : kinds[cell] === TERRAIN_KIND.fruitTree ? 29
+        : kinds[cell] === TERRAIN_KIND.palm ? 52 : kinds[cell] === TERRAIN_KIND.cypress ? 55
+          : kinds[cell] === TERRAIN_KIND.olive ? 34 : kinds[cell] === TERRAIN_KIND.acacia ? 44 : 45;
       if (fromHeight + (toHeight - fromHeight) * t > elevationAt(terrain, center.x, center.y) + height) continue;
       best = t; result = cell;
     }

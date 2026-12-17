@@ -169,8 +169,9 @@ export function drawHabitation(ctx: CanvasRenderingContext2D, data: TerrainData)
       : { x: center.x, y: center.y + Math.sign(dy) * building.rows * cell / 2 };
     if (Math.hypot(to.x - from.x, to.y - from.y) > 120) continue;
     if (Array.from({ length: 16 }, (_, i) => i / 15).some((t) => isRiverAt(data.zones, data.seed, from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t))) continue;
-    ctx.strokeStyle = building.kind === 'barn' ? 'rgba(103,83,53,.4)' : 'rgba(175,157,112,.6)';
-    ctx.lineWidth = building.kind === 'barn' ? 9 : 5; ctx.lineCap = 'round';
+    const heavy = building.kind === 'barn' || building.kind === 'windmill' || building.kind === 'caravanserai';
+    ctx.strokeStyle = heavy ? 'rgba(103,83,53,.4)' : 'rgba(175,157,112,.6)';
+    ctx.lineWidth = heavy ? 9 : 5; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
   }
   // Narrow silt drainage margins follow Dutch parcels; road crossings stay dry.

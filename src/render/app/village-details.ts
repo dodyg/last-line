@@ -83,7 +83,7 @@ export function villageDetails(data: TerrainData, ground: Ground, motion: THREE.
   }
 
   // A Dutch polder windmill anchors the low horizon of the Netherlands maps.
-  if (variation.architecture === 'dutch') {
+  if (variation.architecture === 'dutch' && !data.buildings.some((building) => building.kind === 'windmill')) {
     let built = false;
     for (const road of roads) {
       for (let i = 1; i < road.points.length && !built; i++) {

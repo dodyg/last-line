@@ -119,13 +119,17 @@ export const TERRAIN_KIND = {
   wildflower: 22,
   woodFence: 23,
   palm: 24,
+  cypress: 25,
+  olive: 26,
+  acacia: 27,
 } as const;
 
 /** Foliage is passable, but slows infantry and obscures shots. */
 export function isFoliageKind(kind: number): boolean {
   return kind === TERRAIN_KIND.trees || kind === TERRAIN_KIND.oak || kind === TERRAIN_KIND.beech
     || kind === TERRAIN_KIND.birch || kind === TERRAIN_KIND.pine || kind === TERRAIN_KIND.fruitTree
-    || kind === TERRAIN_KIND.palm || kind === TERRAIN_KIND.shrub || kind === TERRAIN_KIND.tallGrass;
+    || kind === TERRAIN_KIND.palm || kind === TERRAIN_KIND.cypress || kind === TERRAIN_KIND.olive
+    || kind === TERRAIN_KIND.acacia || kind === TERRAIN_KIND.shrub || kind === TERRAIN_KIND.tallGrass;
 }
 
 export function isDeciduousKind(kind: number): boolean {
@@ -810,6 +814,9 @@ const BUILDING_NAMES: Record<BuildingKind, readonly string[]> = {
   generalStore: ['Épicerie Dupont', 'Magasin Général', 'Coopérative du village'],
   bar: ['Le Bistrot', 'Café des Sports', 'Bar du village'],
   barn: ['Grange Moreau', 'Grange du Moulin', 'Grange des Prés'],
+  windmill: ['The Old Windmill', 'North Mill', 'Polder Mill'],
+  caravanserai: ['The Caravanserai', 'Merchant Inn', 'Fondouk'],
+  pigeonTower: ['The Pigeon Tower', 'Old Dovecote'],
 };
 
 /**
@@ -862,6 +869,9 @@ function placeBuildings(
     generalStore: { min: 1, max: 1 },
     bar: { min: 1, max: 1 },
     barn: { min: 0, max: 0 },
+    windmill: { min: 0, max: 0 },
+    caravanserai: { min: 0, max: 0 },
+    pigeonTower: { min: 0, max: 0 },
   } satisfies typeof cfg.counts;
   for (const kind of ['church', 'hospital', 'school', 'clinic', 'generalStore', 'bakery', 'restaurant', 'bar', 'house'] as const) {
     const { min, max } = urban ? urbanCounts[kind] : cfg.counts[kind];
@@ -1380,6 +1390,12 @@ function placeLandscapeBuildings(seed: number, terrain: Terrain, kinds: Uint8Arr
     : layout.archetype === 'forest' ? ['house']
     : layout.archetype === 'fields' ? [...Array<BuildingKind>(Math.max(1, Math.round(densityScale))).fill('barn'), ...Array<BuildingKind>(Math.max(1, Math.round(densityScale))).fill('house')]
     : [...Array<BuildingKind>(Math.max(2, Math.round(2 * densityScale))).fill('barn'), ...Array<BuildingKind>(Math.max(2, Math.round(2 * densityScale))).fill('house')];
+  if (clustered && country !== undefined) {
+    if ((country === 'netherlands' && rngNext(rng) < .85) || (country === 'belgium' && rngNext(rng) < .3)
+      || (country === 'france' && rngNext(rng) < .22)) roster.unshift('windmill');
+    if (isNorthAfricanCountry(country) && rngNext(rng) < (country === 'egypt' ? .72 : .55)) roster.unshift('caravanserai');
+    if ((country === 'egypt' || country === 'libya' || country === 'morocco') && rngNext(rng) < .6) roster.unshift('pigeonTower');
+  }
   // Historic fortifications are a country-weighted landmark, not a routine
   // village building. The lower Dutch rate reflects the flatter campaign map.
   const castleChance: Record<CampaignCountry, number> = {
@@ -1634,7 +1650,8 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
   const elementBandCounts = [0, 0, 0];
   const elementBandWeights = verticalBandWeights(seed, 0x454c454d);
   for (let grove = 0; grove < groves; grove++) {
-    const species = country !== undefined ? TERRAIN_KIND[rngPick(rng, CAMPAIGNS[country].trees)] : rngPick(rng, layout.archetype === 'forest' ? [TERRAIN_KIND.pine, TERRAIN_KIND.pine, TERRAIN_KIND.beech, TERRAIN_KIND.oak] : [TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch]);
+    const trees = variation?.trees ?? CAMPAIGNS[country ?? 'france'].trees;
+    const species = country !== undefined ? TERRAIN_KIND[rngPick(rng, trees)] : rngPick(rng, layout.archetype === 'forest' ? [TERRAIN_KIND.pine, TERRAIN_KIND.pine, TERRAIN_KIND.beech, TERRAIN_KIND.oak] : [TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch]);
     const shape = GROVE_SHAPES[rngInt(rng, 0, GROVE_SHAPES.length - 1)]!;
     const rotation = rngInt(rng, 0, 3);
     const rotated = shape.map(([dc, dr]) => rotation === 0 ? [dc, dr] as const
@@ -1750,7 +1767,7 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
     [[0, 0], [-12, 0], [12, 0], [0, -12], [0, 12]].some(([dx, dy]) => isRiverAt(zones, seed, x + dx!, y + dy!))
     || layout.roads.some((road) => distanceToRoad(road, { x, y }) <= road.halfWidth + 12)
     || buildings.some((building) => x >= building.col * cell - 6 && x <= (building.col + building.cols) * cell + 6 && y >= building.row * cell - 6 && y <= (building.row + building.rows) * cell + 6)
-    || (layout.lots ?? []).some((lot) => x >= lot.col * cell && x <= (lot.col + lot.cols) * cell && y >= lot.row * cell && y <= (lot.row + lot.rows) * cell), version >= 4 ? regionalRelief(country) : 1, (layout.defensivePositions ?? []).map((position) => position.pos));
+    || (layout.lots ?? []).some((lot) => x >= lot.col * cell && x <= (lot.col + lot.cols) * cell && y >= lot.row * cell && y <= (lot.row + lot.rows) * cell), version >= 4 ? regionalRelief(country) : 1, (layout.defensivePositions ?? []).map((position) => position.pos), variation?.topography);
   terrain.bridges = zones.bridges;
   return { ...(version >= 4 ? { battlefieldSize: profile.id } : {}), terrain, kinds, lanes, layoutVersion: version, layout, settingId: settingForSeed(seed, country), season, weather: weatherForSeed(seed, country, season), seed, zones, buildings,
     ...(country === undefined ? {} : { campaignCountry: country, localLanguage: campaignSectorForSeed(country, seed).language }) };

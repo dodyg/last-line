@@ -511,6 +511,25 @@ describe('tracer frame animation', () => {
     }
   });
 
+  it('renders windmills, caravanserais, and pigeon towers without errors', () => {
+    for (const [country, kind] of [['netherlands', 'windmill'], ['egypt', 'caravanserai'], ['morocco', 'pigeonTower']] as const) {
+      let rendered = false;
+      for (let seed = 1; seed <= 30 && !rendered; seed++) {
+        const data = generateTerrain(seed, true, 4, country);
+        if (!data.buildings.some((building) => building.kind === kind)) continue;
+        const sim = new Simulation(seed, undefined, data);
+        const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+        try {
+          renderer.rebuildStatic(sim.state, sim.terrainData());
+          renderer.frame(sim.state, 1, null, [], 0);
+          expect(renderer.scene.getObjectsByProperty('name', 'building-shell').length, country).toBeGreaterThan(0);
+        } finally { renderer.destroy(); }
+        rendered = true;
+      }
+      expect(rendered, `${country} ${kind}`).toBe(true);
+    }
+  });
+
   it('rebuilds rough field fortifications without consuming gameplay RNG or retaining old meshes', () => {
     const sim = new Simulation(2026);
     sim.state.sandbags = [{ id: sim.state.nextEntityId++, pos: { x: 380, y: 440 } }];

@@ -57,7 +57,8 @@ export class AmbientLife {
 
     const { terrain, kinds } = data;
     const trees: number[] = [], water: number[] = [], meadow: number[] = [];
-    const deciduous = new Set<number>([TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.birch, TERRAIN_KIND.beech, TERRAIN_KIND.fruitTree]);
+    const deciduous = new Set<number>([TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.birch, TERRAIN_KIND.beech,
+      TERRAIN_KIND.fruitTree, TERRAIN_KIND.cypress, TERRAIN_KIND.olive, TERRAIN_KIND.acacia]);
     const palms = new Set<number>([TERRAIN_KIND.palm]);
     kinds.forEach((kind, i) => {
       if (deciduous.has(kind)) trees.push(i);

@@ -15,6 +15,8 @@ Campaign sectors choose their own battlefield footprint from the terrain and mis
 
 Each country also has its own visual identity: Normandy hedgerows and stone farmhouses, Flemish brick and stepped gables, Italian terracotta and stone terraces, German half-timbering and dense pine woods, Luxembourg slate and stone, Dutch polders with gabled houses and windmills, Moroccan ochre walls with zellige bands and palm groves, Algerian whitewashed colonial balconies, Tunisian blue-white trim and olive groves, Libyan desert arcades and sparse palms, and Egyptian painted cornices and delta palm groves.
 
+Regional landmarks include Dutch polder windmills, North African caravanserais or fondouks, and pigeon towers; woodland adds cypress, olive, and acacia trees. Topography also follows the country: flat Dutch polders and Egyptian delta banks, Libyan dunes, Mediterranean ridges, forested hills, and Atlas or Djebel foothills.
+
 North African sectors use Arabic, French, or Italian local names and reshape the landscape and architecture for the region: whitewashed and adobe medina houses with flat roofs and shutters, mosques with domes and minarets, crenellated kasbahs, souks and fondouks, palm groves, olive parcels, dry stone walls, rocky ground, and mostly clear desert weather without snowfall.
 
 Timed preparation lasts 30 seconds at the start and on sector arrival. Between waves, you have 45 seconds to regroup, 60 after two or more friendly losses in one wave, 75 after every fifth wave, and 90 before a sector’s final wave. The longest applicable break wins. First-time deployment remains untimed.

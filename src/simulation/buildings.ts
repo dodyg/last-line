@@ -30,6 +30,15 @@ export function fightingPositionValue(position: BuildingPosition): string {
 
 /** Architecture is derived without consuming the combat or map RNG. */
 export function buildingArchitecture(building: Building) {
+  if (building.kind === 'windmill' || building.kind === 'pigeonTower' || building.kind === 'caravanserai') {
+    const floors = building.floors ?? 2;
+    const roofStyle = building.roofStyle ?? 'flat';
+    return {
+      floors, roofStyle,
+      rooftopAccess: building.rooftopAccess ?? building.kind !== 'windmill',
+      balcony: building.balcony ?? false,
+    };
+  }
   const variant = Math.abs(Math.floor(building.pos.x / 24) + Math.floor(building.pos.y / 24));
   const civic = ['castle', 'hospital', 'school'].includes(building.kind);
   const floors = building.floors ?? (building.kind === 'barn' ? 1 : civic ? 3 : 2 + variant % 2);

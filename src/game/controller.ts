@@ -91,6 +91,9 @@ const BUILDING_KIND_LABELS: Record<BuildingKind, string> = {
   generalStore: 'General store',
   bar: 'Bar',
   barn: 'Barn',
+  windmill: 'Windmill',
+  caravanserai: 'Caravanserai',
+  pigeonTower: 'Pigeon tower',
 };
 
 const NORTH_AFRICAN_BUILDING_KIND_LABELS: Record<BuildingKind, string> = {
@@ -105,6 +108,9 @@ const NORTH_AFRICAN_BUILDING_KIND_LABELS: Record<BuildingKind, string> = {
   generalStore: 'Souk',
   bar: 'Café',
   barn: 'Storehouse',
+  windmill: 'Windmill',
+  caravanserai: 'Fondouk',
+  pigeonTower: 'Pigeon tower',
 };
 
 /** Human-readable summary of what soft ground costs, for the terrain inspector. */

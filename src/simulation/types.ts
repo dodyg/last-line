@@ -553,7 +553,8 @@ export interface ConstructionSite {
  * Once it is reduced to zero health it becomes a ruin: the
  * ground is walkable again, sight passes over it, and nothing stops a bullet.
  */
-export type BuildingKind = 'church' | 'castle' | 'house' | 'hospital' | 'school' | 'restaurant' | 'bakery' | 'clinic' | 'generalStore' | 'bar' | 'barn';
+export type BuildingKind = 'church' | 'castle' | 'house' | 'hospital' | 'school' | 'restaurant' | 'bakery' | 'clinic' | 'generalStore' | 'bar' | 'barn'
+  | 'windmill' | 'caravanserai' | 'pigeonTower';
 
 /** Floors are zero based; the UI calls them Floor 1, Floor 2, etc. */
 export type BuildingLevel = number | 'roof' | 'balcony';

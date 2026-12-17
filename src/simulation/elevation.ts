@@ -1,4 +1,5 @@
 import { battlefieldMetrics } from '../content/map-sizes';
+import type { CountryTopography } from '../content/country-variations';
 import { deriveRng, rngRange } from './rng';
 import type { Terrain, Vec2 } from './types';
 import { bridgesBlockSight } from './bridges';
@@ -26,7 +27,7 @@ export function elevationLineOfSight(terrain: Terrain, from: Vec2, to: Vec2, fro
 }
 
 /** Three rounded terraces per hill, with a broader approach on one side. */
-export function generateElevation(terrain: Terrain, seed: number, flatAt: (x: number, y: number) => boolean, relief = 1, defensiveRidges: readonly Vec2[] = []): void {
+export function generateElevation(terrain: Terrain, seed: number, flatAt: (x: number, y: number) => boolean, relief = 1, defensiveRidges: readonly Vec2[] = [], profile?: CountryTopography): void {
   const cell = terrain.cell / 2;
   const cols = terrain.cols * 2 + 1, rows = terrain.rows * 2 + 1;
   const heights = new Float32Array(cols * rows);
@@ -36,11 +37,29 @@ export function generateElevation(terrain: Terrain, seed: number, flatAt: (x: nu
   const width = metrics.width, height = metrics.height;
   const scaleX = width / 960, scaleY = height / 720;
   const hillScale = Math.sqrt(scaleX * scaleY);
-  const hills = Array.from({ length: 4 }, (_, i) => ({
-    x: rngRange(rng, i % 2 ? 480 : 170, i % 2 ? 790 : 450) * scaleX,
-    y: rngRange(rng, 150 + i * 65, 245 + i * 65) * scaleY,
-    rx: rngRange(rng, 130, 195) * hillScale, ry: rngRange(rng, 95, 140) * hillScale, angle: rngRange(rng, -Math.PI, Math.PI),
-  }));
+  const hills = profile === undefined
+    ? Array.from({ length: 4 }, (_, i) => ({
+      x: rngRange(rng, i % 2 ? 480 : 170, i % 2 ? 790 : 450) * scaleX,
+      y: rngRange(rng, 150 + i * 65, 245 + i * 65) * scaleY,
+      rx: rngRange(rng, 130, 195) * hillScale, ry: rngRange(rng, 95, 140) * hillScale, angle: rngRange(rng, -Math.PI, Math.PI),
+    }))
+    : Array.from({ length: profile === 'polder' ? 1 : profile === 'delta' ? 2 : profile === 'dunes' ? 6
+      : profile === 'forestHills' || profile === 'ridges' || profile === 'highRidges' || profile === 'atlasFoothills'
+        || profile === 'tellRidges' ? 5 : 4 }, (_, i) => {
+      if (profile === 'polder') return { x: width * .5, y: height * .52, rx: width * .58, ry: height * .28, angle: .04 };
+      if (profile === 'delta') return { x: width * (i === 0 ? .34 : .66), y: height * (i === 0 ? .48 : .58), rx: width * .26, ry: height * .12, angle: rngRange(rng, -.3, .3) };
+      const x = rngRange(rng, i % 2 ? 480 : 170, i % 2 ? 790 : 450) * scaleX;
+      const y = rngRange(rng, 150 + i * 65, 245 + i * 65) * scaleY;
+      if (profile === 'dunes') return { x, y, rx: rngRange(rng, 170, 270) * hillScale, ry: rngRange(rng, 55, 92) * hillScale, angle: rngRange(rng, -.35, .35) };
+      if (profile === 'ridges' || profile === 'highRidges' || profile === 'atlasFoothills' || profile === 'tellRidges' || profile === 'djebel') {
+        const narrow = profile === 'djebel' ? rngRange(rng, 60, 92)
+          : profile === 'highRidges' ? rngRange(rng, 68, 105) : rngRange(rng, 80, 125);
+        return { x, y, rx: narrow * hillScale, ry: rngRange(rng, 165, 245) * hillScale, angle: rngRange(rng, -.55, .55) };
+      }
+      if (profile === 'lowRidges') return { x, y, rx: rngRange(rng, 130, 185) * hillScale, ry: rngRange(rng, 95, 140) * hillScale, angle: rngRange(rng, -Math.PI, Math.PI) };
+      if (profile === 'forestHills') return { x, y, rx: rngRange(rng, 115, 170) * hillScale, ry: rngRange(rng, 95, 150) * hillScale, angle: rngRange(rng, -Math.PI, Math.PI) };
+      return { x, y, rx: rngRange(rng, 130, 195) * hillScale, ry: rngRange(rng, 95, 140) * hillScale, angle: rngRange(rng, -Math.PI, Math.PI) };
+    });
   for (const pos of defensiveRidges) hills.push({ x: pos.x, y: pos.y + 18, rx: 90, ry: 72, angle: Math.PI / 2 });
   for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
     const x = col * cell, y = row * cell, index = row * cols + col;

@@ -1104,7 +1104,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   if (obj.campaignCountry !== undefined && terrainLayoutVersion === 1) return fail('Country campaigns require the current terrain layout.');
   if (!Array.isArray(buildingsRaw) || buildingsRaw.length > 200) return fail('Corrupt building list.');
   const buildings: SimSnapshot['buildings'] = [];
-  const buildingKinds: readonly string[] = ['church', 'castle', 'house', 'hospital', 'school', 'restaurant', 'bakery', 'clinic', 'generalStore', 'bar', 'barn'];
+  const buildingKinds: readonly string[] = ['church', 'castle', 'house', 'hospital', 'school', 'restaurant', 'bakery', 'clinic', 'generalStore', 'bar', 'barn',
+    'windmill', 'caravanserai', 'pigeonTower'];
   const seenBuildingIds = new Set<number>();
   for (const raw of buildingsRaw) {
     if (typeof raw !== 'object' || raw === null) return fail('Corrupt building.');

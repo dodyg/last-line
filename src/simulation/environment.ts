@@ -18,7 +18,10 @@ export function landmarkHint(building: Building): string {
   const role = building.kind === 'church' ? 'The tower is a useful observation post; a scout observing from an elevated position reaches 620px before weather and darkness.'
     : building.kind === 'barn' ? 'A broad defensive anchor with several firing positions; leave room for troops to reach its entrance.'
       : building.kind === 'castle' ? 'A durable strongpoint with elevated firing positions; keep an escape route ready if it comes under sustained shelling.'
-        : 'Windows provide cover and defined firing sectors; keep the entrance accessible for relief and evacuation.';
+        : building.kind === 'windmill' ? 'The mill tower is a tall landmark and observation post; its sails give away the position, so expect artillery to range on it.'
+          : building.kind === 'caravanserai' ? 'A large fortified trading inn with several firing positions; its central gate and arcades make a strong defensive anchor.'
+            : building.kind === 'pigeonTower' ? 'A narrow tower with high openings; it gives a commanding view over nearby roofs and fields.'
+              : 'Windows provide cover and defined firing sectors; keep the entrance accessible for relief and evacuation.';
   return `${role} A collapse can kill occupants or leave them critically wounded. Engineers can repair standing structures from within 160px of their center.`;
 }
 

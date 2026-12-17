@@ -99,7 +99,8 @@ export function terrainSurfaceCanvas(data: TerrainData): HTMLCanvasElement | nul
   ctx.save(); ctx.globalAlpha = arid ? .3 : data.season === 'winter' ? .035 : .11;
   ctx.fillStyle = region.ground; ctx.fillRect(0, 0, width, height); ctx.restore();
   // Break up vegetation boundaries without changing the movement footprint.
-  const boundaryKinds = new Set<number>([TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.pine, TERRAIN_KIND.palm, TERRAIN_KIND.shrub]);
+  const boundaryKinds = new Set<number>([TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.pine,
+    TERRAIN_KIND.palm, TERRAIN_KIND.cypress, TERRAIN_KIND.olive, TERRAIN_KIND.acacia, TERRAIN_KIND.shrub]);
   for (let index = 0; index < data.kinds.length; index++) {
     const kind = data.kinds[index]!;
     if (!boundaryKinds.has(kind)) continue;

@@ -18,7 +18,7 @@ export interface CountryCampaign {
   riverChance: number;
   groundTint: number;
   roof: readonly [number, number];
-  trees: readonly ('oak' | 'beech' | 'birch' | 'pine' | 'palm' | 'fruitTree')[];
+  trees: readonly ('oak' | 'beech' | 'birch' | 'pine' | 'palm' | 'fruitTree' | 'cypress' | 'olive' | 'acacia')[];
   chatter: Record<Team, readonly string[]>;
 }
 
@@ -109,7 +109,7 @@ export const CAMPAIGNS: Record<CampaignCountry, CountryCampaign> = {
       { label: 'Fès · Campagne', setting: 2, language: 'northAfricanFrench', size: 'small' },
       { label: 'Chaouia · Plaines', setting: 4, language: 'arabic', size: 'large' },
       { label: 'Tanger · Collines', setting: 0, language: 'northAfricanFrench', size: 'medium' },
-    ], riverChance: 0.28, groundTint: 0xc0aa7b, roof: [0xb07a52, 0x7b5438], trees: ['palm', 'palm', 'pine', 'fruitTree'],
+    ], riverChance: 0.28, groundTint: 0xc0aa7b, roof: [0xb07a52, 0x7b5438], trees: ['palm', 'olive', 'acacia', 'pine', 'palm'],
     chatter: { friendly: ['The medina gate is ahead. Keep the Kasbah road covered.', 'Palms and dry walls break the sightline. Watch the gaps.'], enemy: ['Marokkanische Medina voraus. Die Gasse im Auge behalten.', 'Hinter den Palmen Deckung nehmen.'] },
   },
   algeria: {
@@ -121,7 +121,7 @@ export const CAMPAIGNS: Record<CampaignCountry, CountryCampaign> = {
       { label: 'Aurès · Djebel', setting: 2, language: 'arabic', size: 'small' },
       { label: 'Hauts Plateaux · Steppe', setting: 4, language: 'arabic', size: 'large' },
       { label: 'Constantine · Vallée', setting: 0, language: 'northAfricanFrench', size: 'large' },
-    ], riverChance: 0.3, groundTint: 0xbfae82, roof: [0xa9704a, 0x6f4b34], trees: ['palm', 'pine', 'fruitTree', 'pine'],
+    ], riverChance: 0.3, groundTint: 0xbfae82, roof: [0xa9704a, 0x6f4b34], trees: ['olive', 'cypress', 'pine', 'palm', 'olive'],
     chatter: { friendly: ['White walls on the ridge. Keep the road through the village clear.', 'The plateau is open and dusty. Watch the dry wadi beds.'], enemy: ['Algerisches Dorf voraus. Die Straße kontrollieren.', 'Auf dem Plateau gibt es wenig Deckung.'] },
   },
   tunisia: {
@@ -133,7 +133,7 @@ export const CAMPAIGNS: Record<CampaignCountry, CountryCampaign> = {
       { label: 'Cap Bon · Vergers', setting: 1, language: 'northAfricanFrench', size: 'medium' },
       { label: 'Medjerda · Plaines', setting: 4, language: 'arabic', size: 'large' },
       { label: 'Bizerte · Collines', setting: 3, language: 'arabic', size: 'small' },
-    ], riverChance: 0.34, groundTint: 0xb8a06d, roof: [0xb47c4f, 0x795036], trees: ['palm', 'fruitTree', 'pine', 'fruitTree'],
+    ], riverChance: 0.34, groundTint: 0xb8a06d, roof: [0xb47c4f, 0x795036], trees: ['olive', 'cypress', 'palm', 'olive', 'pine'],
     chatter: { friendly: ['Tunis medina ahead. The minaret is the best landmark.', 'Olive groves and stone walls. Keep the squad off the skyline.'], enemy: ['Tunesische Medina voraus. Die Gassen sichern.', 'Zwischen den Olivenbäumen bleibt die Sicht kurz.'] },
   },
   libya: {
@@ -145,7 +145,7 @@ export const CAMPAIGNS: Record<CampaignCountry, CountryCampaign> = {
       { label: 'Bengasi · Dintorni', setting: 2, language: 'northAfricanItalian', size: 'medium' },
       { label: 'Sirte · Sabbia', setting: 4, language: 'arabic', size: 'large' },
       { label: 'Fezzan · Oasi', setting: 1, language: 'arabic', size: 'small' },
-    ], riverChance: 0.08, groundTint: 0xc7ab73, roof: [0xb4895d, 0x7c5c40], trees: ['palm', 'palm', 'pine', 'fruitTree'],
+    ], riverChance: 0.08, groundTint: 0xc7ab73, roof: [0xb4895d, 0x7c5c40], trees: ['palm', 'acacia', 'olive', 'palm'],
     chatter: { friendly: ['The desert track runs past the kasbah. Watch the open ground.', 'Palm shade and low walls. Keep water and the crossroads covered.'], enemy: ['Libysche Wüste voraus. Weite Sicht, wenig Deckung.', 'In der Oase bleiben. Die Palmen verdecken viel.'] },
   },
   egypt: {
@@ -157,7 +157,7 @@ export const CAMPAIGNS: Record<CampaignCountry, CountryCampaign> = {
       { label: 'Delta du Nil · Canaux', setting: 4, language: 'arabic', size: 'large' },
       { label: 'Suez · Approches', setting: 3, language: 'arabic', size: 'small' },
       { label: 'Désert Occidental · Pistes', setting: 1, language: 'arabic', size: 'medium' },
-    ], riverChance: 0.35, groundTint: 0xc4aa71, roof: [0xb17d54, 0x765238], trees: ['palm', 'palm', 'fruitTree'],
+    ], riverChance: 0.35, groundTint: 0xc4aa71, roof: [0xb17d54, 0x765238], trees: ['palm', 'acacia', 'olive', 'palm'],
     chatter: { friendly: ['Cairo rooftops ahead. Keep the lane beside the mosque clear.', 'Open desert to the west. Watch the ridge and the palm line.'], enemy: ['Ägyptische Stadt voraus. Die Straßen kreuzen sich.', 'Im Delta die Kanäle im Auge behalten.'] },
   },
 };
@@ -178,6 +178,8 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     restaurant: ['Auberge du Pont', 'Restaurant de la Gare'], bakery: ['Boulangerie Marchand', 'Le Fournil'],
     clinic: ['Cabinet médical', 'Clinique Saint-Jean'], generalStore: ['Épicerie Dupont', 'Magasin général'],
     bar: ['Café du Marché', 'Le Bistrot'], barn: ['Grange du Moulin', 'Grange des Prés'],
+    windmill: ['Moulin du Vent', 'Moulin de la Plaine'], caravanserai: ['Caravansérail du Pont', 'Fondouk du Marché'],
+    pigeonTower: ['Colombier du Château', 'Pigeonnier du Village'],
   },
   dutch: {
     church: ['Sint-Martinuskerk', 'Dorpskerk'], hospital: ['Sint-Jozefziekenhuis', 'Gasthuis'],
@@ -186,6 +188,8 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     restaurant: ['Herberg De Brug', 'Restaurant Het Station'], bakery: ['Bakkerij Janssen', 'Dorpsbakkerij'],
     clinic: ['Dokterspraktijk', 'Dorpskliniek'], generalStore: ['Kruidenierswinkel', 'De Dorpswinkel'],
     bar: ['Café De Markt', 'Herberg De Molen'], barn: ['Schuur De Molen', 'Boerenschuur'],
+    windmill: ['Molen De Vries', 'Poldermolen'], caravanserai: ['Karavanserai aan de Weg', 'Reizigersherberg'],
+    pigeonTower: ['Duiventoren', 'Duifhuis'],
   },
   italian: {
     church: ['Chiesa di San Michele', 'Chiesa di Santa Maria'], hospital: ['Ospedale San Giovanni', 'Ospedale del paese'],
@@ -194,6 +198,8 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     restaurant: ['Trattoria del Ponte', 'Osteria della Piazza'], bakery: ['Panificio Rossi', 'Forno del paese'],
     clinic: ['Ambulatorio medico', 'Clinica San Marco'], generalStore: ['Alimentari Bianchi', 'Emporio del paese'],
     bar: ['Bar della Piazza', 'Caffè Roma'], barn: ['Fienile Rossi', 'Granaio del Mulino'],
+    windmill: ['Mulino a vento', 'Mulino della Piana'], caravanserai: ['Caravanserraglio del Porto', 'Fondaco dei Mercanti'],
+    pigeonTower: ['Torre dei Piccioni', 'Colombaia'],
   },
   german: {
     church: ['Sankt-Michaels-Kirche', 'Dorfkirche'], hospital: ['Sankt-Johannes-Krankenhaus', 'Städtisches Krankenhaus'],
@@ -202,6 +208,8 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     restaurant: ['Gasthaus zur Brücke', 'Gasthof am Markt'], bakery: ['Bäckerei Müller', 'Dorfbäckerei'],
     clinic: ['Arztpraxis', 'Landarztpraxis'], generalStore: ['Kolonialwaren Schmidt', 'Dorfladen'],
     bar: ['Zur alten Mühle', 'Schankstube am Markt'], barn: ['Scheune Weber', 'Scheune am Hof'],
+    windmill: ['Windmühle am Deich', 'Alte Windmühle'], caravanserai: ['Karawanserei am Tor', 'Fremdenhaus'],
+    pigeonTower: ['Taubenturm', 'Taubenhaus'],
   },
   luxembourgish: {
     church: ['Duerfkierch', 'Michaelskierch'], hospital: ['Spidol', 'Saint-Jean Spidol'],
@@ -210,6 +218,8 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     restaurant: ['Auberge du Pont', 'Restaurant de la Place'], bakery: ['Bäckerei Schmit', 'Duerfbäckerei'],
     clinic: ['Dokterpraxis', 'Clinique du village'], generalStore: ['Duerfbuttek', 'Épicerie Schmit'],
     bar: ['Café de la Place', 'Café beim Millen'], barn: ['Scheier', 'Scheier beim Haff'],
+    windmill: ['Wandmillen', 'Al Millen'], caravanserai: ['Karawanserei', 'Reebesch-Station'],
+    pigeonTower: ['Dauwetürm', 'Dauwehaus'],
   },
   arabic: {
     church: ['مسجد سيدي بوقرين', 'المسجد الكبير'], hospital: ['المستشفى المدني', 'مستشفى سيدي سليمان'],
@@ -218,6 +228,8 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     restaurant: ['مقهى الساحة', 'مطعم الميناء'], bakery: ['فرن الحي', 'مخبز المدينة'],
     clinic: ['المستوصف', 'عيادة الحي'], generalStore: ['سوق المدينة', 'دكان الحي'],
     bar: ['مقهى المدينة', 'مقهى الواحة'], barn: ['مخزن القصبة', 'مزرعة الواحة'],
+    windmill: ['طاحونة الهواء', 'طاحونة الواحة'], caravanserai: ['خان القوافل', 'فندق المدينة'],
+    pigeonTower: ['برج الحمام', 'برج الطيور'],
   },
   northAfricanFrench: {
     church: ['Mosquée Sidi Bou Saïd', 'Grande Mosquée de la Kasbah'], hospital: ['Hôpital Saint-Louis', 'Hôpital civil'],
@@ -226,6 +238,8 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     restaurant: ['Café Maure', 'Restaurant de la Place'], bakery: ['Boulangerie du Souk', 'Four de la Médina'],
     clinic: ['Dispensaire central', 'Cabinet médical'], generalStore: ['Souk El Attarine', 'Épicerie de la Médina'],
     bar: ['Café de la Kasbah', 'Café des Voyageurs'], barn: ['Dépôt du Fondouk', 'Ferme des Oasis'],
+    windmill: ['Moulin à vent', 'Moulin de la Palmeraie'], caravanserai: ['Caravansérail de la Kasbah', 'Fondouk des Voyageurs'],
+    pigeonTower: ['Pigeonnier de la Kasbah', 'Tour aux Pigeons'],
   },
   northAfricanItalian: {
     church: ['Moschea di Tripoli', 'Moschea della Medina'], hospital: ['Ospedale di Bengasi', 'Ospedale civile'],
@@ -234,6 +248,8 @@ export const LOCAL_BUILDING_NAMES: Record<LocalLanguage, Record<BuildingKind, re
     restaurant: ['Caffè della Piazza', 'Trattoria del Porto'], bakery: ['Panificio del Souk', 'Forno della Medina'],
     clinic: ['Ambulatorio della Medina', 'Dispensario del Port'], generalStore: ['Souk dei Mercanti', 'Emporio della Città'],
     bar: ['Caffè del Porto', 'Caffè della Medina'], barn: ['Magazzino del Fondaco', 'Fattoria del Deserto'],
+    windmill: ['Mulino a vento', 'Mulino del Deserto'], caravanserai: ['Caravanserraglio della Medina', 'Fondaco del Porto'],
+    pigeonTower: ['Torre dei Piccioni', 'Colombaia della Medina'],
   },
 };
 export const LOCAL_STREET_SIGNS: Record<LocalLanguage, readonly string[]> = {

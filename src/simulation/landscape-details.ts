@@ -67,7 +67,9 @@ export function planLots(data: TerrainData, reserved: Uint8Array): LandscapeLot[
       }
       if (!valid) continue;
       cells.forEach((i) => used.add(i));
-      lots.push({ building: index, use: building.kind === 'church' ? 'churchyard' : building.kind === 'barn' ? 'farmyard' : 'garden', col, row, cols: lotCols, rows: lotRows, entrance, path: [entrance, nearestRoadPoint(layout, entrance)] });
+      const use = building.kind === 'church' ? 'churchyard'
+        : building.kind === 'barn' || building.kind === 'windmill' || building.kind === 'caravanserai' ? 'farmyard' : 'garden';
+      lots.push({ building: index, use, col, row, cols: lotCols, rows: lotRows, entrance, path: [entrance, nearestRoadPoint(layout, entrance)] });
       return;
     }
   });

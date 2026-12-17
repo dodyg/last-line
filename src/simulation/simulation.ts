@@ -301,7 +301,8 @@ export class Simulation {
         building.floors = building.kind === 'barn' || building.kind === 'church' ? 1 : building.kind === 'castle' ? 2 : 1 + variant % 2;
         building.rooftopAccess = building.kind !== 'church';
         building.balcony = s.campaignCountry === 'algeria' && building.floors > 1
-          && building.kind !== 'barn' && building.kind !== 'church' && building.kind !== 'castle';
+          && building.kind !== 'barn' && building.kind !== 'church' && building.kind !== 'castle'
+          && building.kind !== 'caravanserai' && building.kind !== 'pigeonTower' && building.kind !== 'windmill';
       }
       Object.assign(building, buildingArchitecture(building));
       this.indexBuilding(building);

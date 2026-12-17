@@ -673,7 +673,7 @@ export class BattleRenderer3D implements RendererPort {
     const cell = terrain.cell;
     const rockGeo = this.geometry(new THREE.DodecahedronGeometry(0.2, 0));
     const flowerGeo = this.geometry(new THREE.SphereGeometry(0.035, 5, 4));
-    const kindsToProps: number[] = [TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch, TERRAIN_KIND.pine, TERRAIN_KIND.fruitTree, TERRAIN_KIND.palm, TERRAIN_KIND.shrub, TERRAIN_KIND.tallGrass, TERRAIN_KIND.rocks, TERRAIN_KIND.obstacle, TERRAIN_KIND.stoneFence, TERRAIN_KIND.woodFence, TERRAIN_KIND.wildflower, TERRAIN_KIND.ruins];
+    const kindsToProps: number[] = [TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch, TERRAIN_KIND.pine, TERRAIN_KIND.fruitTree, TERRAIN_KIND.palm, TERRAIN_KIND.cypress, TERRAIN_KIND.olive, TERRAIN_KIND.acacia, TERRAIN_KIND.shrub, TERRAIN_KIND.tallGrass, TERRAIN_KIND.rocks, TERRAIN_KIND.obstacle, TERRAIN_KIND.stoneFence, TERRAIN_KIND.woodFence, TERRAIN_KIND.wildflower, TERRAIN_KIND.ruins];
     const groups = new Map<number, Array<{ x: number; y: number }>>();
     const windDepth = foliageDepthMaterial(this.foliageWind);
     const bark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 });
@@ -991,6 +991,36 @@ export class BattleRenderer3D implements RendererPort {
           box(width * .72, .042, .058, 0, floorHeight * .27, side * depth * .49, this.region.shutter);
         }
       }
+    }
+    if (building.kind === 'windmill' && !exposed) {
+      const towerH = height * 1.25;
+      const tower = new THREE.Mesh(this.geometry(new THREE.CylinderGeometry(.3, .42, towerH, 8)), this.material(tint(masonry, .94)));
+      tower.position.set(0, towerH / 2, 0); tower.castShadow = true; root.add(tower);
+      const cap = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.44, .32, 8)), this.material(snowRoof(0x6b5c4a)));
+      cap.position.set(0, towerH + .16, 0); cap.castShadow = true; root.add(cap);
+      for (const angle of [0, Math.PI / 2]) {
+        const blade = box(.08, 1.15, .05, 0, towerH + .08, depth * .56, 0x5d5040);
+        blade.rotation.z = angle;
+      }
+      box(.18, .18, .12, 0, towerH + .08, depth * .58, 0x473d31);
+    }
+    if (building.kind === 'caravanserai' && !exposed) {
+      // A fortified trading inn: central gate, arcaded frontage and corner turrets.
+      box(width * .2, .64, .06, 0, .32, depth * .49, 0x2c2821);
+      box(width * .27, .1, .07, 0, .68, depth * .5, this.region.trim);
+      for (const fraction of [-.38, -.25, .25, .38]) box(.07, .6, .07, width * fraction, .3, depth * .52, tint(masonry, .9));
+      box(width * .82, .08, .12, 0, .64, depth * .52, tint(masonry, .88));
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        box(.3, .55, .3, sx * width * .44, height + .27, sz * depth * .4, tint(masonry, .94));
+      if (northAfrica) for (const side of [-1, 1]) box(width * .9, .05, .05, 0, height + .05, side * depth * .46, this.region.trim);
+    }
+    if (building.kind === 'pigeonTower' && !exposed) {
+      const towerH = height * .8;
+      box(width * .58, towerH, depth * .58, 0, height + towerH / 2, 0, tint(masonry, .97));
+      for (let row = 0; row < 3; row++) for (const fraction of [-.2, .2])
+        box(.075, .075, .025, width * .58 * fraction, height + towerH * (.2 + row * .22), depth * .58 * .5 + .014, 0x2f2b25);
+      const cap = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.38, .3, 4)), this.material(tint(this.region.roof, .9)));
+      cap.position.set(0, height + towerH + .15, 0); cap.rotation.y = Math.PI / 4; cap.castShadow = true; root.add(cap);
     }
     if (architecture.balcony) {
       const balconyZ = depth / 2 + .22, balconyWidth = width * .76;
