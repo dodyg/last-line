@@ -65,7 +65,6 @@ const hud = new Hud({
   onStance: () => controller.cycleStance(),
   onBuildingLevel: (level, facing) => controller.chooseBuildingLevel(level, facing),
   onLeaveBuilding: () => controller.leaveSelectedBuilding(),
-  onCrawl: () => controller.toggleCrawl(),
   onRun: () => controller.toggleRun(),
   onPatrol: () => controller.togglePatrol(),
   onDefend: () => controller.toggleDefend(),

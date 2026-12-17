@@ -144,8 +144,6 @@ export interface HudCallbacks {
 
   onStance(): void;
 
-  onCrawl(): void;
-
   onRun(): void;
 
   onPatrol(): void;
@@ -349,8 +347,6 @@ interface Elements {
 
   btnStance: HTMLButtonElement;
 
-  btnCrawl: HTMLButtonElement;
-
   btnRun: HTMLButtonElement;
 
   btnPatrol: HTMLButtonElement;
@@ -415,17 +411,9 @@ const COMMAND_ICONS = {
 
     prone: '<circle cx="5" cy="14" r="2"/><path d="m7 14 6-2 4 2 3 4m-7-6 1-4m-6 6-3 4m10-4-1 5"/>',
 
+    crawling: '<circle cx="18" cy="7" r="2"/><path d="m15.5 9-5 2-3 4m3-4 3 4 5 1m-11-1-4 4m10-3-1 4"/>',
+
     mixed: '<circle cx="6" cy="7" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 10v6m0-3-3 4m3-4 3 4m9-7v7m0-4-4 3m4-3 3 3"/>',
-
-  },
-
-  crawl: {
-
-    on: '<circle cx="18" cy="7" r="2"/><path d="m15.5 9-5 2-3 4m3-4 3 4 5 1m-11-1-4 4m10-3-1 4"/>',
-
-    off: '<circle cx="18" cy="7" r="2"/><path d="m15.5 9-5 2-3 4m3-4 3 4 5 1m-11-1-4 4m10-3-1 4M3 3l18 18"/>',
-
-    mixed: '<circle cx="18" cy="7" r="2"/><path d="m15.5 9-5 2-3 4m3-4 3 4 5 1m-11-1-4 4m10-3-1 4M3 3l8 8"/>',
 
   },
 
@@ -751,8 +739,6 @@ export class Hud {
 
       btnLeaveBuilding: required('btn-leave-building'),
 
-      btnCrawl: required('btn-crawl'),
-
       btnRun: required('btn-run'),
 
       btnPatrol: required('btn-patrol'),
@@ -900,8 +886,6 @@ export class Hud {
     });
 
     this.el.btnLeaveBuilding.addEventListener('click', () => this.cb.onLeaveBuilding());
-
-    this.el.btnCrawl.addEventListener('click', () => this.cb.onCrawl());
 
     this.el.btnRun.addEventListener('click', () => this.cb.onRun());
 
@@ -1994,41 +1978,26 @@ export class Hud {
 
     this.el.btnStance.hidden = selectedInfantry.length === 0;
 
-    this.el.btnCrawl.hidden = selectedInfantry.length === 0;
-
     this.el.btnRun.hidden = selectedInfantry.length === 0 || selectedInfantry.every((unit) => unit.role === 'at_gun' || unit.role === 'heavy_mg');
 
     if (selectedInfantry.length > 0) {
 
-      const stanceNames: Record<SoldierStance, string> = { standing: 'Standing', crouching: 'Crouching', prone: 'Prone' };
+      const stanceNames: Record<SoldierStance | 'crawling', string> = { standing: 'Standing', crouching: 'Crouching', prone: 'Prone', crawling: 'Crawling' };
 
-      const stances = new Set(selectedInfantry.map((unit) => unit.stancePreference ?? unit.stance ?? 'standing'));
+      const stances = new Set<SoldierStance | 'crawling'>(selectedInfantry.map((unit) => unit.crawling
+        ? 'crawling' : unit.stancePreference ?? unit.stance ?? 'standing'));
 
       const onlyStance = [...stances][0];
 
-      const stanceState = stances.size === 1 && onlyStance ? onlyStance : 'mixed';
+      const stanceState = stances.size === 1 && onlyStance !== undefined ? onlyStance : 'mixed';
 
       setCommandIcon(this.el.btnStance, stanceState, COMMAND_ICONS.stance[stanceState]);
 
-      const stanceLabel = stances.size === 1 && onlyStance ? stanceNames[onlyStance] : 'Mixed';
+      const stanceLabel = stances.size === 1 && onlyStance !== undefined ? stanceNames[onlyStance] : 'Mixed';
 
       this.el.btnStance.setAttribute('aria-label', `Stance: ${stanceLabel}`);
 
-      this.el.btnStance.title = 'Cycle the resting stance for selected infantry. Soldiers stand while moving on normal ground and take cover automatically under fire; crawl orders keep them prone.';
-
-      const crawlingCount = selectedInfantry.filter((unit) => unit.crawling === true).length;
-
-      const crawlState = crawlingCount === selectedInfantry.length ? 'on' : crawlingCount > 0 ? 'mixed' : 'off';
-
-      setCommandIcon(this.el.btnCrawl, crawlState, COMMAND_ICONS.crawl[crawlState]);
-
-      const crawlLabel = crawlState === 'on' ? 'On' : crawlState === 'mixed' ? 'Mixed' : 'Off';
-
-      this.el.btnCrawl.setAttribute('aria-label', `Crawl: ${crawlLabel}`);
-
-      this.el.btnCrawl.title = 'Toggle a slow prone crawl for selected infantry. Steep slopes automatically require crawling. Pinned soldiers cannot be ordered to crawl.';
-
-      this.el.btnCrawl.disabled = selectedInfantry.some((unit) => unit.pinned);
+      this.el.btnStance.title = 'Cycle selected infantry through standing, crouching, prone and crawling. Crawling keeps soldiers prone and moves slowly; pinned soldiers cannot crawl.';
 
       const runOrdered = selectedInfantry.some((unit) => unit.movementPace === 'run');
 

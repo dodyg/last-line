@@ -465,7 +465,7 @@ html, body {
 .unit-command-buttons {
   order: -2;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: .2rem;
 }
 .unit-command-buttons:has(button:not([hidden])) + #ambush-arc { order: -1; }

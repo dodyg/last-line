@@ -1466,27 +1466,14 @@ export class GameController {
     const sim = this.requireSim();
     const selected = this.selectedUnits().filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
     if (sim === null || selected.length === 0) return;
-    const order = ['standing', 'crouching', 'prone'] as const;
-    const current = selected[0]!.stancePreference ?? selected[0]!.stance ?? 'standing';
-    const stance = order[(order.indexOf(current) + 1) % order.length]!;
-    const result = sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance, crawling: false });
-    if (!result.ok) {
-      if (result.reason) this.hud.notice(result.reason, 'error');
-      return;
-    }
-    this.saveRun();
-  }
-
-  toggleCrawl(): void {
-    const sim = this.requireSim();
-    const selected = this.selectedUnits().filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
-    if (sim === null || selected.length === 0) return;
-    if (selected.some((unit) => unit.pinned)) {
-      this.hud.notice('Pinned soldiers cannot take a crawl order.', 'warn');
-      return;
-    }
-    const crawling = !selected.every((unit) => unit.crawling === true);
-    const result = sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance: selected[0]!.stance ?? 'standing', crawling });
+    const order = ['standing', 'crouching', 'prone', 'crawling'] as const;
+    const first = selected[0]!;
+    const current = first.crawling ? 'crawling' : first.stancePreference ?? first.stance ?? 'standing';
+    let next = order[(order.indexOf(current) + 1) % order.length]!;
+    if (next === 'crawling' && selected.some((unit) => unit.pinned)) next = 'standing';
+    const result = next === 'crawling'
+      ? sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance: 'prone', crawling: true })
+      : sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance: next, crawling: false });
     if (!result.ok) {
       if (result.reason) this.hud.notice(result.reason, 'error');
       return;
