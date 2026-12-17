@@ -155,9 +155,11 @@ export class FieldMap {
       }
       return;
     }
-    const o = this.project({x:0,y:0}), a = this.project({x:metrics.width,y:0}), b = this.project({x:0,y:metrics.height});
+    // Use interior points: the full-width/height edge is outside the renderer's field bounds.
+    const halfWidth = metrics.width / 2, halfHeight = metrics.height / 2;
+    const o = this.project({x:0,y:0}), a = this.project({x:halfWidth,y:0}), b = this.project({x:0,y:halfHeight});
     if (!o || !a || !b) return;
-    paint.setTransform((a.x-o.x)/metrics.width,(a.y-o.y)/metrics.width,(b.x-o.x)/metrics.height,(b.y-o.y)/metrics.height,o.x-bounds.left,o.y-bounds.top);
+    paint.setTransform((a.x-o.x)/halfWidth,(a.y-o.y)/halfWidth,(b.x-o.x)/halfHeight,(b.y-o.y)/halfHeight,o.x-bounds.left,o.y-bounds.top);
     paint.fillStyle = mode === 'cover' ? '#68f498' : mode === 'concealment' ? '#ffcd55' : '#83d4ff';
     const spacing = mode === 'sight' ? 30 : s.terrain.cell;
     for (let x=spacing/2; x<metrics.width; x+=spacing) for (let y=spacing/2; y<metrics.height; y+=spacing) {

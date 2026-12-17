@@ -3087,6 +3087,12 @@ test.describe('Last Line smoke', () => {
         await expect(page.locator('#sel-condition')).toContainText('Cohesion');
       }
       await expect(page.locator('#intel-layer')).toBeVisible();
+      await expect.poll(() => page.locator('#intel-layer').evaluate((canvas: HTMLCanvasElement) => {
+        const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+        let painted = 0;
+        for (let i = 3; i < data.length; i += 4) if ((data[i] ?? 0) > 0) painted++;
+        return painted;
+      })).toBeGreaterThan(0);
     }
     await expect(page.locator('#wave-style')).toContainText('Classic');
     await page.locator('#order-open').click();
