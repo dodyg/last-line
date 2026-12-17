@@ -216,11 +216,20 @@ export class Menus {
     }
   }
 
+  private setResumeLabel(label: string): void {
+    const button = required('btn-resume');
+    const caption = button.querySelector<HTMLElement>('.pause-action-label');
+    if (caption) caption.textContent = label;
+    else button.textContent = label;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
   showDeploymentBriefing(): void {
     this.showPause(false);
     this.el.pause.querySelector('h2')!.textContent = 'Field briefing';
     this.pauseNote.textContent = 'Read your assignment, then deploy when ready. These orders are also available whenever you pause.';
-    required('btn-resume').textContent = 'Deploy squad';
+    this.setResumeLabel('Deploy squad');
     required('btn-resume').focus({ preventScroll: true });
   }
 
@@ -258,7 +267,7 @@ export class Menus {
     required('pause-personnel').replaceChildren(personnelReport(state?.baseTerrainSeed ?? 0, state?.personnel));
     this.el.pause.hidden = false;
     this.el.pause.querySelector('h2')!.textContent = 'Paused';
-    required('btn-resume').textContent = 'Resume';
+    this.setResumeLabel('Resume');
     this.pauseNote.textContent = auto
       ? 'Paused automatically: the tab lost focus or was hidden. Press Resume to continue.'
       : 'The battle is frozen. You may inspect the field; orders are rejected until you resume.';

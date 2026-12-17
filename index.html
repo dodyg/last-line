@@ -500,16 +500,32 @@
 
           <div id="pause-personnel"></div>
 
-          <div class="button-stack">
+          <div class="pause-actions" role="group" aria-label="Pause actions">
 
-            <button id="btn-resume" class="menu-button primary">Resume</button>
+            <button id="btn-resume" class="menu-button primary pause-action" type="button" aria-label="Resume" title="Resume">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7Z"/></svg>
+              <span class="pause-action-label">Resume</span>
+            </button>
 
-            <button id="camera-intro" class="menu-button" type="button">Scout battlefield</button>
-            <button id="btn-restart" class="menu-button">Restart Run</button>
+            <button id="camera-intro" class="menu-button pause-action" type="button" aria-label="Scout battlefield" title="Scout battlefield">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span class="pause-action-label">Scout</span>
+            </button>
 
-            <button id="btn-settings-pause" class="menu-button">Settings</button>
+            <button id="btn-restart" class="menu-button pause-action" type="button" aria-label="Restart Run" title="Restart Run">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/></svg>
+              <span class="pause-action-label">Restart</span>
+            </button>
 
-            <button id="btn-quit" class="menu-button">Quit to Menu</button>
+            <button id="btn-settings-pause" class="menu-button pause-action" type="button" aria-label="Settings" title="Settings">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+              <span class="pause-action-label">Settings</span>
+            </button>
+
+            <button id="btn-quit" class="menu-button pause-action" type="button" aria-label="Quit to Menu" title="Quit to Menu">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg>
+              <span class="pause-action-label">Menu</span>
+            </button>
 
           </div>
 

@@ -85,7 +85,8 @@ describe('historical campaign narrative', () => {
     expect(panel.textContent).toContain('3 soldiers reached this position');
     expect(panel.textContent).toContain('Your orders');
     expect(panel.textContent).toContain('after 50 secured sectors');
-    expect(panel.querySelector('details')?.textContent).toContain('fictional U.S. squad');
+    expect(panel.querySelector('.briefing-sources')?.textContent).toContain('Historical source & campaign scope');
+    expect(panel.querySelector('.briefing-sources')?.textContent).toContain('fictional U.S. squad');
     expect(panel.querySelector('a')?.rel).toBe('noopener noreferrer');
     expect(panel.querySelector('a')?.href).toBe(campaignChapter('france', 25).chapter.source.url);
   });

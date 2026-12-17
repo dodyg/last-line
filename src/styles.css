@@ -664,6 +664,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .panel h3 { color: var(--ink); font-size: 0.95rem; margin-bottom: 0.2rem; }
 
 .button-stack { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.8rem 0; }
+.pause-actions { display: grid; grid-template-columns: 1.35fr repeat(4, minmax(0, 1fr)); gap: 0.35rem; margin: 0.65rem 0 0.05rem; }
+.menu-button.pause-action { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.2rem; min-width: 0; min-height: 2.8rem; padding: 0.35rem 0.25rem; font-size: 0.68rem; line-height: 1.1; text-align: center; }
+.menu-button.pause-action svg { width: 1.2rem; height: 1.2rem; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.menu-button.pause-action.primary svg { fill: currentColor; }
+.pause-action-label { overflow-wrap: anywhere; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 
 .menu-button {
@@ -699,16 +704,24 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .campaign-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .campaign-actions { display: flex; justify-content: space-between; gap: 12px; }
 .campaign-story-preview { border-left: 2px solid var(--accent); padding-left: 14px; margin: 16px 0; line-height: 1.5; }
-.campaign-briefing { border-top: 1px solid var(--panel-edge); border-bottom: 1px solid var(--panel-edge); margin: 12px 0; padding: 8px 0 14px; line-height: 1.55; font-size: .9rem; }
-.campaign-briefing .dispatch-kicker { color: var(--accent); font-size: .78rem; letter-spacing: .03em; }
-.campaign-briefing h3 { font-size: 1.2rem; margin-top: 0; }
-.campaign-briefing h4 { margin: 14px 0 4px; color: var(--accent); }
-.campaign-briefing p { margin: 8px 0; }
+#overlay-pause .panel { max-width: min(94vw, 600px); padding: 1rem 1.5rem; }
+.campaign-briefing { border-top: 1px solid var(--panel-edge); border-bottom: 1px solid var(--panel-edge); margin: 8px 0; padding: 6px 0 8px; line-height: 1.45; font-size: .84rem; }
+.campaign-briefing .dispatch-kicker { color: var(--accent); font-size: .75rem; letter-spacing: .03em; }
+.campaign-briefing h3 { font-size: 1.1rem; margin: 4px 0 6px; }
+.campaign-briefing h4 { display: flex; align-items: center; gap: 0.35rem; margin: 10px 0 3px; color: var(--accent); }
+.campaign-briefing .briefing-icon { width: 0.95rem; height: 0.95rem; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.campaign-briefing summary .briefing-icon { width: 0.9rem; height: 0.9rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.campaign-briefing p { margin: 5px 0; }
 .dispatch-location, .dispatch-progress { color: var(--accent); }
-.campaign-briefing details { font-size: .78rem; color: var(--ink-dim); }
-.campaign-briefing summary { cursor: pointer; padding: 6px 0; }
+.campaign-briefing details { border-top: 1px solid var(--panel-edge); margin-top: 8px; padding-top: 2px; font-size: .78rem; color: var(--ink-dim); }
+.campaign-briefing summary { display: flex; align-items: center; gap: .35rem; list-style: none; cursor: pointer; padding: 6px 0; color: var(--ink); }
+.campaign-briefing summary::-webkit-details-marker { display: none; }
+.campaign-briefing summary::after { content: '▸'; margin-left: auto; color: var(--ink-dim); }
+.campaign-briefing details[open] summary::after { content: '▾'; }
+.campaign-briefing details p { margin: 4px 0 8px; }
 .campaign-briefing a { color: var(--accent); overflow-wrap: anywhere; }
 @media (max-width: 520px) { .campaign-choices { grid-template-columns: 1fr; } }
+@media (max-width: 460px) { .pause-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pause-actions #btn-resume { grid-column: span 2; } }
 .help-columns { display: flex; gap: 1.4rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
 .help-columns section { flex: 1 1 260px; }
 .help-columns ul { padding-left: 1.1rem; margin-top: 0.2rem; }
