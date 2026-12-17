@@ -6,7 +6,7 @@ import { operationSector } from './content/operations';
 import { MAX_VEHICLE_TRACKS, MAX_WRECKS } from './simulation/battle-wear';
 import { AMBUSH_ARCS, supportsAmbush } from './simulation/ambush';
 import { CONFIG } from './content/config';
-import { battlefieldMetricsForSize, battlefieldProfile, isBattlefieldSizeId } from './content/map-sizes';
+import { battlefieldMetricsForSize, battlefieldProfile, isBattlefieldSizeId, MAX_SQUAD_CAP } from './content/map-sizes';
 import { canIssueWeapon } from './content/armory';
 import { ATTRIBUTE_GROWTH_WAVES, SOLDIER_ATTRIBUTES } from './simulation/soldiers';
 import { isCampaignCountry } from './content/campaigns';
@@ -675,12 +675,12 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   const units = readUnitsResult;
   const medicalQueue = obj.medicalQueue === undefined ? units.flatMap((u) => u.medicalTargetId === undefined ? [] : [u.medicalTargetId]) : obj.medicalQueue;
   const grenadeSupplyQueue = obj.grenadeSupplyQueue === undefined ? [] : obj.grenadeSupplyQueue;
-  if (!Array.isArray(grenadeSupplyQueue) || grenadeSupplyQueue.length > CONFIG.caps.friendly || new Set(grenadeSupplyQueue).size !== grenadeSupplyQueue.length
+  if (!Array.isArray(grenadeSupplyQueue) || grenadeSupplyQueue.length > MAX_SQUAD_CAP || new Set(grenadeSupplyQueue).size !== grenadeSupplyQueue.length
     || grenadeSupplyQueue.some((id) => !Number.isSafeInteger(id) || id <= 0)) return fail('Corrupt grenade supply queue.');
   const comfortSupplyQueue = obj.comfortSupplyQueue === undefined ? [] : obj.comfortSupplyQueue;
-  if (!Array.isArray(comfortSupplyQueue) || comfortSupplyQueue.length > CONFIG.caps.friendly || new Set(comfortSupplyQueue).size !== comfortSupplyQueue.length
+  if (!Array.isArray(comfortSupplyQueue) || comfortSupplyQueue.length > MAX_SQUAD_CAP || new Set(comfortSupplyQueue).size !== comfortSupplyQueue.length
     || comfortSupplyQueue.some((id) => !Number.isSafeInteger(id) || id <= 0)) return fail('Corrupt comfort supply queue.');
-  if (!Array.isArray(medicalQueue) || medicalQueue.length > CONFIG.caps.friendly || new Set(medicalQueue).size !== medicalQueue.length
+  if (!Array.isArray(medicalQueue) || medicalQueue.length > MAX_SQUAD_CAP || new Set(medicalQueue).size !== medicalQueue.length
     || medicalQueue.some((id) => !Number.isSafeInteger(id) || id <= 0)) return fail('Corrupt medical request queue.');
 
   const projectilesRaw = obj.projectiles;
@@ -1158,7 +1158,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   if (obj.personnel !== undefined) {
     if (!obj.personnel || typeof obj.personnel !== 'object') return fail('Corrupt personnel records.');
     const { recovering, bonds, memorial } = obj.personnel as Record<string, unknown>;
-    if (!Array.isArray(recovering) || recovering.length > CONFIG.caps.friendly) return fail('Corrupt hospital list.');
+    if (!Array.isArray(recovering) || recovering.length > MAX_SQUAD_CAP) return fail('Corrupt hospital list.');
     const patients = readUnits(recovering);
     if ('error' in patients || patients.some(u => u.team !== 'friendly' || !isInfantry(u) || u.dead || u.crossed
       || u.health <= 0 || u.health > content.friendly[u.role as FriendlyRole].health * CRITICAL_HEALTH
@@ -1166,7 +1166,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     personnel.recovering = patients;
     const living = new Map([...units, ...crossedUnits, ...patients].filter(u => u.team === 'friendly' && isInfantry(u)
       && !u.dead && u.health > 0).map(u => [u.id, u]));
-    if (!Array.isArray(bonds) || bonds.length > CONFIG.caps.friendly ** 2) return fail('Corrupt bond list.');
+    if (!Array.isArray(bonds) || bonds.length > MAX_SQUAD_CAP ** 2) return fail('Corrupt bond list.');
     const pairs = new Set<string>();
     for (const pair of bonds) {
       if (!pair || typeof pair !== 'object') return fail('Corrupt bond.');

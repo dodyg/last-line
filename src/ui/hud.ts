@@ -6,6 +6,7 @@ import { ROLE_ABILITIES } from '../simulation/role-abilities';
 import { supportsAmbush } from '../simulation/ambush';
 import { COMFORT_LABELS } from '../simulation/comfort';
 import { CONFIG } from '../content/config';
+import { battlefieldMetrics } from '../content/map-sizes';
 import type { PreviewInfo } from '../game/render-contract';
 
 import { cellCenter } from '../simulation/terrain';
@@ -2442,7 +2443,7 @@ export class Hud {
     const waitingComforts = (state.comfortSupplyQueue ?? []).filter((id) => !assignedSupplies.has(id));
 
     const recovering = state.personnel?.recovering.length ?? 0;
-    const count = `${soldiers.length + recovering}/${CONFIG.caps.friendly}${recovering ? ` · ${recovering} in hospital` : ''}`;
+    const count = `${soldiers.length + recovering}/${battlefieldMetrics(state.terrain).profile.maxSquad}${recovering ? ` · ${recovering} in hospital` : ''}`;
 
     if (this.el.rosterCount.textContent !== count) this.el.rosterCount.textContent = count;
     const livingIds = new Set(soldiers.map((unit) => unit.id));

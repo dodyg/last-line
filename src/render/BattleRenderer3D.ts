@@ -20,7 +20,7 @@ import { UnitBatches } from './app/unit-batches';
 import { AdaptiveResolution } from './app/adaptive-resolution';
 import { operationSector, operationTarget, OPERATION_RADIUS } from '../content/operations';
 import { CONFIG } from '../content/config';
-import { battlefieldMetrics } from '../content/map-sizes';
+import { battlefieldMetrics, MAX_SQUAD_CAP } from '../content/map-sizes';
 import { getContent, unitDef } from '../content/validate';
 import { equippedWeaponId, usesBackupRifle } from '../simulation/loadout';
 import { isFoliageKind, isRiverAt, TERRAIN_KIND, type TerrainData } from '../simulation/terrain';
@@ -67,7 +67,7 @@ export class BattleRenderer3D implements RendererPort {
   private region = REGIONAL_STYLE.france;
   private country: keyof typeof REGIONAL_STYLE = 'france';
   private wetRoads: THREE.InstancedMesh | null = null;
-  private readonly tacticalPoints = Array.from({ length: 14 }, () => new THREE.Vector3());
+  private readonly tacticalPoints = Array.from({ length: MAX_SQUAD_CAP }, () => new THREE.Vector3());
   private readonly tacticalCount = { value: 0 };
   private readonly foliageWind = new FoliageWind();
   private readonly puddleRain = new THREE.Vector2();
@@ -1838,7 +1838,7 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   private updateTacticalVisibility(state: SimState, selection: readonly number[]): void {
-    const soldiers = state.units.filter((unit) => selection.includes(unit.id) && !unit.dead && unit.health > 0 && !unit.crossed).slice(0, 14);
+    const soldiers = state.units.filter((unit) => selection.includes(unit.id) && !unit.dead && unit.health > 0 && !unit.crossed).slice(0, MAX_SQUAD_CAP);
     this.tacticalCount.value = this.prefs.fadeObstructions ? soldiers.length : 0;
     soldiers.forEach((unit, index) => this.tacticalPoints[index]!.set(...this.groundWorld(unit.pos.x, unit.pos.y)));
     for (const building of state.buildings) {

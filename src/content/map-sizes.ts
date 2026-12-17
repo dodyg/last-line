@@ -14,6 +14,8 @@ export interface BattlefieldProfile {
   width: number;
   height: number;
   cell: number;
+  /** Maximum friendly roster while this footprint is active; larger rosters may carry into smaller sectors. */
+  maxSquad: number;
 }
 
 export const BATTLEFIELD_CELL = 24;
@@ -21,19 +23,22 @@ export const BATTLEFIELD_CELL = 24;
 export const BATTLEFIELD_PROFILES: Record<BattlefieldSizeId, BattlefieldProfile> = {
   small: {
     id: 'small', label: 'Small', description: 'Quick, concentrated battles',
-    width: 960, height: 720, cell: BATTLEFIELD_CELL,
+    width: 960, height: 720, cell: BATTLEFIELD_CELL, maxSquad: 14,
   },
   medium: {
     id: 'medium', label: 'Medium', description: 'Standard tactical campaign',
-    width: 1440, height: 960, cell: BATTLEFIELD_CELL,
+    width: 1440, height: 960, cell: BATTLEFIELD_CELL, maxSquad: 20,
   },
   large: {
     id: 'large', label: 'Large', description: 'Extended battles with multiple squads',
-    width: 1920, height: 1440, cell: BATTLEFIELD_CELL,
+    width: 1920, height: 1440, cell: BATTLEFIELD_CELL, maxSquad: 28,
   },
 };
 
 export const BATTLEFIELD_SIZE_IDS: readonly BattlefieldSizeId[] = ['small', 'medium', 'large'];
+
+/** Largest roster any footprint can support, used for carried-over save validation. */
+export const MAX_SQUAD_CAP = Math.max(...BATTLEFIELD_SIZE_IDS.map((id) => BATTLEFIELD_PROFILES[id].maxSquad));
 
 export function isBattlefieldSizeId(value: unknown): value is BattlefieldSizeId {
   return value === 'small' || value === 'medium' || value === 'large';

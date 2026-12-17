@@ -11,7 +11,7 @@ Choose a country and a length when starting a new game:
 - **Campaign:** 100 secured sectors, with 15 waves per sector.
 - **Operation:** three sectors and 13 waves total. Repel three waves and hold a bridgehead or forward position for ten seconds; repel four and hold the next marked position for eight seconds; then repel six and extract the squad. Capture requires an unpinned soldier inside the gold ring and no enemies in the area. Leaving resets the timer.
 
-Campaign sectors choose their own battlefield footprint from the terrain and mission: **Small** 960 × 720 for concentrated fights, **Medium** 1,440 × 960 for the standard campaign, and **Large** 1,920 × 1,440 for extended battles. The deployment line, assembly area, objectives, and camera scale with the sector; the selected size is saved with the run.
+Campaign sectors choose their own battlefield footprint from the terrain and mission: **Small** 960 × 720 for concentrated fights, **Medium** 1,440 × 960 for the standard campaign, and **Large** 1,920 × 1,440 for extended battles. The deployment line, assembly area, objectives, camera, and squad capacity scale with the sector (14, 20, and 28 soldiers respectively); the selected size is saved with the run.
 
 Timed preparation lasts 30 seconds at the start and on sector arrival. Between waves, you have 45 seconds to regroup, 60 after two or more friendly losses in one wave, 75 after every fifth wave, and 90 before a sector’s final wave. The longest applicable break wins. First-time deployment remains untimed.
 

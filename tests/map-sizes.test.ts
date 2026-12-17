@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { CAMPAIGN_COUNTRIES, CAMPAIGNS, campaignSectorForSeed } from '../src/content/campaigns';
-import { battlefieldMetrics, battlefieldMetricsForSize, BATTLEFIELD_PROFILES, BATTLEFIELD_SIZE_IDS } from '../src/content/map-sizes';
+import { battlefieldMetrics, battlefieldMetricsForSize, BATTLEFIELD_PROFILES, BATTLEFIELD_SIZE_IDS, MAX_SQUAD_CAP } from '../src/content/map-sizes';
+import * as THREE from 'three';
+import { tacticalFoliageMaterial } from '../src/render/app/tactical-foliage';
 import { validateSnapshot } from '../src/persistence';
 import { Simulation } from '../src/simulation/simulation';
 import { generateTerrain } from '../src/simulation/terrain';
 
 describe('per-sector battlefield sizes', () => {
   it('defines the three intended footprints', () => {
-    expect(BATTLEFIELD_PROFILES.small).toMatchObject({ width: 960, height: 720, cell: 24 });
-    expect(BATTLEFIELD_PROFILES.medium).toMatchObject({ width: 1440, height: 960, cell: 24 });
-    expect(BATTLEFIELD_PROFILES.large).toMatchObject({ width: 1920, height: 1440, cell: 24 });
+    expect(BATTLEFIELD_PROFILES.small).toMatchObject({ width: 960, height: 720, cell: 24, maxSquad: 14 });
+    expect(BATTLEFIELD_PROFILES.medium).toMatchObject({ width: 1440, height: 960, cell: 24, maxSquad: 20 });
+    expect(BATTLEFIELD_PROFILES.large).toMatchObject({ width: 1920, height: 1440, cell: 24, maxSquad: 28 });
     for (const id of BATTLEFIELD_SIZE_IDS) {
       const m = battlefieldMetricsForSize(id);
       expect(m.lineY).toBe(m.height - 80);
@@ -82,6 +84,30 @@ describe('per-sector battlefield sizes', () => {
     expect(Simulation.fromSnapshot(migrated.snap).state.terrain.cols).toBe(40);
   });
 
+  it('scales the squad capacity with the battlefield size', () => {
+    for (const size of BATTLEFIELD_SIZE_IDS) {
+      const data = generateTerrain(11, true, 4, undefined, undefined, size);
+      const metrics = battlefieldMetrics(data.terrain);
+      const sim = new Simulation(11, undefined, data);
+      sim.state.points = 10000;
+      const cap = BATTLEFIELD_PROFILES[size].maxSquad;
+      while (sim.rosterSize < cap - 1) sim.spawnFriendly('rifleman', { x: metrics.width / 2, y: metrics.deploymentZone.yMin + 24 });
+      expect(sim.rosterSize).toBe(cap - 1);
+      let spot: { x: number; y: number } | null = null;
+      for (let y = metrics.deploymentZone.yMin + 18; y < metrics.deploymentZone.yMax && !spot; y += 24) {
+        for (let x = 24; x < metrics.width - 24; x += 24) {
+          if (sim.validatePlacement('recruit', { x, y }, 'rifleman').ok) { spot = { x, y }; break; }
+        }
+      }
+      expect(spot, `${size} deployment spot`).not.toBeNull();
+      expect(sim.command({ type: 'recruit', role: 'rifleman', pos: spot! }).ok).toBe(true);
+      expect(sim.rosterSize).toBe(cap);
+      const blocked = sim.command({ type: 'recruit', role: 'rifleman', pos: spot! });
+      expect(blocked.ok).toBe(false);
+      expect(blocked.reason).toContain(`(${cap})`);
+    }
+  });
+
   it('normalizes survivors and hospital patients when advancing to a smaller sector', () => {
     // France seed 34 runs Large on map 1 and Small on map 2.
     const sim = new Simulation(34, undefined, generateTerrain(34, true, 4, 'france'));
@@ -114,6 +140,17 @@ describe('per-sector battlefield sizes', () => {
     const saved = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
     if ('error' in saved) throw new Error(saved.error);
     expect(saved.snap.battlefieldSize).toBe('small');
+  });
+
+  it('sizes the tactical foliage fade for the largest squad', () => {
+    const points = Array.from({ length: MAX_SQUAD_CAP }, () => new THREE.Vector3());
+    const active = { value: 0 };
+    const material = tacticalFoliageMaterial(0xffffff, points, active);
+    const shader = { uniforms: {} as Record<string, unknown>, vertexShader: '#include <worldpos_vertex>', fragmentShader: '#include <alphatest_fragment>' };
+    material.onBeforeCompile(shader as never, {} as never);
+    expect(MAX_SQUAD_CAP).toBe(28);
+    expect(shader.fragmentShader).toContain(`uniform vec3 tacticalPoints[${MAX_SQUAD_CAP}]`);
+    expect(shader.fragmentShader).toContain(`i < ${MAX_SQUAD_CAP}`);
   });
 
   it('rejects unknown battlefield sizes', () => {

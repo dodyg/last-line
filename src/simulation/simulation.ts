@@ -2292,7 +2292,8 @@ export class Simulation {
     const { cost } = prepared;
     if (this.state.points < cost) return { ok: false, reason: `Not enough points for a ${def.label} (${cost}).` };
     const friendlies = this.rosterSize;
-    if (friendlies >= CONFIG.caps.friendly) return { ok: false, reason: `Squad is at capacity (${CONFIG.caps.friendly}).` };
+    const squadCap = this.map.profile.maxSquad;
+    if (friendlies >= squadCap) return { ok: false, reason: `Squad is at capacity (${squadCap}).` };
     if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 8 || pos.x > this.map.width - 8) return { ok: false, reason: 'Deploy inside the battlefield.' };
     if (pos.y < this.map.deploymentZone.yMin || pos.y > this.map.deploymentZone.yMax) {
       return { ok: false, reason: 'Deploy in the southern zone.' };
@@ -3464,7 +3465,7 @@ export class Simulation {
       const cost = recruitRoleCost(role, friendlyRoleCount(s.units, role));
       if (s.points < cost) return { ok: false, reason: `Costs ${cost} points` };
       const friendlies = this.rosterSize;
-      if (friendlies >= CONFIG.caps.friendly) return { ok: false, reason: 'Squad at capacity' };
+      if (friendlies >= this.map.profile.maxSquad) return { ok: false, reason: 'Squad at capacity' };
       if (pos.x < 8 || pos.x > this.map.width - 8 || pos.y < this.map.deploymentZone.yMin || pos.y > this.map.deploymentZone.yMax) {
         return { ok: false, reason: 'Deploy in the southern zone' };
       }

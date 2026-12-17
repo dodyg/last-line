@@ -1530,7 +1530,7 @@ export class GameController {
   beginRecruitment(role: FriendlyRole): void {
     const sim = this.requireSim();
     if (!sim || sim.paused || sim.state.phase !== 'running') return;
-    if (sim.rosterSize >= CONFIG.caps.friendly) {
+    if (sim.rosterSize >= this.metrics.profile.maxSquad) {
       this.hud.notice('Squad is at capacity.', 'warn'); return;
     }
     this.cancelMode();

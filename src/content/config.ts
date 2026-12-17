@@ -84,7 +84,8 @@ export const CONFIG: GameConfig = {
     finalPrepSeconds: 90,
   },
   caps: {
-    friendly: 14,
+    // Legacy/default small-map cap; runtime recruitment uses the active profile's maxSquad.
+    friendly: BATTLEFIELD_PROFILES.small.maxSquad,
     liveEnemies: 26,
   },
   costs: {

@@ -1,6 +1,7 @@
 import { Simulation, waveTelegraph } from '../../src/simulation/simulation';
 import { getContent } from '../../src/content/validate';
 import { CONFIG } from '../../src/content/config';
+import { battlefieldMetrics } from '../../src/content/map-sizes';
 import type { FriendlyRole } from '../../src/simulation/types';
 import { friendlyRoleCount, recruitRoleCost } from '../../src/simulation/recruit-build';
 
@@ -102,7 +103,7 @@ export function autoplay(seed: number, maxTicks = 40 * 30 * 60, indirectSupport 
     // Sustain indirect fire against covered stragglers, keep green troops
     // supplied, then buy specialists and respond to the armor warning.
     // The direct-fire probe skips mortars to measure infantry exchanges.
-    if (friendlies.length < CONFIG.caps.friendly) {
+    if (friendlies.length < battlefieldMetrics(sim.state.terrain).profile.maxSquad) {
       const medicsAlive = friendlies.filter((u) => u.role === 'medic').length;
       const mgAlive = friendlies.filter((u) => u.role === 'mg').length;
       const radioAlive = friendlies.filter((u) => u.role === 'radio_engineer').length;
