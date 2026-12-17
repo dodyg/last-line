@@ -3079,13 +3079,13 @@ test.describe('Last Line smoke', () => {
     await startRun(page, 99);
     await page.locator('.roster-soldier').first().click();
     await page.locator('#map-toggle').click();
+    const legends: Record<string, string> = {
+      morale: 'fatigue, cohesion', cover: 'Green · potential cover', concealment: 'Gold · vegetation concealment', sight: 'Blue · estimated visible ground',
+    };
     for (const value of ['morale', 'cover', 'concealment', 'sight']) {
       await page.locator('#map-layer').selectOption(value);
-      if (value === 'concealment') await expect(page.locator('#map-key')).toContainText('Gold');
-      if (value === 'morale') {
-        await expect(page.locator('#map-key')).toContainText('fatigue, cohesion');
-        await expect(page.locator('#sel-condition')).toContainText('Cohesion');
-      }
+      await expect(page.locator('#map-key')).toContainText(legends[value]!);
+      if (value === 'morale') await expect(page.locator('#sel-condition')).toContainText('Cohesion');
       await expect(page.locator('#intel-layer')).toBeVisible();
       await expect.poll(() => page.locator('#intel-layer').evaluate((canvas: HTMLCanvasElement) => {
         const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
