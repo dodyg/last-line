@@ -417,6 +417,12 @@ export interface Sandbag {
   health?: number;
 }
 
+/** An open-sided weather shelter; it protects from the elements, not gunfire. */
+export interface Shelter {
+  id: number;
+  pos: Vec2;
+}
+
 export interface Trench {
   id: number;
   pos: Vec2;
@@ -527,7 +533,7 @@ export interface EnemyDemolitionCharge {
 
 export interface ConstructionSite {
   id: number;
-  kind: 'sandbag' | 'trench' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire';
+  kind: 'sandbag' | 'trench' | 'shelter' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire';
   /** Which mine type, when `kind` is 'mine'. */
   mineKind?: MineKind;
   bridgeAxis?: 'horizontal' | 'vertical';
@@ -741,6 +747,7 @@ export interface SimSnapshot {
   demolishedFenceCells?: number[];
   sandbags: Sandbag[];
   trenches: Trench[];
+  shelters?: Shelter[];
   bunkers?: Bunker[];
   mortarPits?: MortarPit[];
   barbedWire?: BarbedWire[];
@@ -839,6 +846,7 @@ export interface SimState {
   demolishedFenceCells?: number[];
   sandbags: Sandbag[];
   trenches: Trench[];
+  shelters: Shelter[];
   bunkers: Bunker[];
   mortarPits: MortarPit[];
   barbedWire: BarbedWire[];
@@ -984,13 +992,13 @@ export type SimEvent =
   | { type: 'trenchBuilt'; pos: Vec2 }
   | { type: 'mineLaid'; kind: MineKind; pos: Vec2 }
   | { type: 'mineTriggered'; kind: MineKind; pos: Vec2; radius: number; victims: number; animalTriggered?: boolean }
-  | { type: 'constructionCompleted'; kind: 'sandbag' | 'trench' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2 }
+  | { type: 'constructionCompleted'; kind: 'sandbag' | 'trench' | 'shelter' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2 }
   /**
    * A work site nobody can finish, because the squad has no engineer left. Emitted
    * so the field and the HUD drop the half-built marker instead of showing one
    * that will never move again.
    */
-  | { type: 'constructionAbandoned'; kind: 'sandbag' | 'trench' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2; refund: number }
+  | { type: 'constructionAbandoned'; kind: 'sandbag' | 'trench' | 'shelter' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2; refund: number }
   | { type: 'buildingHit'; buildingId: number; pos: Vec2; damage: number; healthAfter: number }
   | { type: 'buildingDestroyed'; buildingId: number; name: string; kind: BuildingKind; pos: Vec2 }
   | { type: 'moveOrdered'; unitId: number; pos: Vec2 };
@@ -1028,6 +1036,7 @@ export type Command =
   | { type: 'barbedWire'; pos: Vec2 }
   | { type: 'sandbag'; pos: Vec2 }
   | { type: 'trench'; pos: Vec2 }
+  | { type: 'shelter'; pos: Vec2 }
   | { type: 'bunker'; pos: Vec2 }
   | { type: 'mortarPit'; pos: Vec2 }
   | { type: 'bridge'; pos: Vec2 }
@@ -1210,6 +1219,7 @@ export interface GameConfig {
     sandbag: number;
     barbedWire: number;
     trench: number;
+    shelter: number;
     bunker: number;
     mortarPit: number;
     bridge: number;
@@ -1381,6 +1391,8 @@ export interface GameConfig {
     blastDamageMult: number;
   };
   mortarPit: { occupyRadius: number; minSpacing: number; accuracyMult: number; artilleryDamageMult: number; artillerySuppressionMult: number; reloadTimeMult: number };
+  /** Weather-only shelter footprint. It combines with sandbags and trenches. */
+  shelter: { halfLength: number; halfDepth: number; minSpacing: number };
   /**
    * Enemy movement policy. The Axis advance as a body of troops rather than a
    * crowd: each archetype has a preferred engagement distance, a share of the
@@ -1460,6 +1472,7 @@ export interface GameConfig {
     sandbagSeconds: number;
     barbedWireSeconds: number;
     trenchSeconds: number;
+    shelterSeconds: number;
     mineSeconds: number;
     bunkerSeconds: number;
     mortarPitSeconds: number;

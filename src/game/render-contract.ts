@@ -4,7 +4,7 @@ import type { Preferences } from '../persistence';
 
 export interface PreviewInfo {
   cost?: number;
-  kind: 'suppress' | 'ambush' | 'recruit' | 'barbedWire' | 'sandbag' | 'trench' | 'bunker' | 'mortarPit' | 'bridge' | 'mine' | 'artillery' | 'airSupport' | 'flare' | 'smoke' | 'satchel' | 'patrol' | 'defend' | 'demolishFence';
+  kind: 'suppress' | 'ambush' | 'recruit' | 'barbedWire' | 'sandbag' | 'shelter' | 'trench' | 'bunker' | 'mortarPit' | 'bridge' | 'mine' | 'artillery' | 'airSupport' | 'flare' | 'smoke' | 'satchel' | 'patrol' | 'defend' | 'demolishFence';
   patrolArea?: PatrolArea;
   ambushArcs?: { origin: { x: number; y: number }; facing: number; range: number; arcDegrees: number }[];
   role?: string;

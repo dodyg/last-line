@@ -190,7 +190,7 @@ export class Simulation {
     const state: SimState = {
       battlefieldSize: terrain.battlefieldSize ?? 'small',
       season: terrain.season,
-      schemaVersion: 34,
+      schemaVersion: 35,
       personnel: emptyPersonnel(),
       ...(terrain.campaignCountry === undefined ? {} : { campaignCountry: terrain.campaignCountry }),
       seed,
@@ -216,6 +216,7 @@ export class Simulation {
       treeDamage: [],
       sandbags: [],
       trenches: [],
+      shelters: [],
       bunkers: [],
       mortarPits: [],
       barbedWire: [],
@@ -371,6 +372,7 @@ export class Simulation {
     for (const tree of s.treeDamage) if (tree.health === 0) sim.terrainKinds[tree.cell] = TERRAIN_KIND.open;
     s.sandbags = snap.sandbags.map((b) => ({ ...b, pos: { ...b.pos } }));
     s.trenches = (snap.trenches ?? []).map((t) => ({ ...t, pos: { ...t.pos } }));
+    s.shelters = (snap.shelters ?? []).map((shelter) => ({ ...shelter, pos: { ...shelter.pos } }));
     s.bunkers = (snap.bunkers ?? []).map((b) => ({ ...b, pos: { ...b.pos } }));
     s.enemySapperTeams = structuredClone(snap.enemySapperTeams ?? []);
     s.enemyDemolitionCharges = structuredClone(snap.enemyDemolitionCharges ?? []);
@@ -495,6 +497,7 @@ export class Simulation {
       demolishedFenceCells: [...(s.demolishedFenceCells ?? [])],
       sandbags: s.sandbags.map((b) => ({ ...b, pos: { ...b.pos } })),
       trenches: s.trenches.map((t) => ({ ...t, pos: { ...t.pos } })),
+      shelters: s.shelters.map((shelter) => ({ ...shelter, pos: { ...shelter.pos } })),
       bunkers: s.bunkers.map((b) => ({ ...b, pos: { ...b.pos } })),
       enemySapperTeams: structuredClone(s.enemySapperTeams),
       enemyDemolitionCharges: structuredClone(s.enemyDemolitionCharges),
@@ -1056,6 +1059,7 @@ export class Simulation {
     s.demolishedFenceCells = [];
     s.sandbags = [];
     s.trenches = [];
+    s.shelters = [];
     s.bunkers = [];
     s.mortarPits = [];
     s.barbedWire = [];
@@ -1534,6 +1538,8 @@ export class Simulation {
         return this.commandSandbag(cmd.pos);
       case 'trench':
         return this.commandTrench(cmd.pos);
+      case 'shelter':
+        return this.commandShelter(cmd.pos);
       case 'bunker':
         return this.commandBunker(cmd.pos);
       case 'mortarPit':
@@ -2510,6 +2516,16 @@ export class Simulation {
     return { ok: true };
   }
 
+  private commandShelter(pos: Vec2): CommandResult {
+    const reason = this.shelterPlacementError(pos);
+    if (reason !== null) return { ok: false, reason };
+    const builder = this.nearestAvailableEngineer(pos);
+    if (builder === null) return { ok: false, reason: 'No available engineer nearby.' };
+    this.state.points -= CONFIG.costs.shelter;
+    this.startConstruction('shelter', pos, builder.id);
+    return { ok: true };
+  }
+
   private commandBunker(pos: Vec2): CommandResult {
     const reason = this.bunkerPlacementError(pos);
     if (reason !== null) return { ok: false, reason };
@@ -2812,6 +2828,7 @@ export class Simulation {
     if (this.isSolid(pos.x, pos.y)) return 'Build mortar pits on open ground.';
     if (s.mortarPits.some((pit) => dist(pit.pos, pos) < CONFIG.mortarPit.minSpacing)) return 'Too close to another mortar pit.';
     if (s.bunkers.some((bunker) => dist(bunker.pos, pos) < CONFIG.mortarPit.occupyRadius + CONFIG.bunker.occupyRadius)) return 'Too close to a bunker.';
+    if (s.shelters.some((shelter) => dist(shelter.pos, pos) < CONFIG.mortarPit.occupyRadius + CONFIG.shelter.halfDepth)) return 'Too close to a shelter.';
     if (s.trenches.some((trench) => dist(trench.pos, pos) < CONFIG.mortarPit.occupyRadius + CONFIG.trench.halfLength)) return 'Too close to a trench.';
     if (s.sandbags.some((bag) => dist(bag.pos, pos) < CONFIG.mortarPit.occupyRadius + 12)) return 'Too close to sandbags.';
     if (s.constructionSites.some((site) => this.constructionOverlap(site, 'mortarPit', pos))) return 'Too close to another construction site.';
@@ -2833,6 +2850,7 @@ export class Simulation {
     if (s.bunkers.some((bunker) => dist(bunker.pos, pos) < CONFIG.bunker.minSpacing)) return 'Too close to another bunker.';
     if (s.sandbags.some((bag) => dist(bag.pos, pos) < radius + 12) || s.trenches.some((trench) => dist(trench.pos, pos) < radius + CONFIG.trench.halfLength)) return 'Too close to another fortification.';
     if (s.mortarPits.some((pit) => dist(pit.pos, pos) < radius + CONFIG.mortarPit.occupyRadius)) return 'Too close to a mortar pit.';
+    if (s.shelters.some((shelter) => dist(shelter.pos, pos) < radius + CONFIG.shelter.halfDepth)) return 'Too close to a shelter.';
     if (s.mines.some((mine) => dist(mine.pos, pos) < radius + 10)) return 'Too close to a mine.';
     if (s.constructionSites.some((site) => this.constructionOverlap(site, 'bunker', pos))) return 'Too close to another construction site.';
     return null;
@@ -2855,6 +2873,33 @@ export class Simulation {
     const col = Math.floor(pos.x / s.terrain.cell);
     const row = Math.floor(pos.y / s.terrain.cell);
     if (s.terrain.blocked[row * s.terrain.cols + col] === 1) return 'Build trenches on open ground.';
+    return null;
+  }
+
+  private shelterPlacementError(pos: Vec2): string | null {
+    const s = this.state;
+    const engineerError = this.engineerRequirementError(pos);
+    if (engineerError !== null) return engineerError;
+    if (s.points < CONFIG.costs.shelter) return `Shelters cost ${CONFIG.costs.shelter} points.`;
+    const { halfLength, halfDepth, minSpacing } = CONFIG.shelter;
+    if (pos.x < halfLength || pos.x > this.map.width - halfLength || pos.y < CONFIG.terrain.protectedTopRows * s.terrain.cell + halfDepth || pos.y > this.map.height - halfDepth) {
+      return 'Place shelters fully inside the battlefield, away from the enemy approach.';
+    }
+    const cell = s.terrain.cell;
+    const firstCol = Math.max(0, Math.floor((pos.x - halfLength) / cell));
+    const lastCol = Math.min(s.terrain.cols - 1, Math.floor((pos.x + halfLength - 0.001) / cell));
+    const firstRow = Math.max(0, Math.floor((pos.y - halfDepth) / cell));
+    const lastRow = Math.min(s.terrain.rows - 1, Math.floor((pos.y + halfDepth - 0.001) / cell));
+    for (let row = firstRow; row <= lastRow; row++) {
+      for (let col = firstCol; col <= lastCol; col++) {
+        if (s.terrain.blocked[row * s.terrain.cols + col] === 1) return 'Build shelters on open ground.';
+      }
+    }
+    if (s.shelters.some((shelter) => dist(shelter.pos, pos) < minSpacing)) return 'Too close to another shelter.';
+    if (s.bunkers.some((bunker) => dist(bunker.pos, pos) < CONFIG.bunker.occupyRadius + halfDepth)) return 'Too close to a bunker.';
+    if (s.mortarPits.some((pit) => dist(pit.pos, pos) < CONFIG.mortarPit.occupyRadius + halfDepth)) return 'Too close to a mortar pit.';
+    if (s.mines.some((mine) => dist(mine.pos, pos) < halfDepth)) return 'Too close to a mine.';
+    if (s.constructionSites.some((site) => this.constructionOverlap(site, 'shelter', pos))) return 'Too close to another construction site.';
     return null;
   }
 
@@ -2892,6 +2937,8 @@ export class Simulation {
     if (s.trenches.some((trench) => dist(trench.pos, pos) < CONFIG.trench.halfLength)) return 'Too close to a trench.';
     if (s.bunkers.some((bunker) => dist(bunker.pos, pos) < CONFIG.bunker.occupyRadius + 10)) return 'Too close to a bunker.';
     if (s.mortarPits.some((pit) => dist(pit.pos, pos) < CONFIG.mortarPit.occupyRadius + 10)) return 'Too close to a mortar pit.';
+    if (s.shelters.some((shelter) => dist(shelter.pos, pos) < CONFIG.shelter.halfDepth)) return 'Too close to a shelter.';
+    if (s.constructionSites.some((site) => site.kind === 'shelter' && dist(site.pos, pos) < CONFIG.shelter.halfDepth)) return 'Too close to a shelter.';
     if (this.mineOrderEngineer(pos) === null) return 'No engineer can reach that location.';
     return null;
   }
@@ -2927,6 +2974,8 @@ export class Simulation {
       ? CONFIG.construction.sandbagSeconds
       : kind === 'trench'
         ? CONFIG.construction.trenchSeconds
+      : kind === 'shelter'
+        ? CONFIG.construction.shelterSeconds
       : kind === 'bunker'
         ? CONFIG.construction.bunkerSeconds
         : kind === 'mortarPit'
@@ -2953,6 +3002,9 @@ export class Simulation {
   }
 
   private constructionOverlap(site: ConstructionSite, kind: ConstructionSite['kind'], pos: Vec2): boolean {
+    if (kind === 'shelter' && (site.kind === 'sandbag' || site.kind === 'trench')) return false;
+    if (site.kind === 'shelter' && (kind === 'sandbag' || kind === 'trench')) return false;
+    if (kind === 'shelter' && site.kind === 'shelter') return dist(site.pos, pos) < CONFIG.shelter.minSpacing;
     if (kind === 'barbedWire' || site.kind === 'barbedWire') {
       const halfLength = kind === 'barbedWire' && site.kind === 'barbedWire' ? CONFIG.barbedWire.halfLength * 2 + 2 : CONFIG.barbedWire.halfLength + 20;
       return Math.abs(site.pos.x - pos.x) < halfLength && Math.abs(site.pos.y - pos.y) < 28;
@@ -2994,6 +3046,7 @@ export class Simulation {
     if (site.kind === 'barbedWire') return CONFIG.costs.barbedWire;
     if (site.kind === 'sandbag') return CONFIG.costs.sandbag;
     if (site.kind === 'trench') return CONFIG.costs.trench;
+    if (site.kind === 'shelter') return CONFIG.costs.shelter;
     if (site.kind === 'bunker') return CONFIG.costs.bunker;
     if (site.kind === 'mortarPit') return CONFIG.costs.mortarPit;
     if (site.kind === 'bridge') return CONFIG.costs.bridge;
@@ -3150,6 +3203,8 @@ export class Simulation {
         s.sandbags.push({ id: site.id, pos: { ...site.pos }, health: CONFIG.fortification.sandbagHealth });
       } else if (site.kind === 'trench') {
         s.trenches.push({ id: site.id, pos: { ...site.pos }, health: CONFIG.fortification.trenchHealth });
+      } else if (site.kind === 'shelter') {
+        s.shelters.push({ id: site.id, pos: { ...site.pos } });
       } else if (site.kind === 'bunker') {
         s.bunkers.push({ id: site.id, pos: { ...site.pos }, health: CONFIG.bunker.health });
       } else if (site.kind === 'mortarPit') {
@@ -3641,7 +3696,7 @@ export class Simulation {
   // -------------------------------------------------------------- placement
 
   /** Shared placement validation for UI previews. */
-  validatePlacement(kind: 'recruit' | 'barbedWire' | 'sandbag' | 'trench' | 'bunker' | 'bridge' | 'mortarPit' | 'mine' | 'artillery' | 'airSupport' | 'flare', pos: Vec2, role?: FriendlyRole, mineKind?: MineKind): { ok: boolean; reason: string } {
+  validatePlacement(kind: 'recruit' | 'barbedWire' | 'sandbag' | 'trench' | 'shelter' | 'bunker' | 'bridge' | 'mortarPit' | 'mine' | 'artillery' | 'airSupport' | 'flare', pos: Vec2, role?: FriendlyRole, mineKind?: MineKind): { ok: boolean; reason: string } {
     const s = this.state;
     if (kind === 'recruit' && role) {
       const cost = recruitRoleCost(role, friendlyRoleCount(s.units, role));
@@ -3674,6 +3729,10 @@ export class Simulation {
     }
     if (kind === 'trench') {
       const reason = this.trenchPlacementError(pos);
+      return reason === null ? { ok: true, reason: '' } : { ok: false, reason };
+    }
+    if (kind === 'shelter') {
+      const reason = this.shelterPlacementError(pos);
       return reason === null ? { ok: true, reason: '' } : { ok: false, reason };
     }
     if (kind === 'bunker') {
@@ -4278,6 +4337,8 @@ export class Simulation {
   private weatherSheltered(unit: Unit): boolean {
     const s = this.state;
     if (unit.buildingPosition || unit.poncho) return true;
+    if (s.shelters.some((shelter) => Math.abs(unit.pos.x - shelter.pos.x) <= CONFIG.shelter.halfLength
+      && Math.abs(unit.pos.y - shelter.pos.y) <= CONFIG.shelter.halfDepth)) return true;
     if (isInTrench(s.trenches, unit.pos, CONFIG)) return true;
     if (s.bunkers.some((bunker) => dist(bunker.pos, unit.pos) <= CONFIG.bunker.occupyRadius)) return true;
     if (s.mortarPits.some((pit) => dist(pit.pos, unit.pos) <= CONFIG.mortarPit.occupyRadius)) return true;

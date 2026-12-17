@@ -283,12 +283,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   // v32 preserves supply stock, weather exposure and poncho state, fortification health, and counter-battery windows.
   // v33 adds service, field appointments, bonds, convalescence and the memorial.
   // v34 adds the per-sector battlefield size; older saves remain small battlefields.
+  // v35 adds weather shelters; older saves load with none built.
   // v29 preserves sapper missions, enemy demolition fuses, and demolished bridges.
   // v28 preserves barbed wire and enemy cutting progress.
   // v27 preserves planted satchel charges and their remaining fuse time.
   // Older vehicles resume with their lights on and old infantry do not gain vehicle lighting.
   // Each older version loads with the features it knew.
-  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34];
+  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35];
   if (typeof obj.schemaVersion !== 'number' || !supportedVersions.includes(obj.schemaVersion)) {
     return { error: `Unsupported save version (found ${String(obj.schemaVersion)}).` };
   }
@@ -971,6 +972,20 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     trenches.push({ id: trench.id as number, pos: { x: pp.x as number, y: pp.y as number }, ...(trench.health === undefined ? {} : { health: trench.health as number }) });
   }
 
+  const sheltersRaw = obj.shelters ?? [];
+  if (!Array.isArray(sheltersRaw) || sheltersRaw.length > 500) return fail('Corrupt shelter list.');
+  const shelters: NonNullable<SimSnapshot['shelters']> = [];
+  for (const raw of sheltersRaw) {
+    if (typeof raw !== 'object' || raw === null) return fail('Corrupt shelter.');
+    const shelter = raw as Record<string, unknown>;
+    if (!boundedNumber(shelter.id, 1, Number.MAX_SAFE_INTEGER)) return fail('Corrupt shelter id.');
+    const pos = shelter.pos;
+    if (typeof pos !== 'object' || pos === null) return fail('Corrupt shelter position.');
+    const p = pos as Record<string, unknown>;
+    if (!boundedNumber(p.x, 0, width) || !boundedNumber(p.y, 0, height)) return fail('Shelter out of bounds.');
+    shelters.push({ id: shelter.id as number, pos: { x: p.x as number, y: p.y as number } });
+  }
+
   const bunkersRaw = obj.bunkers ?? [];
   if (!Array.isArray(bunkersRaw) || bunkersRaw.length > 500) return fail('Corrupt bunker list.');
   const bunkers: NonNullable<SimSnapshot['bunkers']> = [];
@@ -1049,7 +1064,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (!boundedNumber(site.id, 1, Number.MAX_SAFE_INTEGER) || !boundedNumber(site.builderId, 1, Number.MAX_SAFE_INTEGER)) {
       return fail('Corrupt construction site id.');
     }
-    if (site.kind !== 'sandbag' && site.kind !== 'trench' && site.kind !== 'mine' && site.kind !== 'bunker' && site.kind !== 'mortarPit' && site.kind !== 'bridge' && site.kind !== 'barbedWire') return fail('Unknown construction kind.');
+    if (site.kind !== 'sandbag' && site.kind !== 'trench' && site.kind !== 'shelter' && site.kind !== 'mine' && site.kind !== 'bunker' && site.kind !== 'mortarPit' && site.kind !== 'bridge' && site.kind !== 'barbedWire') return fail('Unknown construction kind.');
     if (site.kind === 'mine' && site.mineKind !== undefined && site.mineKind !== 'ap' && site.mineKind !== 'at') return fail('Unknown construction mine type.');
     if (site.bridgeAxis !== undefined && site.bridgeAxis !== 'horizontal' && site.bridgeAxis !== 'vertical') return fail('Corrupt construction bridge axis.');
     if (site.bridgeHalfWidth !== undefined && !boundedNumber(site.bridgeHalfWidth, 5, 100)) return fail('Corrupt construction bridge width.');
@@ -1331,7 +1346,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   }
 
   const snap: SimSnapshot = {
-    schemaVersion: 34,
+    schemaVersion: 35,
     battlefieldSize,
     personnel,
     ...(obj.runMode === 'operation' || obj.runMode === 'campaign' || obj.runMode === 'assault' ? { runMode: obj.runMode } : {}),
@@ -1367,6 +1382,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     demolishedFenceCells: [...demolishedFenceCells],
     sandbags: sandbags as SimSnapshot['sandbags'],
     trenches,
+    shelters,
     bunkers,
     mortarPits,
     barbedWire,

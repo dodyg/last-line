@@ -4,7 +4,7 @@ import { CONFIG } from '../../content/config';
 import { deriveRng, rngRange } from '../../simulation/rng';
 import { WORLD_UNITS_PER_PIXEL } from './coordinates';
 
-export type FieldFortification = 'sandbag' | 'trench' | 'bunker' | 'mortarPit' | 'barbedWire';
+export type FieldFortification = 'sandbag' | 'shelter' | 'trench' | 'bunker' | 'mortarPit' | 'barbedWire';
 type V3 = [number, number, number];
 
 const SOIL = [0x584632, 0x69533b, 0x766044, 0x4c402f];
@@ -106,6 +106,32 @@ export function fieldFortificationGeometry(kind: FieldFortification, seed: numbe
     }
     for (let i = 0; i < 9; i++) bag((i - 4) * .28, .29, -.59 + rand(-.04, .04));
     spoil(0, 0, length / 2 + .2, .85, 34);
+  } else if (kind === 'shelter') {
+    const halfWidth = CONFIG.shelter.halfLength * WORLD_UNITS_PER_PIXEL;
+    const halfDepth = CONFIG.shelter.halfDepth * WORLD_UNITS_PER_PIXEL;
+    // Open-sided timber frame with a patched canvas roof. It reads as weather
+    // cover, not a fighting position: no parapet and no solid walls.
+    for (const side of [-1, 1]) box(0x4b4131, [0, .035, side * halfDepth], [halfWidth * 2, .06, .12], 0, .012);
+    for (const x of [-halfWidth + .16, 0, halfWidth - .16]) {
+      for (const z of [-halfDepth + .16, halfDepth - .16]) {
+        box(pick(WOOD), [x, .78, z], [.085, 1.50, .085], rand(-.025, .025), .012);
+        box(0x544936, [x, 1.48, z], [.14, .055, .14], rand(-.02, .02), .008);
+      }
+    }
+    for (const x of [-halfWidth + .12, -halfWidth / 3, halfWidth / 3, halfWidth - .12]) {
+      box(pick(WOOD), [x, 1.53, 0], [.07, .075, halfDepth * 2 + .18], 0, .009);
+    }
+    for (let i = 0; i < 7; i++) {
+      const z = -halfDepth + (i + .5) * (halfDepth * 2 / 7);
+      box([0x74725a, 0x807c62, 0x666850][i % 3]!, [0, 1.62 + (i % 2) * .012, z],
+        [halfWidth * 2 + .28, .06, halfDepth * 2 / 7 - .025], rand(-.012, .012), .012);
+      box(0x4d4b3b, [0, 1.655, z - halfDepth / 7 + .012], [halfWidth * 2 + .20, .01, .018], 0, .004);
+    }
+    for (const x of [-halfWidth + .18, halfWidth - .18]) {
+      box(pick(WOOD), [x, .78, 0], [.06, 1.48, halfDepth * 2 - .32], rand(-.015, .015), .01);
+    }
+    // A few sandbags hold down the roof edge and hint at a dug-in camp.
+    for (const x of [-halfWidth + .35, halfWidth - .35]) bag(x, .075, halfDepth - .12, rand(-.15, .15));
   } else if (kind === 'bunker') {
     // The openings are real gaps between wall sections, with a dark interior.
     box(0x35352c, [0, .035, 0], [1.60, .06, 1.30], 0, .02);

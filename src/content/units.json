@@ -77,7 +77,7 @@
       "initialAccuracySkill": 0.89,
       "threat": 1.4,
       "grenades": 4,
-      "blurb": "Carries a STEN Submachine Gun for close-range burst fire. Builds sandbags, trenches, bunkers, mortar pits, barbed wire and pontoon bridges, and lays mines."
+      "blurb": "Carries a STEN Submachine Gun for close-range burst fire. Builds sandbags, trenches, weather shelters, bunkers, mortar pits, barbed wire and pontoon bridges, and lays mines."
     },
     "radio_engineer": {
       "label": "Combat Radio Engineer",

@@ -278,7 +278,7 @@ describe('tracer frame animation', () => {
     };
     try {
       renderer.rebuildStatic(sim.state, sim.terrainData());
-      for (const kind of ['recruit', 'barbedWire', 'sandbag', 'trench', 'bunker', 'mortarPit', 'bridge'] as const) {
+      for (const kind of ['recruit', 'barbedWire', 'sandbag', 'shelter', 'trench', 'bunker', 'mortarPit', 'bridge'] as const) {
         renderer.frame(sim.state, 1, { kind, pos, valid: true }, [unit.id], 0);
         const name = kind === 'recruit' ? 'placement-preview' : `${kind === 'barbedWire' ? 'wire' : kind}-placement-preview`;
         check(renderer.scene.getObjectByName(name) as THREE.Mesh, .08);
@@ -498,13 +498,14 @@ describe('tracer frame animation', () => {
   it('rebuilds rough field fortifications without consuming gameplay RNG or retaining old meshes', () => {
     const sim = new Simulation(2026);
     sim.state.sandbags = [{ id: sim.state.nextEntityId++, pos: { x: 380, y: 440 } }];
+    sim.state.shelters = [{ id: sim.state.nextEntityId++, pos: { x: 480, y: 440 } }];
     sim.state.trenches = [{ id: sim.state.nextEntityId++, pos: { x: 560, y: 440 } }];
     sim.state.bunkers = [{ id: sim.state.nextEntityId++, pos: { x: 400, y: 550 } }];
     sim.state.mortarPits = [{ id: sim.state.nextEntityId++, pos: { x: 565, y: 550 } }];
     const before = sim.snapshot(), renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
     try {
       renderer.rebuildStatic(sim.state, sim.terrainData());
-      const meshes = ['sandbag', 'trench', 'bunker', 'mortarPit'].map((kind) => renderer.scene.getObjectByName(`field-${kind}`) as THREE.Mesh);
+      const meshes = ['sandbag', 'shelter', 'trench', 'bunker', 'mortarPit'].map((kind) => renderer.scene.getObjectByName(`field-${kind}`) as THREE.Mesh);
       const positions = meshes.map((mesh) => Array.from(mesh.geometry.getAttribute('position').array));
       const disposed = meshes.map((mesh) => vi.spyOn(mesh.geometry, 'dispose'));
       for (const mesh of meshes) {

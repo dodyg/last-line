@@ -101,6 +101,7 @@ export const CONFIG: GameConfig = {
     sandbag: 3,
     barbedWire: 4,
     trench: 6,
+    shelter: 4,
     bunker: 10,
     mortarPit: 8,
     bridge: 7,
@@ -370,6 +371,7 @@ export const CONFIG: GameConfig = {
     sandbagSeconds: 2.5,
     barbedWireSeconds: 4,
     trenchSeconds: 6,
+    shelterSeconds: 4,
     mineSeconds: 3,
     bunkerSeconds: 12,
     mortarPitSeconds: 9,
@@ -385,6 +387,12 @@ export const CONFIG: GameConfig = {
     artillerySuppressionMult: 0.5,
     /** Reduces the normal 16-second interval to 11.2 seconds while occupied. */
     reloadTimeMult: 0.7,
+  },
+  shelter: {
+    halfLength: 44,
+    halfDepth: 28,
+    /** Larger than the 88-by-56 footprint diagonal, so shelters cannot overlap. */
+    minSpacing: 108,
   },
   /**
    * Hand grenades, carried by riflemen and combat engineers. They are the only

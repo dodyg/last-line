@@ -10,7 +10,7 @@ The recruitment roster contains seventeen friendly roles. Thirteen enemy archety
 | Supply Officer | 6 | M1 Garand and a finite stock of field supply crates. Refills grenades, bazooka rockets, mortar bombs, rifle grenades and flamethrower fuel, and distributes comfort items during lulls. |
 | Anti-Tank | 8 | M1A1 Bazooka with four rockets plus an M1 Garand. Automatically saves rockets for vehicles and uses the Garand against infantry. A Supply Officer refill restores rockets. |
 | Sniper | 10 | M1903A4 Springfield sniper rifle. Long-range and precise against infantry; more accurate by day and less accurate at night unless the target is illuminated. Prefers Observation Post contacts when acquiring targets. |
-| Engineer | 6 | STEN submachine gun. Builds sandbags, trenches, bunkers, mortar pits, barbed wire and pontoon bridges; lays AP and AT mines and plants satchel charges; repairs nearby buildings and fortifications. |
+| Engineer | 6 | STEN submachine gun. Builds sandbags, trenches, weather shelters, bunkers, mortar pits, barbed wire and pontoon bridges; lays AP and AT mines and plants satchel charges; repairs nearby buildings and fortifications. |
 | Radio Engineer | 6 | STEN submachine gun and field radio. The only role that can call artillery strikes and air support, and must be alive and unpinned. |
 | Officer | 10 | M1 Garand. Improves morale and suppression recovery for nearby soldiers within 140 pixels and can use Rally. |
 | Mortarman | 10 | M2 60 mm mortar with six bombs and an M1 Garand when empty. Fires every 16 seconds while stationary; a mortar pit improves protection and reload time. Automatic fire avoids targets with friendlies in the blast area. |

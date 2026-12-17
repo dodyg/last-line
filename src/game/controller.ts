@@ -61,6 +61,7 @@ export type UIMode =
   | { kind: 'recruit'; role: FriendlyRole; build?: RecruitBuild }
   | { kind: 'barbedWire' }
   | { kind: 'sandbag' }
+  | { kind: 'shelter' }
   | { kind: 'trench' }
   | { kind: 'bunker' }
   | { kind: 'mortarPit' }
@@ -241,6 +242,7 @@ export class GameController {
       strikes: [],
       sandbags: [],
       trenches: [],
+      shelters: [],
       bunkers: [],
       mortarPits: [],
       barbedWire: [],
@@ -1240,11 +1242,11 @@ export class GameController {
           this.saveRun();
           break;
         case 'constructionCompleted':
-          this.hud.notice(`${ev.kind === 'barbedWire' ? 'Barbed wire' : ev.kind === 'sandbag' ? 'Sandbags' : ev.kind === 'trench' ? 'Trench' : ev.kind === 'bunker' ? 'Bunker' : ev.kind === 'mortarPit' ? 'Mortar pit' : ev.kind === 'bridge' ? 'Bridge' : 'Mine'} finished ${ev.kind === 'mine' ? 'laying' : 'construction'}.`, 'good');
+          this.hud.notice(`${ev.kind === 'barbedWire' ? 'Barbed wire' : ev.kind === 'sandbag' ? 'Sandbags' : ev.kind === 'shelter' ? 'Shelter' : ev.kind === 'trench' ? 'Trench' : ev.kind === 'bunker' ? 'Bunker' : ev.kind === 'mortarPit' ? 'Mortar pit' : ev.kind === 'bridge' ? 'Bridge' : 'Mine'} finished ${ev.kind === 'mine' ? 'laying' : 'construction'}.`, 'good');
           this.audio.play('ui');
           break;
         case 'constructionAbandoned': {
-          const label = ev.kind === 'barbedWire' ? 'Barbed wire' : ev.kind === 'sandbag' ? 'Sandbags' : ev.kind === 'trench' ? 'Trench' : ev.kind === 'bunker' ? 'Bunker' : ev.kind === 'mortarPit' ? 'Mortar pit' : ev.kind === 'bridge' ? 'Bridge' : 'Mine';
+          const label = ev.kind === 'barbedWire' ? 'Barbed wire' : ev.kind === 'sandbag' ? 'Sandbags' : ev.kind === 'shelter' ? 'Shelter' : ev.kind === 'trench' ? 'Trench' : ev.kind === 'bunker' ? 'Bunker' : ev.kind === 'mortarPit' ? 'Mortar pit' : ev.kind === 'bridge' ? 'Bridge' : 'Mine';
           this.hud.notice(
             `${label} abandoned - no engineer left to finish it.${ev.refund > 0 ? ` +${ev.refund} points back.` : ''}`,
             'warn',
@@ -1833,6 +1835,17 @@ export class GameController {
       }
       return;
     }
+    if (this.mode.kind === 'shelter') {
+      const result = sim.command({ type: 'shelter', pos });
+      if (result.ok) {
+        this.hud.notice(`Engineer started shelter construction (${CONFIG.construction.shelterSeconds}s). Protects infantry from weather; can be combined with sandbags or trenches. Stay within ${CONFIG.construction.engineerRange}px.`, 'info');
+        this.saveRun();
+        this.cancelMode();
+      } else if (result.reason) {
+        this.hud.notice(result.reason, 'error');
+      }
+      return;
+    }
     if (this.mode.kind === 'trench') {
       const result = sim.command({ type: 'trench', pos });
       if (result.ok) {
@@ -2048,7 +2061,7 @@ export class GameController {
           : Math.hypot(worldX - site.pos.x, worldY - site.pos.y) <= 22;
       if (nearSite) {
         const progress = Math.round((1 - site.ticksRemaining / site.totalTicks) * 100);
-        const label = site.kind === 'barbedWire' ? 'Barbed wire under construction' : site.kind === 'trench' ? 'Trench under construction' : site.kind === 'mine' ? 'Mine being laid' : site.kind === 'bunker' ? 'Bunker under construction' : site.kind === 'mortarPit' ? 'Mortar pit under construction' : site.kind === 'bridge' ? 'Bridge under construction' : 'Sandbags under construction';
+        const label = site.kind === 'barbedWire' ? 'Barbed wire under construction' : site.kind === 'shelter' ? 'Shelter under construction' : site.kind === 'trench' ? 'Trench under construction' : site.kind === 'mine' ? 'Mine being laid' : site.kind === 'bunker' ? 'Bunker under construction' : site.kind === 'mortarPit' ? 'Mortar pit under construction' : site.kind === 'bridge' ? 'Bridge under construction' : 'Sandbags under construction';
         this.hud.showTerrainTooltip({ title: label, detail: `${progress}% complete. The Combat Support Engineer must stay nearby.` }, worldX, worldY);
         return;
       }
@@ -2062,6 +2075,12 @@ export class GameController {
     for (const laid of state.mines) {
       if (Math.hypot(worldX - laid.pos.x, worldY - laid.pos.y) <= 14) {
         this.hud.showTerrainTooltip({ title: 'Mine', detail: 'Armed and waiting. The first Axis soldier to step on it sets it off; it does not block movement or sight.' }, worldX, worldY);
+        return;
+      }
+    }
+    for (const shelter of state.shelters) {
+      if (Math.abs(worldX - shelter.pos.x) <= CONFIG.shelter.halfLength + 4 && Math.abs(worldY - shelter.pos.y) <= CONFIG.shelter.halfDepth + 4) {
+        this.hud.showTerrainTooltip({ title: 'Shelter', detail: 'Protects nearby infantry from rain, snow, fog and weather exposure. It gives no cover from fire; combine it with sandbags or a trench for fighting cover.' }, worldX, worldY);
         return;
       }
     }
@@ -2245,6 +2264,11 @@ export class GameController {
       const check = sim.validatePlacement('sandbag', pos);
       const engineer = sim.nearestAvailableEngineer(pos);
       return { kind: 'sandbag', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
+    }
+    if (this.mode.kind === 'shelter') {
+      const check = sim.validatePlacement('shelter', pos);
+      const engineer = sim.nearestAvailableEngineer(pos);
+      return { kind: 'shelter', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
     }
     if (this.mode.kind === 'trench') {
       const check = sim.validatePlacement('trench', pos);

@@ -66,7 +66,7 @@ interface TestApi {
   /** Order a mine laid, without going through a HUD placement mode. */
   orderMine(kind: 'ap' | 'at', x: number, y: number): boolean;
   /** Why a placement would be refused: empty string when it is allowed. */
-  placementError(kind: 'recruit' | 'sandbag' | 'trench' | 'mine' | 'artillery', x: number, y: number, mineKind?: 'ap' | 'at'): string;
+  placementError(kind: 'recruit' | 'sandbag' | 'shelter' | 'trench' | 'mine' | 'artillery', x: number, y: number, mineKind?: 'ap' | 'at'): string;
   /** Teleport the living squad onto the northern exit band, ready to cross. */
   rallyAtNorthEdge(): void;
   /** What the ground under a soldier costs it, or null when there is no such unit. */
@@ -585,6 +585,51 @@ test.describe('Last Line smoke', () => {
     await call<void>(page, 'step', 1); expect((await getState(page))!.barbedWire).toHaveLength(1);
     await expect(page.locator('#notices')).toContainText('Barbed wire breached');
     await page.screenshot({ path: testInfo.outputPath('wire-breached.png') });
+    expect(errors).toEqual([]);
+  });
+
+  test('engineer builds a shelter over sandbags and combines weather protection with cover', async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message));
+    await startRun(page, 2026); await call<void>(page, 'pause');
+    const staged = (await getState(page))!, engineer = staged.units[0]!;
+    staged.units = [engineer]; engineer.role = 'engineer'; engineer.pos = { x: 492, y: 612 };
+    engineer.prevPos = { ...engineer.pos }; engineer.path = []; engineer.moveGoal = null;
+    engineer.pinned = false; engineer.suppression = 0; engineer.reloadTimer = 100_000;
+    staged.points = 100; staged.terrainLayoutVersion = 2; staged.terrainHasBuildings = false; staged.buildings = [];
+    staged.weather = 'clear'; staged.weatherChangeTick = 100_000; staged.scheduler.prepTicksLeft = 100_000;
+    await page.evaluate((snapshot) => localStorage.setItem('lastline/save/v1', JSON.stringify(snapshot)), staged);
+    await page.reload(); await page.locator('#btn-continue').click(); await page.locator('#btn-resume').click();
+    await call<void>(page, 'step', 0); await page.locator('#tab-support').click();
+    const pos = { x: 492, y: 564 };
+    expect(await call<string>(page, 'placementError', 'sandbag', pos.x, pos.y)).toBe('');
+    await page.locator('#btn-sandbag').click();
+    const target = await gamePoint(page, pos.x, pos.y);
+    await page.mouse.move(target.x, target.y); await call<void>(page, 'step', 0);
+    await page.mouse.click(target.x, target.y);
+    await call<void>(page, 'step', Math.ceil((CONFIG.construction.sandbagSeconds + 1) * CONFIG.tickRate));
+    let state = (await getState(page))!;
+    expect(state.sandbags).toHaveLength(1);
+
+    await page.locator('#tab-support').click();
+    const button = page.locator('#btn-shelter');
+    await expect(button).toBeEnabled(); await expect(button).toContainText('4');
+    expect(await call<string>(page, 'placementError', 'shelter', pos.x, pos.y)).toBe('');
+    await button.click(); expect(await call<string>(page, 'mode')).toBe('shelter');
+    await page.mouse.move(target.x, target.y); await call<void>(page, 'step', 0);
+    await page.screenshot({ path: testInfo.outputPath('shelter-placement-preview.png') });
+    await page.mouse.click(target.x, target.y);
+    await call<void>(page, 'step', Math.ceil((CONFIG.construction.shelterSeconds + 1) * CONFIG.tickRate));
+    state = (await getState(page))!;
+    expect(state.shelters).toHaveLength(1);
+    expect(state.shelters![0]!.pos.x).toBeCloseTo(pos.x, 2);
+    expect(state.shelters![0]!.pos.y).toBeCloseTo(pos.y, 2);
+    expect(state.sandbags).toHaveLength(1);
+    expect(state.points).toBe(100 - CONFIG.costs.sandbag - CONFIG.costs.shelter);
+    await page.screenshot({ path: testInfo.outputPath('shelter-sandbag.png') });
+    await call<void>(page, 'save'); await page.reload();
+    await page.locator('#btn-continue').click(); await page.locator('#btn-resume').click();
+    expect((await getState(page))!.shelters).toHaveLength(1);
     expect(errors).toEqual([]);
   });
 

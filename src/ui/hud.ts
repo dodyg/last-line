@@ -111,6 +111,8 @@ export interface HudCallbacks {
 
   onSandbag(): void;
 
+  onShelter(): void;
+
   onTrench(): void;
 
   onBunker(): void;
@@ -236,6 +238,8 @@ interface Elements {
   btnBarbedWire: HTMLButtonElement;
 
   btnSandbag: HTMLButtonElement;
+
+  btnShelter: HTMLButtonElement;
 
   btnTrench: HTMLButtonElement;
 
@@ -621,6 +625,8 @@ export class Hud {
 
       btnSandbag: required('btn-sandbag'),
 
+      btnShelter: required('btn-shelter'),
+
       btnTrench: required('btn-trench'),
 
       btnBunker: required('btn-bunker'),
@@ -835,6 +841,8 @@ export class Hud {
 
     this.el.btnSandbag.addEventListener('click', () => this.cb.onSandbag());
 
+    this.el.btnShelter.addEventListener('click', () => this.cb.onShelter());
+
     this.el.btnTrench.addEventListener('click', () => this.cb.onTrench());
 
     this.el.btnBunker.addEventListener('click', () => this.cb.onBunker());
@@ -1034,6 +1042,18 @@ export class Hud {
         price: CONFIG.costs.sandbag,
 
         title: `${engineer} Costs ${CONFIG.costs.sandbag} points and takes ${CONFIG.construction.sandbagSeconds} seconds to build.`,
+
+      },
+
+      {
+
+        btn: this.el.btnShelter,
+
+        name: 'Shelter',
+
+        price: CONFIG.costs.shelter,
+
+        title: `${engineer} Costs ${CONFIG.costs.shelter} points and takes ${CONFIG.construction.shelterSeconds} seconds to build. Protects nearby infantry from rain, snow, fog and weather exposure, but gives no cover from fire. Can be combined with sandbags or trenches.`,
 
       },
 
@@ -1431,6 +1451,8 @@ export class Hud {
 
     this.el.btnSandbag.classList.toggle('active', mode.kind === 'sandbag');
 
+    this.el.btnShelter.classList.toggle('active', mode.kind === 'shelter');
+
     this.el.btnTrench.classList.toggle('active', mode.kind === 'trench');
 
     this.el.btnBunker.classList.toggle('active', mode.kind === 'bunker');
@@ -1479,6 +1501,8 @@ export class Hud {
       barbedWire: `Place a ${CONFIG.barbedWire.halfLength * 2}px east–west wire segment on dry ground within ${CONFIG.construction.engineerRange}px of an available engineer (${CONFIG.construction.barbedWireSeconds}s). Slows all infantry; leave gaps for lanes. Enemy engineers cut breaches. Esc or right-click cancels.`,
 
       sandbag: `Place within ${CONFIG.construction.engineerRange}px of an available engineer. Build time: ${CONFIG.construction.sandbagSeconds}s; the engineer must stay nearby. Esc or right-click cancels.`,
+
+      shelter: `Place within ${CONFIG.construction.engineerRange}px of an available engineer. Build time: ${CONFIG.construction.shelterSeconds}s; the engineer must stay nearby. Protects nearby infantry from rain, snow, fog and weather exposure, but gives no cover from fire. Can be combined with sandbags or trenches. Esc or right-click cancels.`,
 
       trench: `Place within ${CONFIG.construction.engineerRange}px of an available engineer. Build time: ${CONFIG.construction.trenchSeconds}s; the engineer must stay nearby. Occupants take 55% less artillery damage and 50% less artillery suppression. Machine gunners fight best from a trench with their M1918A2 BAR.`,
 
@@ -1658,6 +1682,8 @@ export class Hud {
 
     this.el.btnSandbag.disabled = !hasEngineer || state.points < CONFIG.costs.sandbag;
 
+    this.el.btnShelter.disabled = !hasEngineer || (state.points < CONFIG.costs.shelter && mode.kind !== 'shelter');
+
     this.el.btnTrench.disabled = !hasEngineer || (state.points < CONFIG.costs.trench && mode.kind !== 'trench');
 
     this.el.btnBunker.disabled = !hasEngineer || (state.points < CONFIG.costs.bunker && mode.kind !== 'bunker');
@@ -1684,7 +1710,7 @@ export class Hud {
 
         const working = builder !== undefined && Math.hypot(builder.pos.x - site.pos.x, builder.pos.y - site.pos.y) <= CONFIG.construction.engineerRange;
 
-        const label = site.kind === 'barbedWire' ? 'Barbed wire' : site.kind === 'sandbag' ? 'Sandbag' : site.kind === 'trench' ? 'Trench' : site.kind === 'bunker' ? 'Bunker' : site.kind === 'mortarPit' ? 'Mortar pit' : site.kind === 'bridge' ? 'Bridge' : 'Mine';
+        const label = site.kind === 'barbedWire' ? 'Barbed wire' : site.kind === 'sandbag' ? 'Sandbag' : site.kind === 'shelter' ? 'Shelter' : site.kind === 'trench' ? 'Trench' : site.kind === 'bunker' ? 'Bunker' : site.kind === 'mortarPit' ? 'Mortar pit' : site.kind === 'bridge' ? 'Bridge' : 'Mine';
 
         const remaining = `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s`;
 
@@ -1780,7 +1806,7 @@ export class Hud {
     this.el.btnFoodSupplies.disabled = !hasRadioEngineer || state.foodSupplyCooldown > 0 || this.foodSuppliesPending;
     for (const [button, cost] of [
       [this.el.btnBarbedWire, CONFIG.costs.barbedWire], [this.el.btnSandbag, CONFIG.costs.sandbag],
-      [this.el.btnTrench, CONFIG.costs.trench], [this.el.btnBunker, CONFIG.costs.bunker],
+      [this.el.btnShelter, CONFIG.costs.shelter], [this.el.btnTrench, CONFIG.costs.trench], [this.el.btnBunker, CONFIG.costs.bunker],
       [this.el.btnMortarPit, CONFIG.costs.mortarPit], [this.el.btnBridge, CONFIG.costs.bridge],
       [this.el.btnMineAp, CONFIG.mineKinds.ap.cost], [this.el.btnMineAt, CONFIG.mineKinds.at.cost],
     ] as const) this.availability(button, !hasEngineer ? 'Recruit an unpinned Combat Support Engineer.' : `Requires ${cost} tactical points.`);

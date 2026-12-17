@@ -1013,6 +1013,7 @@ export class BattleRenderer3D implements RendererPort {
       mesh.castShadow = true; mesh.receiveShadow = true; this.structureGroup.add(mesh);
     };
     for (const b of state.sandbags) build('sandbag', b.id, b.pos);
+    for (const shelter of state.shelters) build('shelter', shelter.id, shelter.pos);
     for (const t of state.trenches) build('trench', t.id, t.pos);
     for (const b of state.bunkers) build('bunker', b.id, b.pos);
     for (const pit of state.mortarPits) build('mortarPit', pit.id, pit.pos);
@@ -2412,9 +2413,9 @@ export class BattleRenderer3D implements RendererPort {
           const range = new THREE.Mesh(drapedRingGeometry(state.terrain, target, radius * WORLD_UNITS_PER_PIXEL - .04, radius * WORLD_UNITS_PER_PIXEL), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .85, side: THREE.DoubleSide, depthWrite: false, depthTest: false }));
           range.name = 'support-radius-preview'; range.renderOrder = 99; this.overlayGroup.add(range);
         }
-        if (['sandbag', 'trench', 'bunker', 'mortarPit', 'bridge'].includes(preview.kind)) {
-          const width = preview.kind === 'trench' ? CONFIG.trench.halfLength * 2 : preview.kind === 'bridge' ? (preview.bridgeHalfWidth ?? 12) * 2 : 32;
-          const depth = preview.kind === 'bridge' ? (preview.bridgeHalfLength ?? 24) * 2 : preview.kind === 'trench' ? 24 : 20;
+        if (['sandbag', 'shelter', 'trench', 'bunker', 'mortarPit', 'bridge'].includes(preview.kind)) {
+          const width = preview.kind === 'trench' ? CONFIG.trench.halfLength * 2 : preview.kind === 'shelter' ? CONFIG.shelter.halfLength * 2 : preview.kind === 'bridge' ? (preview.bridgeHalfWidth ?? 12) * 2 : 32;
+          const depth = preview.kind === 'bridge' ? (preview.bridgeHalfLength ?? 24) * 2 : preview.kind === 'shelter' ? CONFIG.shelter.halfDepth * 2 : preview.kind === 'trench' ? 24 : 20;
           const horizontal = preview.kind === 'bridge' && preview.bridgeAxis === 'horizontal';
           const footprintWidth = horizontal ? depth : width, footprintDepth = horizontal ? width : depth;
           ghost.geometry.dispose();

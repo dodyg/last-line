@@ -315,7 +315,7 @@ export class RadioDirector {
       } else if (event.type === 'artilleryImpact') {
         candidates.push({ team: 'enemy', cue: 'artillery', priority: 3, pos: event.pos, text: `Granateneinschlag! Deckung! ${directionCallout(event.pos, 'enemy', field)}` });
       } else if (event.type === 'constructionCompleted') {
-        candidates.push({ team: 'friendly', role: 'engineer', cue: 'construction', priority: 2, pos: event.pos, text: `${event.kind === 'barbedWire' ? 'Barbed wire' : event.kind === 'sandbag' ? 'Sandbags' : event.kind === 'mine' ? 'Mine' : event.kind === 'mortarPit' ? 'Mortar pit' : event.kind === 'bridge' ? 'Bridge' : event.kind === 'bunker' ? 'Bunker' : 'Trench'} ready.` });
+        candidates.push({ team: 'friendly', role: 'engineer', cue: 'construction', priority: 2, pos: event.pos, text: `${event.kind === 'barbedWire' ? 'Barbed wire' : event.kind === 'sandbag' ? 'Sandbags' : event.kind === 'shelter' ? 'Shelter' : event.kind === 'mine' ? 'Mine' : event.kind === 'mortarPit' ? 'Mortar pit' : event.kind === 'bridge' ? 'Bridge' : event.kind === 'bunker' ? 'Bunker' : 'Trench'} ready.` });
       } else if (event.type === 'weaponUpgraded') {
         // The soldier is head-down on his own weapon, so he is the one who says so.
         candidates.push({ team: 'friendly', cue: 'construction', priority: 1, speakerId: event.unitId, text: 'Working on my weapon. Cover me.' });

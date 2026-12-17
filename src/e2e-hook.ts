@@ -77,7 +77,7 @@ interface E2EApi {
   /** Order a mine laid, without going through a HUD placement mode. */
   orderMine(kind: 'ap' | 'at', x: number, y: number): boolean;
   /** Why a placement would be refused: empty string when it is allowed. */
-  placementError(kind: 'recruit' | 'barbedWire' | 'sandbag' | 'trench' | 'bunker' | 'bridge' | 'mortarPit' | 'mine' | 'artillery' | 'airSupport', x: number, y: number, mineKind?: 'ap' | 'at'): string;
+  placementError(kind: 'recruit' | 'barbedWire' | 'sandbag' | 'shelter' | 'trench' | 'bunker' | 'bridge' | 'mortarPit' | 'mine' | 'artillery' | 'airSupport', x: number, y: number, mineKind?: 'ap' | 'at'): string;
   /** Provisional stress scenario: 14 friendlies, 80 enemies, massed artillery in flight. */
   stressSetup(): void;
   /** Fixed initial workloads used by the repeatable browser benchmarks. */

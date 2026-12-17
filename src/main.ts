@@ -44,6 +44,7 @@ const hud = new Hud({
   onRecruitSelect: (role) => controller.beginRecruitment(role),
   onBarbedWire: () => controller.setMode({ kind: 'barbedWire' }),
   onSandbag: () => controller.setMode({ kind: 'sandbag' }),
+  onShelter: () => controller.setMode({ kind: 'shelter' }),
   onTrench: () => controller.setMode({ kind: 'trench' }),
   onBunker: () => controller.setMode({ kind: 'bunker' }),
   onMortarPit: () => controller.setMode({ kind: 'mortarPit' }),
