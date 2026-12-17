@@ -55,7 +55,7 @@ Soldiers who finish 3 waves within 128 pixels of each other form a lasting bond.
 
 Soldiers consider nearby foliage, trenches, bunkers, stone fences and sandbags. They stay put if already protected. Fatigue limits how far they move, shaken soldiers avoid moving closer to a contact, and veterans give stronger protection more weight. Cover moves use a clear direct path and yield to player routes, patrols, ambushes, construction and specialist duties. Vehicles and deployed crews do not seek cover.
 
-**Wave plans** appear beside the wave name. The forecast assumes you wait out preparation. Calling early can change a night raid into a daylight attack. Once the wave starts, the plan and squad assignments persist across saves.
+**Wave plans** appear beside the wave name. The forecast assumes you wait out preparation. Calling early can change a night raid into a daylight attack. Weather also shapes the plan: heavy rain, fog, or snow turns a combined assault into infiltration along the edges, while clear visibility turns infiltration back into a combined assault. A mid-wave weather change updates the active plan and remaining spawn order. Once the wave starts, the plan and squad assignments persist across saves.
 
 | Plan | What to watch for |
 | --- | --- |

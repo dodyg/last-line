@@ -1,6 +1,6 @@
 import { landscapeAt, sightFactor, vegetationAt, vegetationLine } from './landscape-cover';
 import { waveStyle, waveCheckpoint, arrivalScale, lanePreference } from './wave-style';
-import { flankMember, forecastPlan, planEntry, planQueue, planSpacing, squadMate } from './wave-plan';
+import { flankMember, forecastPlan, planEntry, planQueue, planSpacing, squadMate, weatherAdjustedPlan, type WavePlan } from './wave-plan';
 import { pointSegmentDistance } from './combat';
 import { steady, updatePsychology } from './psychology';
 import { FieldOrders, layout, type Formation } from './tactics';
@@ -630,7 +630,44 @@ export class Simulation {
     if (s.ticks < s.weatherChangeTick) return;
     s.weather = nextSeasonalWeather(s.season ?? seasonForSeed(s.seed), s.weather);
     s.weatherChangeTick = s.ticks + sec(CONFIG.weatherChangeSeconds);
+    const before = s.scheduler.plan;
+    const adapted = before === undefined ? undefined : weatherAdjustedPlan(before, s.weather);
+    if (before !== undefined && adapted !== undefined && adapted !== before) {
+      s.scheduler.plan = adapted;
+      if (s.scheduler.spawnQueue.length > 0) s.scheduler.spawnQueue = planQueue(s.scheduler.spawnQueue, adapted);
+      this.adaptEnemyApproachToPlan(adapted);
+      this.emit({ type: 'weatherChanged', weather: s.weather });
+      this.emit({ type: 'wavePlanAdapted', from: before, to: adapted, weather: s.weather });
+      return;
+    }
     this.emit({ type: 'weatherChanged', weather: s.weather });
+  }
+
+  /** Redirect deployed attackers when a weather change swaps combined and infiltration. */
+  private adaptEnemyApproachToPlan(plan: WavePlan): void {
+    const s = this.state;
+    const width = this.map.width;
+    const center = width / 2;
+    const band = Math.min(120, width * 0.12);
+    for (const unit of s.units) {
+      if (unit.team !== 'enemy' || unit.dead || unit.health <= 0 || unit.crossed || unit.pinned) continue;
+      if (plan === 'infiltration') {
+        const lane = unit.waveSlot !== undefined
+          ? planEntry(s, unit.waveSlot, unit.pos.x)
+          : unit.pos.x < center ? width * 0.16 : width * 0.84;
+        unit.laneX = Math.max(24, Math.min(width - 24, lane));
+      } else if (plan === 'combined') {
+        const slot = unit.waveSlot ?? unit.id;
+        const group = (Math.floor(slot / 3) % 3) - 1;
+        const offset = ((slot % 3) - 1) * 26;
+        unit.laneX = Math.max(24, Math.min(width - 24, center + group * band + offset));
+      }
+      // Force the next movement decision to use the newly adapted lane.
+      unit.path = [];
+      unit.moveGoal = null;
+      delete unit.flankUntilTick;
+      unit.nextTacticTick = 0;
+    }
   }
 
   /** Weather and darkness both shorten the range at which either army can engage. */

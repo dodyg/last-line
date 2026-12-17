@@ -927,6 +927,7 @@ export type SimEvent =
   | { type: 'mortarFired'; unitId: number; from: Vec2; pos: Vec2; landTick: number; radius: number }
   | { type: 'flareOrdered'; pos: Vec2; landTick: number }
   | { type: 'weatherChanged'; weather: WeatherKind }
+  | { type: 'wavePlanAdapted'; from: import('./wave-plan').WavePlan; to: import('./wave-plan').WavePlan; weather: WeatherKind }
   | { type: 'dayNightStarted' }
   | { type: 'dayNightChanged'; night: boolean; phase: 'day' | 'dusk' | 'night' | 'dawn' }
   | { type: 'artilleryImpact'; pos: Vec2; radius: number; delivery?: 'artillery' | 'airSupport' }

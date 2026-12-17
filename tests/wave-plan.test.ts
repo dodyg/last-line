@@ -2,7 +2,8 @@ import { expect, it } from 'vitest';
 import { CONFIG } from '../src/content/config';
 import { validateSnapshot } from '../src/persistence';
 import { Simulation } from '../src/simulation/simulation';
-import { forecastPlan, planEntry, planIntel, planQueue, plans, planSpacing, squadMate } from '../src/simulation/wave-plan';
+import { flankMember, forecastPlan, planEntry, planIntel, planQueue, plans, planSpacing, squadMate, weatherAdjustedPlan } from '../src/simulation/wave-plan';
+import type { Unit } from '../src/simulation/types';
 import { buildSpawnQueue } from '../src/simulation/waves';
 
 function launch(wave: number) {
@@ -35,6 +36,124 @@ it('forecasts all seven plans without drawing random numbers, including shorter 
   s.scheduler.waveIndex = 2;
   expect(forecastPlan(s, night)).toBe('final');
   expect(s.rng.s).toBe(before);
+});
+
+it('adapts combined and infiltration plans to visibility without drawing random numbers', () => {
+  const s = new Simulation(7).state;
+  s.weather = 'clear';
+  s.scheduler.waveIndex = 2;
+  const before = s.rng.s;
+  expect(forecastPlan(s)).toBe('combined');
+  s.weather = 'heavyFog';
+  expect(forecastPlan(s)).toBe('infiltration');
+  s.scheduler.waveIndex = 3;
+  expect(forecastPlan(s)).toBe('infiltration');
+  s.weather = 'clear';
+  expect(forecastPlan(s)).toBe('combined');
+  expect(weatherAdjustedPlan('infiltration', 'rain')).toBe('infiltration');
+  expect(weatherAdjustedPlan('combined', 'rain')).toBe('combined');
+  expect(s.rng.s).toBe(before);
+});
+
+it('forecasts the weather expected at the scheduled launch', () => {
+  const s = new Simulation(7).state;
+  s.season = 'summer';
+  s.weather = 'rain';
+  s.scheduler.waveIndex = 2;
+  s.weatherChangeTick = s.ticks + 1;
+  s.scheduler.prepTicksLeft = 1;
+  expect(forecastPlan(s, s.ticks)).toBe('combined');
+  expect(forecastPlan(s)).toBe('infiltration');
+});
+
+it('gives combined assault and infiltration different squad and flanking behavior', () => {
+  const sched = new Simulation(7).state.scheduler;
+  sched.planSize = 6;
+  const first = { waveSlot: 0 } as Unit;
+  const flanker = { waveSlot: 1 } as Unit;
+  const third = { waveSlot: 2 } as Unit;
+  sched.plan = 'combined';
+  expect(flankMember(sched, flanker)).toBe(false);
+  expect(squadMate(sched, first, third)).toBe(true);
+  sched.plan = 'infiltration';
+  expect(flankMember(sched, flanker)).toBe(true);
+  expect(squadMate(sched, first, third)).toBe(false);
+});
+
+it('redirects deployed attackers and unlocks flanking when fog replaces clear weather', () => {
+  const sim = new Simulation(7);
+  const s = sim.state;
+  s.season = 'autumn';
+  s.weather = 'lightFog';
+  s.weatherChangeTick = 100_000;
+  s.scheduler.waveIndex = 2;
+  expect(sim.command({ type: 'callWave' }).ok).toBe(true);
+  expect(s.scheduler.plan).toBe('combined');
+  s.scheduler.phase = 'active';
+  s.scheduler.spawnQueue = [];
+  sim.spawnEnemy('rifle', { x: 480, y: 300 }, 0);
+  sim.spawnEnemy('rifle', { x: 500, y: 340 }, 1);
+  const [first, second] = s.units.filter((unit) => unit.team === 'enemy');
+  first!.laneX = 480; second!.laneX = 500;
+  second!.flankUntilTick = s.ticks + 50;
+  s.units = [first!, second!];
+  s.weatherChangeTick = s.ticks + 1;
+  const events = sim.step();
+  expect(s.weather).toBe('fog');
+  expect(s.scheduler.plan).toBe('infiltration');
+  expect(Math.abs(first!.laneX - s.terrain.cols * s.terrain.cell / 2)).toBeGreaterThan(250);
+  expect(Math.abs(second!.laneX - s.terrain.cols * s.terrain.cell / 2)).toBeGreaterThan(250);
+  expect(second!.flankUntilTick).toBeUndefined();
+  expect(flankMember(s.scheduler, second!)).toBe(true);
+  expect(events).toContainEqual(expect.objectContaining({ type: 'wavePlanAdapted', from: 'combined', to: 'infiltration', weather: 'fog' }));
+});
+
+it('concentrates deployed infiltrators and cancels flank orders when clear weather returns', () => {
+  const sim = new Simulation(7);
+  const s = sim.state;
+  s.season = 'summer';
+  s.weather = 'heavyFog';
+  s.weatherChangeTick = 100_000;
+  s.scheduler.waveIndex = 3;
+  expect(sim.command({ type: 'callWave' }).ok).toBe(true);
+  expect(s.scheduler.plan).toBe('infiltration');
+  s.scheduler.phase = 'active';
+  s.scheduler.spawnQueue = [];
+  sim.spawnEnemy('rifle', { x: 100, y: 300 }, 0);
+  sim.spawnEnemy('rifle', { x: 140, y: 340 }, 1);
+  const [first, second] = s.units.filter((unit) => unit.team === 'enemy');
+  first!.laneX = 100; second!.laneX = 140;
+  second!.flankUntilTick = s.ticks + 50;
+  s.units = [first!, second!];
+  s.weatherChangeTick = s.ticks + 1;
+  const events = sim.step();
+  expect(s.weather).toBe('clear');
+  expect(s.scheduler.plan).toBe('combined');
+  expect(first!.laneX).toBeGreaterThan(300);
+  expect(second!.laneX).toBeGreaterThan(300);
+  expect(second!.flankUntilTick).toBeUndefined();
+  expect(flankMember(s.scheduler, second!)).toBe(false);
+  expect(events).toContainEqual(expect.objectContaining({ type: 'wavePlanAdapted', from: 'infiltration', to: 'combined', weather: 'clear' }));
+});
+
+it('adapts an active wave plan and remaining spawn order when the weather changes', () => {
+  const sim = new Simulation(7);
+  const s = sim.state;
+  s.season = 'summer';
+  s.weather = 'heavyFog';
+  s.weatherChangeTick = 100_000;
+  s.scheduler.waveIndex = 2;
+  expect(sim.command({ type: 'callWave' }).ok).toBe(true);
+  const sched = s.scheduler;
+  expect(sched.plan).toBe('infiltration');
+  const remaining = [...sched.spawnQueue].sort();
+  sched.spawnTimer = 100_000;
+  s.weatherChangeTick = s.ticks + 1;
+  const events = sim.step();
+  expect(s.weather).toBe('clear');
+  expect(sched.plan).toBe('combined');
+  expect([...sched.spawnQueue].sort()).toEqual(remaining);
+  expect(events).toContainEqual(expect.objectContaining({ type: 'wavePlanAdapted', from: 'infiltration', to: 'combined', weather: 'clear' }));
 });
 
 it('locks the plan at actual launch even when an early call skips dusk', () => {

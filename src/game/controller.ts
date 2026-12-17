@@ -17,6 +17,7 @@ import { Simulation, waveTelegraph, wonByCampaign } from '../simulation/simulati
 import { TANK_DAMAGE_LABELS } from '../simulation/tank-damage';
 import { COMFORT_LABELS } from '../simulation/comfort';
 import { dayNightAtTick } from '../simulation/daynight';
+import { plans as wavePlans } from '../simulation/wave-plan';
 import { ELEVATION, elevationAt, slopeAt } from '../simulation/elevation';
 import { bridgeContains } from '../simulation/bridges';
 import { BATTLEFIELD_SETTINGS, TERRAIN_KIND, generateTerrain, isBridgeAt, isRapidsAt, isRiverAt, isMudAt, isRoadAt, isFoliageKind, type TerrainData } from '../simulation/terrain';
@@ -1146,6 +1147,10 @@ export class GameController {
           this.saveRun();
           break;
         }
+        case 'wavePlanAdapted':
+          this.hud.notice(`Weather adaptation: Axis switch from ${wavePlans[ev.from][0]} to ${wavePlans[ev.to][0]}.`, 'warn');
+          this.saveRun();
+          break;
         case 'dayNightStarted':
           this.hud.notice(`Three waves cleared. The day/night cycle is now active.`, 'info');
           if (this.sim !== null) this.updateBattlefieldLabel(this.sim.state.weather);

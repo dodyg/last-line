@@ -1,7 +1,9 @@
+import { CONFIG } from '../content/config';
 import { fieldWidth } from '../content/map-sizes';
 import { sectorWaves } from '../content/operations';
 import { dayNightAtTick } from './daynight';
-import type { EnemyArchetype, SimState, Unit, WaveScheduler } from './types';
+import { SEASON_WEATHER, seasonForSeed } from './seasons';
+import type { EnemyArchetype, SimState, Unit, WaveScheduler, WeatherKind } from './types';
 
 export const plans = {
   recon: ['Reconnaissance', 'Small groups probe different lanes.'],
@@ -20,13 +22,37 @@ const sequence: WavePlan[] = [
   'infiltration', 'diversion', 'siege', 'siege', 'final',
 ];
 
-/** Forecast at the scheduled start. An early call uses the actual light at launch. */
+/**
+ * Poor visibility rewards dispersed approaches; clear weather lets the Axis
+ * concentrate mixed squads into a combined push again. The pair is reversible,
+ * so a later weather change can restore the original plan without extra state.
+ */
+export function weatherAdjustedPlan(plan: WavePlan, weather: WeatherKind): WavePlan {
+  const visibility = CONFIG.weather[weather].visibilityMult;
+  if (visibility <= 0.75 && plan === 'combined') return 'infiltration';
+  if (weather === 'clear' && plan === 'infiltration') return 'combined';
+  return plan;
+}
+
+/** Weather expected at a future tick, assuming the map's seasonal cycle continues. */
+export function weatherAtTick(s: SimState, tick: number): WeatherKind {
+  const interval = Math.round(CONFIG.weatherChangeSeconds * CONFIG.tickRate);
+  if (tick < s.weatherChangeTick || interval <= 0) return s.weather;
+  const changes = Math.floor((tick - s.weatherChangeTick) / interval) + 1;
+  const season = s.season ?? seasonForSeed(s.seed);
+  const cycle = SEASON_WEATHER[season];
+  const start = cycle.indexOf(s.weather);
+  const index = start < 0 ? (changes - 1) % cycle.length : (start + changes) % cycle.length;
+  return cycle[index]!;
+}
+
+/** Forecast at the scheduled start. An early call uses the actual light and weather at launch. */
 export function forecastPlan(s: SimState, tick = s.ticks + s.scheduler.prepTicksLeft): WavePlan {
   const index = s.endless ? s.scheduler.endlessWavesCleared : s.scheduler.waveIndex;
   const base = sequence[index % sequence.length]!;
   if (!s.endless && index + 1 === sectorWaves(s)) return 'final';
   if ((base === 'infiltration' || base === 'combined') && dayNightAtTick(tick, s.dayNightStartTick).night) return 'night';
-  return base;
+  return weatherAdjustedPlan(base, weatherAtTick(s, tick));
 }
 
 /** Preserve the reserved teams at the front and interleave the other roles. */
@@ -48,7 +74,7 @@ function decoys(size: number): number {
 
 /** Slots count queue entries, including escorts. Casualties never renumber a squad. */
 function squadStart(sched: WaveScheduler, slot: number): number {
-  if (sched.plan === 'recon') return slot - slot % 2;
+  if (sched.plan === 'recon' || sched.plan === 'infiltration') return slot - slot % 2;
   const first = sched.plan === 'diversion' ? decoys(sched.planSize!) : 0;
   if (slot < first) return 0;
   return slot - (slot - first) % 3;
@@ -61,7 +87,7 @@ export function squadMate(sched: WaveScheduler, a: Unit, b: Unit): boolean {
 
 export function flankMember(sched: WaveScheduler, u: Unit): boolean {
   return u.waveSlot !== undefined && squadStart(sched, u.waveSlot) + 1 === u.waveSlot &&
-    (sched.plan === 'infiltration' || sched.plan === 'combined' || sched.plan === 'night' || sched.plan === 'diversion');
+    (sched.plan === 'infiltration' || sched.plan === 'night' || sched.plan === 'diversion');
 }
 
 export function planSpacing(sched: WaveScheduler): number {
