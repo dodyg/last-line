@@ -536,7 +536,11 @@ export class BattleRenderer3D implements RendererPort {
     this.propsGroup.add(riverDressing(data, (x, y) => this.groundWorld(x, y)));
     this.propsGroup.add(battlefieldDetails(data, (x, y) => this.groundWorld(x, y)));
     this.buildWetRoads(data);
-    this.precipitation = new Precipitation(data.seed);
+    this.precipitation = new Precipitation(
+      data.seed,
+      this.fieldBounds.width * WORLD_UNITS_PER_PIXEL,
+      this.fieldBounds.height * WORLD_UNITS_PER_PIXEL,
+    );
     this.blastClouds = new BlastClouds(this.cachedGeometry('soft-puff', puffGeometry));
     this.weatherGroup.add(this.precipitation.rain, this.precipitation.snow, this.blastClouds.mesh);
     for (const building of state.buildings) this.building(building, state.seed);

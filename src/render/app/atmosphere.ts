@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { CONFIG } from '../../content/config';
 import { deriveRng, rngRange } from '../../simulation/rng';
+import { WORLD_UNITS_PER_PIXEL } from './coordinates';
 
 /** Sky glints and expanding raindrop rings in the existing road puddle draw. */
 export function puddleMaterial(rain: THREE.Vector2): THREE.MeshStandardMaterial {
@@ -231,14 +233,20 @@ export class Precipitation {
   }));
   private readonly drops = new Float32Array(160 * 4);
   private readonly flakes = new Float32Array(480 * 4);
+  private readonly fieldWidth: number;
 
-  constructor(seed: number) {
+  constructor(
+    seed: number,
+    fieldWidth = CONFIG.field.width * WORLD_UNITS_PER_PIXEL,
+    fieldDepth = CONFIG.field.height * WORLD_UNITS_PER_PIXEL,
+  ) {
+    this.fieldWidth = fieldWidth;
     const rng = deriveRng(seed, 0x54485244);
     for (const data of [this.drops, this.flakes]) {
       for (let i = 0; i < data.length; i += 4) {
-        data[i] = rngRange(rng, -20, 20);
+        data[i] = rngRange(rng, -fieldWidth / 2, fieldWidth / 2);
         data[i + 1] = rngRange(rng, 0, 8);
-        data[i + 2] = rngRange(rng, -15, 15);
+        data[i + 2] = rngRange(rng, -fieldDepth / 2, fieldDepth / 2);
         data[i + 3] = rngRange(rng, .72, 1.28);
       }
     }
@@ -265,7 +273,7 @@ export class Precipitation {
         const fall = time * speed * (wet ? 8 : .85);
         const y = wrap(data[j + 1]! - fall, 8) + 4;
         const flutter = wet ? 0 : Math.sin(time * speed + i) * .32;
-        const x = wrap(data[j]! - fall * .27 + gust * speed + flutter, 40);
+        const x = wrap(data[j]! - fall * .27 + gust * speed + flutter, this.fieldWidth);
         const z = data[j + 2]!;
         if (wet) {
           const length = Math.min(y, speed * (.44 + rain * .38));
