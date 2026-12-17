@@ -300,7 +300,8 @@ export class Simulation {
         building.roofStyle = 'flat';
         building.floors = building.kind === 'barn' || building.kind === 'church' ? 1 : building.kind === 'castle' ? 2 : 1 + variant % 2;
         building.rooftopAccess = building.kind !== 'church';
-        building.balcony = false;
+        building.balcony = s.campaignCountry === 'algeria' && building.floors > 1
+          && building.kind !== 'barn' && building.kind !== 'church' && building.kind !== 'castle';
       }
       Object.assign(building, buildingArchitecture(building));
       this.indexBuilding(building);
@@ -3094,6 +3095,28 @@ export class Simulation {
       if (kind === TERRAIN_KIND.farmyard || kind === TERRAIN_KIND.crops) farm.push(i);
       else if (kind === TERRAIN_KIND.tallGrass || kind === TERRAIN_KIND.wildflower || kind === TERRAIN_KIND.open) wild.push(i);
     }
+    if (isNorthAfricanCountry(data.campaignCountry)) {
+      // North African herds mix camels and horses with sheep and goats. Camels
+      // favour open ground, while horses and sheep stay close to fields and yards.
+      const herd: readonly Animal['species'][] = data.campaignCountry === 'libya'
+        ? ['camel', 'goat', 'horse', 'sheep', 'camel']
+        : data.campaignCountry === 'algeria'
+          ? ['horse', 'camel', 'goat', 'sheep', 'horse']
+          : data.campaignCountry === 'egypt'
+            ? ['camel', 'horse', 'goat', 'sheep', 'camel']
+            : ['camel', 'horse', 'goat', 'sheep', data.campaignCountry === 'tunisia' ? 'camel' : 'goat'];
+      for (const species of herd) {
+        const prefersFarm = species === 'sheep' || species === 'horse' || species === 'cow';
+        const primary = prefersFarm ? farm : wild;
+        const cells = primary.length ? primary : prefersFarm ? wild : farm;
+        if (!cells.length) continue;
+        const cell = cells[rngInt(rng, 0, cells.length - 1)]!;
+        animals.push({ species,
+          pos: { x: (cell % terrain.cols + .5) * terrain.cell, y: (Math.floor(cell / terrain.cols) + .5) * terrain.cell },
+          heading: rngNext(rng) * Math.PI * 2, frightenedUntil: 0 });
+      }
+      return animals;
+    }
     for (const [cells, count, species] of [[farm, 3, 'sheep'], [wild, 2, 'deer']] as const) {
       if (!cells.length) continue;
       for (let i = 0; i < count; i++) {
@@ -3118,7 +3141,9 @@ export class Simulation {
     const terrain = this.state.terrain;
     for (const animal of this.state.animals ?? []) {
       const scared = animal.frightenedUntil > this.state.ticks;
-      const speed = (scared ? 48 : 6) / CONFIG.tickRate;
+      const run = animal.species === 'horse' ? 62 : animal.species === 'goat' ? 52 : animal.species === 'camel' ? 44 : 48;
+      const walk = animal.species === 'horse' ? 8 : animal.species === 'camel' ? 5 : 6;
+      const speed = (scared ? run : walk) / CONFIG.tickRate;
       const x = animal.pos.x + Math.cos(animal.heading) * speed;
       const y = animal.pos.y + Math.sin(animal.heading) * speed;
       const col = Math.floor(x / terrain.cell), row = Math.floor(y / terrain.cell);

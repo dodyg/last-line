@@ -1,7 +1,7 @@
 # Last Line
 
 
-Farm livestock and wild deer wander suitable ground. Nearby gunfire or explosions send them fleeing; blasts can kill them, and larger animals can set off AP mines. Soldiers do not target animals, and AT mines ignore them.
+Farm livestock and wild deer wander suitable ground in Europe; North African maps add camels, horses, and goats alongside sheep. Nearby gunfire or explosions send them fleeing; blasts can kill them, and larger animals can set off AP mines. Soldiers do not target animals, and AT mines ignore them.
 A tactical defense game with persistent squads, destructible terrain, and country campaigns.
 
 You start with four riflemen and 22 points, enough to recruit a medic, a Supply Officer and a mortarman before the first wave.
@@ -12,6 +12,8 @@ Choose a country and a length when starting a new game. The campaign chooser inc
 - **Operation:** three sectors and 13 waves total. Repel three waves and hold a bridgehead or forward position for ten seconds; repel four and hold the next marked position for eight seconds; then repel six and extract the squad. Capture requires an unpinned soldier inside the gold ring and no enemies in the area. Leaving resets the timer.
 
 Campaign sectors choose their own battlefield footprint from the terrain and mission: **Small** 960 × 720 for concentrated fights, **Medium** 1,440 × 960 for the standard campaign, and **Large** 1,920 × 1,440 for extended battles. The deployment line, assembly area, objectives, camera, and squad capacity scale with the sector (14, 20, and 28 soldiers respectively); the selected size is saved with the run. After securing a sector, choose one of three routes to the next: each previews its terrain, battlefield size, weather, and expected enemy approach.
+
+Each country also has its own visual identity: Normandy hedgerows and stone farmhouses, Flemish brick and stepped gables, Italian terracotta and stone terraces, German half-timbering and dense pine woods, Luxembourg slate and stone, Dutch polders with gabled houses and windmills, Moroccan ochre walls with zellige bands and palm groves, Algerian whitewashed colonial balconies, Tunisian blue-white trim and olive groves, Libyan desert arcades and sparse palms, and Egyptian painted cornices and delta palm groves.
 
 North African sectors use Arabic, French, or Italian local names and reshape the landscape and architecture for the region: whitewashed and adobe medina houses with flat roofs and shutters, mosques with domes and minarets, crenellated kasbahs, souks and fondouks, palm groves, olive parcels, dry stone walls, rocky ground, and mostly clear desert weather without snowfall.
 

@@ -75,7 +75,7 @@ describe('North African campaigns', () => {
       const sim = new Simulation(2026, undefined, data);
       expect(sim.state.buildings.length).toBeGreaterThan(0);
       expect(sim.state.buildings.every((building) => building.roofStyle === 'flat')).toBe(true);
-      expect(sim.state.buildings.every((building) => building.balcony === false)).toBe(true);
+      if (sim.state.buildings.some((building) => building.balcony)) expect(country).toBe('algeria');
       const saved = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
       if ('error' in saved) throw new Error(saved.error);
       const restored = Simulation.fromSnapshot(saved.snap);

@@ -16,6 +16,7 @@ import { getContent } from '../src/content/validate';
 import { seasonGroundColor, seasonPalette } from '../src/render/app/season-palette';
 import { DETAILED_IMPACTS } from '../src/render/app/battle-wear';
 import { DEFAULT_PREFS } from '../src/persistence';
+import { CAMPAIGN_COUNTRIES } from '../src/content/campaigns';
 
 // Keep the real scene, models, transforms, and frame animation. Only the GPU
 // boundary is replaced so endpoint regressions can run without a WebGL context.
@@ -495,16 +496,19 @@ describe('tracer frame animation', () => {
     } finally { renderer.destroy(); }
   });
 
-  it('rebuilds North African regional buildings and palm terrain without errors', () => {
-    const data = generateTerrain(2026, true, 4, 'tunisia');
-    const sim = new Simulation(2026, undefined, data);
-    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
-    try {
-      renderer.rebuildStatic(sim.state, sim.terrainData());
-      const shells = renderer.scene.getObjectsByProperty('name', 'building-shell');
-      expect(shells.length).toBeGreaterThan(0);
-      expect(renderer.scene.getObjectByName('village-details')).toBeDefined();
-    } finally { renderer.destroy(); }
+  it('rebuilds every country’s regional buildings and scenery without errors', () => {
+    for (const country of CAMPAIGN_COUNTRIES) {
+      const data = generateTerrain(2026, true, 4, country);
+      const sim = new Simulation(2026, undefined, data);
+      const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+      try {
+        renderer.rebuildStatic(sim.state, sim.terrainData());
+        renderer.frame(sim.state, 1, null, [], 0);
+        const shells = renderer.scene.getObjectsByProperty('name', 'building-shell');
+        expect(shells.length, country).toBeGreaterThan(0);
+        expect(renderer.scene.getObjectByName('village-details'), country).toBeDefined();
+      } finally { renderer.destroy(); }
+    }
   });
 
   it('rebuilds rough field fortifications without consuming gameplay RNG or retaining old meshes', () => {

@@ -3,13 +3,17 @@ import { battlefieldMetrics } from '../../content/map-sizes';
 import { distanceToRoad, isRiverAt, type TerrainData } from '../../simulation/terrain';
 import { deriveRng, rngRange } from '../../simulation/rng';
 import { REGIONAL_STYLE } from './regional-style';
+import { COUNTRY_VARIATIONS } from '../../content/country-variations';
+import { isNorthAfricanCountry } from '../../content/campaigns';
 import { insideField } from './coordinates';
 
 type Ground = (x: number, y: number) => [number, number, number];
 
 /** One colored mesh for the whole settlement. None of these props affect pathfinding. */
 export function villageDetails(data: TerrainData, ground: Ground, motion: THREE.Vector2, scatter = new THREE.Vector3()): THREE.Mesh {
-  const palette = REGIONAL_STYLE[data.campaignCountry ?? 'france'];
+  const country = data.campaignCountry ?? 'france';
+  const palette = REGIONAL_STYLE[country];
+  const variation = COUNTRY_VARIATIONS[country];
   const rng = deriveRng(data.seed, 0x56494c4c);
   const roads = data.layout?.roads ?? data.zones.roads ?? [];
   const cell = data.terrain.cell;
@@ -74,6 +78,50 @@ export function villageDetails(data: TerrainData, ground: Ground, motion: THREE.
       for (const [i, tint] of [white, palette.shutter, 0xac6a52].entries()) {
         const h = i === 1 ? .32 : .44;
         part((i - 1) * .34, .73 - h / 2, 0, .28, h, .035, tint, cube, true);
+      }
+    }
+  }
+
+  // A Dutch polder windmill anchors the low horizon of the Netherlands maps.
+  if (variation.architecture === 'dutch') {
+    let built = false;
+    for (const road of roads) {
+      for (let i = 1; i < road.points.length && !built; i++) {
+        const a = road.points[i - 1]!, b = road.points[i]!;
+        const angle = Math.atan2(b.y - a.y, b.x - a.x);
+        const x = (a.x + b.x) / 2 - Math.sin(angle) * (road.halfWidth + 24);
+        const y = (a.y + b.y) / 2 + Math.cos(angle) * (road.halfWidth + 24);
+        if (!site(x, y, 24)) continue;
+        part(0, .82, 0, .62, 1.64, .62, palette.wall, drum);
+        part(0, 1.72, 0, .76, .16, .76, palette.roof);
+        part(0, 1.45, .38, .12, 1.5, .04, wood);
+        part(0, 1.45, .39, 1.5, .12, .04, wood);
+        part(0, 1.45, .43, .2, .2, .1, wood);
+        built = true;
+      }
+      if (built) break;
+    }
+  }
+  // North African markets place a striped awning, jars and crates by the road.
+  if (isNorthAfricanCountry(country)) {
+    let stalls = 0;
+    for (const road of roads) {
+      for (let i = 1; i < road.points.length && stalls < 2; i++) {
+        const a = road.points[i - 1]!, b = road.points[i]!;
+        const angle = Math.atan2(b.y - a.y, b.x - a.x);
+        const offset = road.halfWidth + 22;
+        const x = (a.x + b.x) / 2 - Math.sin(angle) * offset;
+        const y = (a.y + b.y) / 2 + Math.cos(angle) * offset;
+        if (!site(x, y, 18)) continue;
+        for (const sx of [-.5, .5]) for (const sz of [-.35, .35])
+          part(sx, .42, sz, .045, .84, .045, wood);
+        part(0, .86, 0, 1.25, .045, .9, stalls % 2 ? palette.trim : palette.shutter, cube, true);
+        for (const sx of [-.36, .22]) {
+          part(sx, .15, .28, .22, .3, .22, palette.roof, drum);
+          part(sx, .33, .28, .16, .05, .16, white, drum);
+        }
+        part(.25, .18, -.24, .34, .36, .3, wood);
+        stalls++;
       }
     }
   }

@@ -1336,7 +1336,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     for (const raw of obj.animals) {
       if (typeof raw !== 'object' || raw === null) return fail('Corrupt animal.');
       const a = raw as Record<string, unknown>;
-      if (a.species !== 'cow' && a.species !== 'sheep' && a.species !== 'deer') return fail('Unknown animal species.');
+      if (a.species !== 'cow' && a.species !== 'sheep' && a.species !== 'deer'
+        && a.species !== 'camel' && a.species !== 'horse' && a.species !== 'goat') return fail('Unknown animal species.');
       if (typeof a.pos !== 'object' || a.pos === null) return fail('Corrupt animal position.');
       const pos = a.pos as Record<string, unknown>;
       if (!boundedNumber(pos.x, 0, width) || !boundedNumber(pos.y, 0, height)

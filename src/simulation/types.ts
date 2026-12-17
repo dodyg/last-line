@@ -694,7 +694,7 @@ export type RunPhase = 'running' | 'victory' | 'defeat';
  * sprites, and audio never appear here.
  */
 export interface Animal {
-  species: 'cow' | 'sheep' | 'deer';
+  species: 'cow' | 'sheep' | 'deer' | 'camel' | 'horse' | 'goat';
   pos: Vec2;
   heading: number;
   frightenedUntil: number;

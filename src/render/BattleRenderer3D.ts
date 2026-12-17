@@ -21,12 +21,13 @@ import { AdaptiveResolution } from './app/adaptive-resolution';
 import { operationSector, operationTarget, OPERATION_RADIUS } from '../content/operations';
 import { CONFIG } from '../content/config';
 import { isNorthAfricanCountry } from '../content/campaigns';
+import { COUNTRY_VARIATIONS } from '../content/country-variations';
 import { battlefieldMetrics, MAX_SQUAD_CAP } from '../content/map-sizes';
 import { getContent, unitDef } from '../content/validate';
 import { equippedWeaponId, usesBackupRifle } from '../simulation/loadout';
 import { isFoliageKind, isRiverAt, TERRAIN_KIND, type TerrainData } from '../simulation/terrain';
 import { deriveRng, rngRange } from '../simulation/rng';
-import type { AmbushOrder, Building, GroundImpact, PatrolArea, Season, SimEvent, SimState, Terrain, Unit, Vec2, WeatherKind } from '../simulation/types';
+import type { AmbushOrder, Animal, Building, GroundImpact, PatrolArea, Season, SimEvent, SimState, Terrain, Unit, Vec2, WeatherKind } from '../simulation/types';
 import { elevationAt } from '../simulation/elevation';
 import { buildingArchitecture, FLOOR_HEIGHT, positionFacing, unitBuildingHeight } from '../simulation/buildings';
 import { buildingDamage, buildingDamageStage, damagedBuildingColor } from './app/building-damage';
@@ -774,6 +775,7 @@ export class BattleRenderer3D implements RendererPort {
     root.userData.damageStage = damageStage; this.buildingViews.set(building.id, root);
     const architecture = buildingArchitecture(building);
     const northAfrica = isNorthAfricanCountry(this.country);
+    const styleId = COUNTRY_VARIATIONS[this.country].architecture;
     const floorHeight = FLOOR_HEIGHT * WORLD_UNITS_PER_PIXEL;
     const height = architecture.floors * floorHeight;
     const box = (w: number, h: number, d: number, px: number, py: number, pz: number, color: number): THREE.Mesh => {
@@ -846,7 +848,7 @@ export class BattleRenderer3D implements RendererPort {
         }
       }
     } else if (architecture.roofStyle === 'pitched') {
-      const rise = Math.min(this.country === 'germany' ? 1 : .85, Math.min(width, depth) * (this.country === 'italy' ? .22 : .3 + variant * .035));
+      const rise = Math.min(styleId === 'german' ? 1 : .85, Math.min(width, depth) * (styleId === 'italian' ? .22 : .3 + variant * .035));
       chimneyBase += rise * .64;
       if (variant === 2 && building.kind !== 'church' && building.kind !== 'barn') {
         const roof = new THREE.Mesh(this.geometry(hippedRoofGeometry(width * 1.04, depth * 1.04, rise)), this.material(roofColor));
@@ -882,8 +884,8 @@ export class BattleRenderer3D implements RendererPort {
     }
     // Small regional construction details reinforce the generated local names.
     if (northAfrica) {
-      // Blue-painted shutters, shaded windows, and a sun awning mark a North
-      // African street front; parapets and flat roofs come from the architecture.
+      // Shared North African street front: shaded windows, awnings, parapet and
+      // flat roof. Each country below adds its own architectural signature.
       for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
         box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
         box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
@@ -896,17 +898,78 @@ export class BattleRenderer3D implements RendererPort {
           box(.04, .34, .04, side * width * .28, height + .17, zSide * depth * .28, 0x6f5b40);
         box(width * .58, .035, depth * .58, 0, height + .35, 0, 0x8c7b58);
       }
-    } else if (this.country === 'germany') {
-      for (const side of [-1, 1]) {
-        box(width * .95, .055, .035, 0, floorHeight * .9, side * depth * .48, 0x5a4b3e);
-        for (const fraction of [-.4, 0, .4]) box(.045, height, .035, width * fraction, height / 2, side * depth * .48, 0x5a4b3e);
+      if (styleId === 'moroccan') {
+        // Painted zellige band and warm ochre base trim.
+        for (const side of [-1, 1]) {
+          for (let band = 0; band < 4; band++) {
+            box(width * .21, .06, .045, -width * .33 + band * width * .22, height * .7, side * depth * .487,
+              band % 2 ? this.region.trim : 0xc78b52);
+          }
+          box(width * .94, .045, .04, 0, .94, side * depth * .487, tint(this.region.trim, .88));
+        }
+      } else if (styleId === 'algerian') {
+        // French-colonial white cornice and blue-painted floor band.
+        for (const side of [-1, 1]) {
+          box(width * .98, .07, .06, 0, height - .04, side * depth * .48, tint(this.region.trim, .95));
+          box(width * .98, .035, .05, 0, floorHeight * .92, side * depth * .48, this.region.trim);
+        }
+      } else if (styleId === 'tunisian') {
+        // Sidi Bou Saïd blue doors and whitewashed roof edge.
+        for (const side of [-1, 1]) {
+          box(width * .18, .48, .045, 0, .25, side * depth * .49, this.region.trim);
+          box(width * .9, .055, .05, 0, height + .07, side * depth * .46, this.region.trim);
+        }
+      } else if (styleId === 'libyan') {
+        // Italianate ground-floor arcade on some street elevations.
+        if (variant % 2 === 0 && building.kind !== 'castle') {
+          const front = depth * .56;
+          for (const fraction of [-.34, 0, .34]) box(.07, .74, .07, width * fraction, .37, front, tint(masonry, .94));
+          box(width * .9, .09, .12, 0, .78, front, tint(masonry, .9));
+        }
+      } else if (styleId === 'egyptian') {
+        // Painted geometric cornice and a storeroom roof vent.
+        for (const side of [-1, 1]) {
+          box(width * .94, .08, .04, 0, height * .72, side * depth * .487, this.region.trim);
+          box(width * .94, .045, .04, 0, height * .78, side * depth * .487, 0xb98442);
+        }
+        if (building.kind === 'barn') {
+          box(.3, .55, .3, width * .22, height + .275, depth * .18, masonry);
+          box(.38, .045, .38, width * .22, height + .56, depth * .18, tint(this.region.trim, .9));
+        }
       }
-    } else if (!exposed && this.country === 'netherlands' && architecture.roofStyle === 'pitched') {
+    } else if (styleId === 'german') {
+      for (const side of [-1, 1]) {
+        box(width * .95, .055, .035, 0, floorHeight * .9, side * depth * .48, this.region.trim);
+        for (const fraction of [-.4, 0, .4]) box(.045, height, .035, width * fraction, height / 2, side * depth * .48, this.region.trim);
+      }
+    } else if (!exposed && styleId === 'dutch' && architecture.roofStyle === 'pitched') {
       for (let step = 0; step < 3; step++) box(width * (.65 - step * .17), .13, .09, 0, height + .1 + step * .13, depth * .49, masonry);
-    } else if (!exposed && this.country === 'italy' && architecture.roofStyle === 'pitched') {
+      box(width * .92, .045, .06, 0, height + .05, depth * .49, this.region.trim);
+    } else if (!exposed && styleId === 'italian' && architecture.roofStyle === 'pitched') {
       box(width > depth ? width : .06, .055, width > depth ? .06 : depth, 0, height + Math.min(.75, Math.min(width, depth) * 1.04 * .35), 0, snowRoof(0xc08152));
-    } else if (this.country === 'belgium') {
-      for (const side of [-1, 1]) for (const level of [.3, .65]) box(width * .95, .035, .025, 0, height * level, side * depth * .48, 0xb7a98c);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        box(.1, height * .86, .1, sx * width * .465, height * .43, sz * depth * .465, tint(masonry, 1.05));
+    } else if (styleId === 'flemish') {
+      for (const side of [-1, 1]) for (const level of [.3, .65]) box(width * .95, .035, .025, 0, height * level, side * depth * .48, this.region.trim);
+      for (let step = 0; step < 3; step++) for (const side of [-1, 1])
+        box(width * (.34 - step * .11), .11, .07, 0, height + .04 + step * .11, side * depth * .49, this.region.trim);
+    } else if (styleId === 'norman') {
+      for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
+        box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
+        box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
+      }
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        box(.1, height, .1, sx * width * .465, height / 2, sz * depth * .465, this.region.trim);
+    } else if (styleId === 'luxembourg') {
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        box(.11, height, .11, sx * width * .465, height / 2, sz * depth * .465, this.region.trim);
+      if (!exposed && architecture.roofStyle === 'pitched') {
+        box(.28, .18, .32, width * .16, height + .28, depth * .2, this.region.trim);
+      }
+      for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
+        box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
+        box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
+      }
     } else {
       for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
         box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
@@ -947,16 +1010,25 @@ export class BattleRenderer3D implements RendererPort {
           dome.position.set(0, height + .02, 0); dome.castShadow = true; root.add(dome);
           box(span * .56, .06, span * .56, 0, height + .02, 0, tint(masonry, .9));
           const minaretX = width * .3, minaretZ = depth * .3;
-          box(.23, 1.2, .23, minaretX, height + .6, minaretZ, tint(this.region.wall, .98));
-          box(.31, .08, .31, minaretX, height + 1.23, minaretZ, tint(masonry, .88));
-          const cap = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.2, .32, 4)), this.material(tint(this.region.roof, .9)));
-          cap.position.set(minaretX, height + 1.42, minaretZ); cap.rotation.y = Math.PI / 4; cap.castShadow = true; root.add(cap);
+          const minaretHeight = styleId === 'egyptian' ? 1.55 : styleId === 'moroccan' ? 1.16 : styleId === 'tunisian' ? 1.32 : 1.24;
+          box(.23, minaretHeight, .23, minaretX, height + minaretHeight / 2, minaretZ, tint(this.region.wall, .98));
+          if (styleId === 'moroccan' || styleId === 'tunisian') {
+            box(.28, .055, .28, minaretX, height + minaretHeight * .78, minaretZ, this.region.trim);
+          }
+          box(.31, .08, .31, minaretX, height + minaretHeight + .03, minaretZ, tint(masonry, .88));
+          const cap = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(styleId === 'egyptian' ? .16 : .2, styleId === 'egyptian' ? .42 : .32, 4)),
+            this.material(tint(this.region.roof, .9)));
+          cap.position.set(minaretX, height + minaretHeight + .22, minaretZ); cap.rotation.y = Math.PI / 4; cap.castShadow = true; root.add(cap);
         } else {
           // Kasbah: corner towers and a crenellated parapet.
+          const towerHeight = styleId === 'moroccan' ? .52 : styleId === 'libyan' ? .36 : .42;
           for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
             const tx = sx * width * .42, tz = sz * depth * .4;
-            box(.36, .42, .36, tx, height + .19, tz, tint(masonry, .94));
-            for (const dx of [-.11, 0, .11]) box(.075, .12, .36, tx + dx, height + .45, tz, tint(masonry, .88));
+            box(.36, towerHeight, .36, tx, height + towerHeight * .45, tz, tint(masonry, .94));
+            for (const dx of [-.11, 0, .11]) box(.075, .12, .36, tx + dx, height + towerHeight * .78, tz, tint(masonry, .88));
+          }
+          if (styleId === 'algerian' || styleId === 'tunisian') {
+            for (const side of [-1, 1]) box(width * .86, .045, .05, 0, height + .2, side * depth * .45, this.region.trim);
           }
           for (const side of [-1, 1]) {
             box(width * .9, .12, .08, 0, height + .11, side * depth * .45, tint(masonry, .9));
@@ -2296,6 +2368,50 @@ export class BattleRenderer3D implements RendererPort {
     this.overlayGroup.add(line);
   }
 
+  private animalView(species: Animal['species']): THREE.Group {
+    const view = new THREE.Group(); view.userData.species = species;
+    const legs: THREE.Mesh[] = [];
+    const part = (w: number, h: number, d: number, x: number, y: number, z: number, color: number): THREE.Mesh => {
+      const mesh = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(w, h, d)), this.material(color));
+      mesh.position.set(x, y, z); view.add(mesh); return mesh;
+    };
+    let head: THREE.Mesh;
+    if (species === 'camel') {
+      const color = 0xb89b69, dark = 0x8b6f48;
+      part(.5, .3, .28, 0, .68, 0, color);
+      part(.26, .18, .24, -.05, .87, 0, color);
+      part(.12, .42, .12, .25, .86, 0, color).rotation.z = -.25;
+      head = part(.24, .15, .16, .38, 1.04, 0, color); head.rotation.z = -.08;
+      part(.055, .1, .055, .3, .99, -.065, color); part(.055, .1, .055, .3, .99, .065, color);
+      for (const x of [-.19, .19]) for (const z of [-.095, .095]) legs.push(part(.055, .54, .055, x, .27, z, color));
+      part(.045, .28, .045, -.28, .56, 0, dark).rotation.z = .4;
+    } else if (species === 'horse') {
+      const color = 0x7b563b, dark = 0x3b2d23;
+      part(.68, .34, .28, 0, .62, 0, color);
+      part(.16, .38, .16, .27, .8, 0, color).rotation.z = -.35;
+      head = part(.24, .16, .17, .44, .99, 0, color);
+      part(.2, .06, .12, .32, .96, 0, dark);
+      for (const x of [-.22, .22]) for (const z of [-.1, .1]) legs.push(part(.065, .46, .065, x, .23, z, color));
+      part(.07, .3, .07, -.34, .52, 0, dark).rotation.z = .35;
+    } else if (species === 'goat') {
+      const color = 0xb2a587, dark = 0x6f6048;
+      part(.38, .22, .22, 0, .38, 0, color);
+      head = part(.18, .16, .15, .23, .5, 0, color);
+      part(.035, .12, .035, .2, .61, -.04, dark).rotation.z = -.25;
+      part(.035, .12, .035, .2, .61, .04, dark).rotation.z = -.25;
+      part(.05, .09, .05, .27, .38, 0, dark);
+      for (const x of [-.12, .12]) for (const z of [-.08, .08]) legs.push(part(.045, .24, .045, x, .12, z, color));
+    } else {
+      const large = species === 'cow';
+      const color = large ? 0x827462 : species === 'sheep' ? 0xc7bda4 : 0x987950;
+      part(large ? .7 : .48, large ? .36 : .27, large ? .35 : .25, 0, large ? .38 : .28, 0, color);
+      head = part(.2, .2, .2, large ? .4 : .28, large ? .48 : .35, 0, color);
+      for (const x of [-.22, .22]) for (const z of [-.11, .11]) legs.push(part(.06, .24, .06, x, .12, z, color));
+    }
+    view.userData.legs = legs; view.userData.head = head;
+    return view;
+  }
+
   private updateAnimals(state: SimState): void {
     const animals = state.animals ?? [];
     while (this.animalViews.length > animals.length) {
@@ -2310,28 +2426,17 @@ export class BattleRenderer3D implements RendererPort {
         this.animalGroup.remove(view); this.clearGroup(view, true, false); view = undefined;
       }
       if (!view) {
-        view = new THREE.Group();
-        view.userData.species = animal.species;
-        const large = animal.species === 'cow';
-        const material = this.material(large ? 0x827462 : animal.species === 'sheep' ? 0xc7bda4 : 0x987950);
-        const body = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(large ? .7 : .48, large ? .36 : .27, large ? .35 : .25)), material);
-        body.position.y = large ? .38 : .28; view.add(body);
-        const head = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.2, .2, .2)), material);
-        head.position.set(large ? .4 : .28, large ? .48 : .35, 0); view.add(head);
-        for (const x of [-.22, .22]) for (const z of [-.11, .11]) {
-          const leg = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.06, .24, .06)), material);
-          leg.position.set(x, .12, z); view.add(leg);
-        }
+        view = this.animalView(animal.species);
         this.animalViews[i] = view; this.animalGroup.add(view);
       }
       const [x, , z] = this.groundWorld(animal.pos.x, animal.pos.y);
       this.placeOnGround(view, x, 0, z);
       view.rotation.y = -animal.heading;
       const gait = this.prefs.reducedMotion ? 0 : Math.sin(this.effectTime * (animal.frightenedUntil > state.ticks ? 11 : 4) + i);
-      view.children[1]!.rotation.z = .12 * gait;
-      for (let j = 2; j < view.children.length; j++) {
-        view.children[j]!.rotation.z = gait * (j === 2 || j === 5 ? .24 : -.24);
-      }
+      const legs = view.userData.legs as THREE.Mesh[];
+      for (const [j, leg] of legs.entries()) leg.rotation.z = gait * (j % 2 ? .24 : -.24);
+      const head = view.userData.head as THREE.Mesh;
+      head.rotation.z = .12 * gait;
     }
   }
 

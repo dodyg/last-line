@@ -1,5 +1,6 @@
 import { CONFIG } from '../content/config';
 import { battlefieldMetrics } from '../content/map-sizes';
+import { COUNTRY_VARIATIONS } from '../content/country-variations';
 import type { CampaignCountry, Vec2 } from './types';
 import { deriveRng, rngRange } from './rng';
 import { isBridgeAt, isRiverAt, TERRAIN_KIND, type GeneratedBuilding, type LandscapeLayout, type TerrainData } from './terrain';
@@ -119,12 +120,7 @@ export function settlementScore(building: Pick<GeneratedBuilding, 'col' | 'row'>
 }
 
 export function regionalRelief(country?: CampaignCountry): number {
-  if (country === 'netherlands') return .2;
-  if (country === 'italy') return 1.2;
-  if (country === 'luxembourg') return 1.1;
-  if (country === 'libya' || country === 'egypt') return .5;
-  if (country === 'morocco' || country === 'algeria' || country === 'tunisia') return .8;
-  return 1;
+  return country === undefined ? 1 : COUNTRY_VARIATIONS[country].relief;
 }
 
 /** A road can graze a tributary without intersecting its centreline. Fit its entire wet run. */

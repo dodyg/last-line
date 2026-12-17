@@ -107,6 +107,15 @@ export class Soundscape {
       this.tone(230, 1.1, .045, this.ambience, pan, 0, 180);
     } else if (species === 'sheep') {
       for (let i = 0; i < 4; i++) this.tone(380 + (i % 2) * 45, .16, .07, this.ambience, pan, i * .14, 320 + (i % 2) * 45);
+    } else if (species === 'camel') {
+      this.tone(135, .55, .1, this.ambience, pan, 0, 95);
+      this.tone(190, .35, .045, this.ambience, pan, .3, 120);
+    } else if (species === 'horse') {
+      this.tone(430, .3, .09, this.ambience, pan, 0, 280);
+      this.tone(370, .34, .06, this.ambience, pan, .25, 240);
+      this.tone(400, .22, .04, this.ambience, pan, .55, 300);
+    } else if (species === 'goat') {
+      for (let i = 0; i < 4; i++) this.tone(465 + (i % 2) * 30, .12, .055, this.ambience, pan, i * .12, 385 + (i % 2) * 25);
     } else {
       this.tone(520, .25, .065, this.ambience, pan, 0, 310);
       this.tone(470, .3, .05, this.ambience, pan, .34, 270);
