@@ -758,6 +758,12 @@ export class Simulation {
     return this.state.units.some((scout) => this.scoutCanObserve(scout, target));
   }
 
+  /** Live observation from a stationary Observation Post, which guides mortar and sniper priority. */
+  observationPostObserves(target: Unit): boolean {
+    return this.state.units.some((scout) => scout.team === 'friendly' && scout.role === 'scout'
+      && scout.roleDuty?.kind === 'observe' && this.scoutCanObserve(scout, target));
+  }
+
   private vehicleHeadlightsOn(unit: Unit): boolean {
     return isVehicle(this.content, unit) && unit.headlightsOn !== false;
   }
@@ -4416,7 +4422,9 @@ export class Simulation {
         target = null;
       }
       if (weapon && (target === null || unit.role === 'at_gun' || unit.role === 'sharpshooter') && !unit.pinned) {
-        target = acquireTarget(this.content, s.terrain, s.sandbags, unit, enemies, weapon, CONFIG, s.trenches, unit.team === 'friendly' ? (unit.fireOrder ?? 'auto') : 'auto', s.smokes, visibility, (candidate) => nightContactFor(s, unit, candidate) !== undefined);
+        const postPriority = unit.team === 'friendly' && unit.role === 'sniper'
+          ? (candidate: Unit) => this.observationPostObserves(candidate) ? 0.6 : 1 : undefined;
+        target = acquireTarget(this.content, s.terrain, s.sandbags, unit, enemies, weapon, CONFIG, s.trenches, unit.team === 'friendly' ? (unit.fireOrder ?? 'auto') : 'auto', s.smokes, visibility, (candidate) => nightContactFor(s, unit, candidate) !== undefined, postPriority);
       }
       let supportingPinnedComrade = false;
       if (unit.team === 'enemy' && unit.role !== 'sharpshooter' && unit.role !== 'infiltrator' && weapon?.kind === 'hitscan' && !unit.pinned) {
@@ -4861,7 +4869,10 @@ export class Simulation {
 
   private mortarTargetValue(target: Unit, contacts: readonly Unit[]): number {
     const cluster = contacts.filter((other) => dist(other.pos, target.pos) <= CONFIG.mortar.radius * 1.5).length;
-    const support = ['mg', 'heavy_mg', 'mortarman', 'at_gun', 'supply_officer'].includes(target.role) ? 2 : 0;
+    const supportRoles = target.team === 'friendly'
+      ? ['mg', 'heavy_mg', 'mortarman', 'at_gun', 'supply_officer']
+      : ['mortar_team', 'observer', 'field_officer', 'at_infantry', 'gun_truck', 'vehicle', 'sharpshooter', 'sapper'];
+    const support = supportRoles.includes(target.role) ? 2 : 0;
     return cluster * 3 + support + (hasBunkerCover(this.state.bunkers, target, CONFIG) ? 1 : 0);
   }
 
@@ -5606,7 +5617,12 @@ export class Simulation {
 
     unit.mortarBombs = remaining - 1;
 
-    const target = unit.team === 'enemy' ? [...targets].sort((a, b) => this.mortarTargetValue(b, targets) - this.mortarTargetValue(a, targets) || a.id - b.id)[0]! : rngPick(s.rng, targets);
+    const postObserved = unit.team === 'friendly' ? targets.filter((candidate) => this.observationPostObserves(candidate)) : [];
+    const target = unit.team === 'enemy'
+      ? [...targets].sort((a, b) => this.mortarTargetValue(b, targets) - this.mortarTargetValue(a, targets) || a.id - b.id)[0]!
+      : postObserved.length > 0
+        ? [...postObserved].sort((a, b) => this.mortarTargetValue(b, targets) - this.mortarTargetValue(a, targets) || a.id - b.id)[0]!
+        : rngPick(s.rng, targets);
     const angle = rngNext(s.rng) * Math.PI * 2;
     const scatter = rngRange(s.rng, 0, mortar.scatterRadius * (unit.team === 'friendly' && this.scoutObserves(target) ? .5 : 1));
     let x = target.pos.x + Math.cos(angle) * scatter;

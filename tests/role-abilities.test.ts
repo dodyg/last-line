@@ -59,6 +59,47 @@ describe('specialist field abilities', () => {
     tick(13 * CONFIG.tickRate); expect(scout.scoutReports).toHaveLength(0);
   });
 
+  it('guides mortars toward observation-post contacts', () => {
+    const { sim, recruit } = fixture();
+    const mortar = recruit('mortarman', 480, 612); mortar.mortarTimer = 0;
+    const scout = recruit('scout', 480, 600);
+    sim.spawnEnemy('rifle', { x: 480, y: 350 }); const observed = sim.state.units.at(-1)!;
+    sim.spawnEnemy('rifle', { x: 100, y: 100 }); const unobserved = sim.state.units.at(-1)!;
+    for (const target of [observed, unobserved]) {
+      target.reloadTimer = 100_000; target.grenades = 0; target.pinned = true; target.suppression = CONFIG.suppression.max;
+    }
+    expect(sim.command({ type: 'roleAbility', unitId: scout.id }).ok).toBe(true);
+    expect(sim.observationPostObserves(observed)).toBe(true);
+    expect(sim.observationPostObserves(unobserved)).toBe(false);
+    scout.pinned = true; expect(sim.observationPostObserves(observed)).toBe(false);
+    scout.pinned = false;
+    sim.step();
+    const strike = sim.state.strikes.find((candidate) => candidate.delivery === 'mortar' && candidate.source === 'friendly')!;
+    expect(Math.hypot(strike.pos.x - observed.pos.x, strike.pos.y - observed.pos.y)).toBeLessThanOrEqual(CONFIG.mortar.scatterRadius / 2 + 1);
+    expect(Math.hypot(strike.pos.x - unobserved.pos.x, strike.pos.y - unobserved.pos.y)).toBeGreaterThan(CONFIG.mortar.radius);
+  });
+
+  it('lets snipers prefer observation-post contacts when acquiring targets', () => {
+    const pick = (post: boolean) => {
+      const { sim, recruit } = fixture();
+      const scout = recruit('scout', 300, 612);
+      const sniper = recruit('sniper', 480, 612);
+      sim.spawnEnemy('rifle', { x: 280, y: 250 }); const observed = sim.state.units.at(-1)!;
+      sim.spawnEnemy('rifle', { x: 830, y: 430 }); const closer = sim.state.units.at(-1)!;
+      for (const target of [observed, closer]) {
+        target.reloadTimer = 100_000; target.grenades = 0; target.pinned = true; target.suppression = CONFIG.suppression.max;
+      }
+      if (post) expect(sim.command({ type: 'roleAbility', unitId: scout.id }).ok).toBe(true);
+      else { expect(sim.observationPostObserves(observed)).toBe(false); expect(sim.scoutObserves(observed)).toBe(true); }
+      sim.step();
+      return { sniper, observed, closer };
+    };
+    const passive = pick(false);
+    expect(passive.sniper.targetId).toBe(passive.closer.id);
+    const posted = pick(true);
+    expect(posted.sniper.targetId).toBe(posted.observed.id);
+  });
+
   it('suppresses visible infantry without dealing direct damage and refuses blocked ground', () => {
     const { sim, recruit } = fixture(); const mg = recruit('mg'); mg.reloadTimer = 0;
     sim.spawnEnemy('rifle', { x: 492, y: 470 }); const enemy = sim.state.units.at(-1)!;

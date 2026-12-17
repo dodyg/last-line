@@ -304,16 +304,20 @@ export function chooseGrenadeTarget(
   smokes: readonly SmokeCloud[] = [],
   visibilityRangeMult: number | ((target: Unit) => number) = 1,
   revealedByGunfire: (target: Unit) => boolean = () => false,
+  targetPriority: (target: Unit) => number = () => 1,
 ): Unit | null {
+  const scoreCandidate = (cand: Unit): number => {
+    const d = dist(shooter.pos, cand.pos);
+    const sheltered = shooter.role === 'sharpshooter' && (cand.buildingPosition !== undefined
+      || hasDirectionalCover(sandbags, cand.pos, shooter.pos, config, trenches, terrain));
+    const priority = (sheltered ? 1.5 : specialistPriority(shooter, cand)) * targetPriority(cand);
+    return targetScoreForOrder(content, cand, d, config, fireOrder, terrain) * priority;
+  };
   let best: Unit | null = null;
   let bestScore = Infinity;
   for (const cand of candidates) {
     if (!canAcquireTarget(content, terrain, sandbags, shooter, cand, weapon, config, trenches, smokes, visibilityRangeMult, revealedByGunfire)) continue;
-    const d = dist(shooter.pos, cand.pos);
-    const sheltered = shooter.role === 'sharpshooter' && (cand.buildingPosition !== undefined
-      || hasDirectionalCover(sandbags, cand.pos, shooter.pos, config, trenches, terrain));
-    const priority = sheltered ? 1.5 : specialistPriority(shooter, cand);
-    const score = targetScoreForOrder(content, cand, d, config, fireOrder, terrain) * priority;
+    const score = scoreCandidate(cand);
     if (score < bestScore || (score === bestScore && best !== null && cand.id < best.id)) {
       best = cand;
       bestScore = score;
@@ -324,10 +328,7 @@ export function chooseGrenadeTarget(
   const wounded = candidates
     .filter((cand) => cand.health > 0 && cand.health < maxHealthFor(content, cand) * config.enemy.targetPriority.damagedHealthFraction)
     .filter((cand) => canAcquireTarget(content, terrain, sandbags, shooter, cand, weapon, config, trenches, smokes, visibilityRangeMult, revealedByGunfire))
-    .filter((cand) => {
-      const d = dist(shooter.pos, cand.pos);
-      return targetScoreForOrder(content, cand, d, config, fireOrder, terrain) <= bestScore * (1 + config.enemy.targetPriority.preferDamagedBonus);
-    })
+    .filter((cand) => scoreCandidate(cand) <= bestScore * (1 + config.enemy.targetPriority.preferDamagedBonus))
     .sort((a, b) => a.health / maxHealthFor(content, a) - b.health / maxHealthFor(content, b) || a.id - b.id)[0];
   return shooter.role === 'sharpshooter' || shooter.role === 'at_gun' ? best : wounded ?? best;
 }

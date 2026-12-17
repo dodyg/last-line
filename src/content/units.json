@@ -128,7 +128,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.88,
       "threat": 1.5,
-      "blurb": "Fast reconnaissance infantry. Spots concealed enemies within 420 and halves mortar scatter on observed targets. Can patrol; smoke and solid obstacles block observation."
+      "blurb": "Fast reconnaissance infantry. Spots concealed enemies within 420 and halves mortar scatter on observed targets. An Observation Post guides mortar and sniper target selection. Can patrol; smoke and solid obstacles block observation."
     },
     "heavy_mg": {
       "label": "Heavy Machine Gun Crew",

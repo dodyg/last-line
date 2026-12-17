@@ -6,7 +6,7 @@ import type { CommandResult, RoleDuty, SimEvent, SimState, Unit, Vec2 } from './
 
 export const ROLE_ABILITIES: Partial<Record<Unit['role'], { kind: RoleDuty['kind']; label: string; description: string }>> = {
   officer: { kind: 'rally', label: 'Rally nearby troops', description: 'End panic within 160px. Restore morale and reduce suppression for 12s. Officer must remain unpinned and stationary. 45s cooldown.' },
-  scout: { kind: 'observe', label: 'Establish observation post', description: 'Hold fire to watch with 540px spotting range; elevated posts reach 620px. Reports remain marked for 12s after contact is lost. Movement cancels.' },
+  scout: { kind: 'observe', label: 'Establish observation post', description: 'Hold fire to watch with 540px spotting range; elevated posts reach 620px. Friendly mortars and snipers prefer targets observed from the post. Reports remain marked for 12s after contact is lost. Movement cancels.' },
   supply_officer: { kind: 'supply', label: 'Set up forward supply', description: 'Spend 3 points and one supply crate for 12 ammunition items. Supplies nearby troops within 90px, one item every 2s. Officer stays here; movement abandons remaining stock.' },
   engineer: { kind: 'repair', label: 'Queue nearby repairs', description: 'Repair buildings, sandbags, trenches and bunkers within 160px, most damaged first. Each point buys 40 health over 4s. Pauses while engaged, suppressed, or constructing; movement cancels.' },
   mg: { kind: 'suppress', label: 'Suppress an area', description: 'Mark visible ground within weapon range. Suppress infantry within 55px for 10s, using suppression-only fire. Movement or pinning cancels. 20s cooldown.' },
