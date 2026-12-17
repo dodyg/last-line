@@ -11,7 +11,7 @@ Choose a country and a length when starting a new game:
 - **Campaign:** 100 secured sectors, with 15 waves per sector.
 - **Operation:** three sectors and 13 waves total. Repel three waves and hold a bridgehead or forward position for ten seconds; repel four and hold the next marked position for eight seconds; then repel six and extract the squad. Capture requires an unpinned soldier inside the gold ring and no enemies in the area. Leaving resets the timer.
 
-Campaign sectors choose their own battlefield footprint from the terrain and mission: **Small** 960 × 720 for concentrated fights, **Medium** 1,440 × 960 for the standard campaign, and **Large** 1,920 × 1,440 for extended battles. The deployment line, assembly area, objectives, camera, and squad capacity scale with the sector (14, 20, and 28 soldiers respectively); the selected size is saved with the run.
+Campaign sectors choose their own battlefield footprint from the terrain and mission: **Small** 960 × 720 for concentrated fights, **Medium** 1,440 × 960 for the standard campaign, and **Large** 1,920 × 1,440 for extended battles. The deployment line, assembly area, objectives, camera, and squad capacity scale with the sector (14, 20, and 28 soldiers respectively); the selected size is saved with the run. After securing a sector, choose one of three routes to the next: each previews its terrain, battlefield size, weather, and expected enemy approach.
 
 Timed preparation lasts 30 seconds at the start and on sector arrival. Between waves, you have 45 seconds to regroup, 60 after two or more friendly losses in one wave, 75 after every fifth wave, and 90 before a sector’s final wave. The longest applicable break wins. First-time deployment remains untimed.
 
@@ -28,6 +28,7 @@ Click or tap a soldier to select them. A subtle ring at their feet marks selecti
 - Pick a behavior or posture before a route to apply it immediately on execution, or after a route to apply it on arrival. The behavior choices depend on the selected roles. Infantry automatically stand while moving on normal ground and take cover when under fire; the chosen posture is their resting stance, and an explicit crawl order still keeps them prone.
 - **Ctrl + 1–9** assigns the selection to a group. Press its number to recall it. Touch users can tap **Assign** and a group number. Assign an empty selection to clear a group.
 - **Set fallback** marks a shared destination for the current selection. **Fall back** sends each selected soldier to their assigned point.
+- **Defend area** assigns any infantry to a marked defensive sector. They take fighting positions inside its boundaries, pause to fight or treat wounded, and shift within the area as the nearest threat changes. **Stop defense**, a move order, or a building order ends the assignment.
 - During a non-compact group move, soldiers gain 4% movement speed within 52 pixels of a teammate and lose 6% when their nearest teammate is over 105 pixels away. Compact and individual moves keep their usual pace.
 
 Plans, pending steps, cohesion groups, control groups and fallback markers are local to the current sector and session. Save/Continue preserves active movement through the existing unit path system.

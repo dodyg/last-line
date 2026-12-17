@@ -7,6 +7,7 @@ import { MAX_VEHICLE_TRACKS, MAX_WRECKS } from './simulation/battle-wear';
 import { AMBUSH_ARCS, supportsAmbush } from './simulation/ambush';
 import { CONFIG } from './content/config';
 import { battlefieldMetricsForSize, battlefieldProfile, isBattlefieldSizeId, MAX_SQUAD_CAP } from './content/map-sizes';
+import { campaignRouteChoices } from './content/campaign-routes';
 import { canIssueWeapon } from './content/armory';
 import { ATTRIBUTE_GROWTH_WAVES, SOLDIER_ATTRIBUTES } from './simulation/soldiers';
 import { isCampaignCountry } from './content/campaigns';
@@ -436,11 +437,16 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       if (u.running !== undefined && typeof u.running !== 'boolean') return fail('Corrupt running state.');
       if (u.dodgingStrike !== undefined && typeof u.dodgingStrike !== 'boolean') return fail('Corrupt shell avoidance state.');
       if (u.patrol !== undefined) {
-        if (team !== 'friendly' || !isPatrolRole(role) || typeof u.patrol !== 'object' || u.patrol === null || u.buildingPosition || u.buildingOrder) return fail('Corrupt patrol order.');
+        if (typeof u.patrol !== 'object' || u.patrol === null) return fail('Corrupt patrol order.');
         const patrol = u.patrol as Record<string, unknown>;
+        const mode = patrol.mode ?? 'patrol';
+        if (mode !== 'patrol' && mode !== 'defend') return fail('Corrupt patrol mode.');
+        if (team !== 'friendly' || (mode === 'defend' ? !isInfantry({ role, team } as Unit) : !isPatrolRole(role))
+          || u.buildingPosition || u.buildingOrder) return fail('Corrupt patrol order.');
         const area = patrol.area as PatrolArea | undefined;
         if (!area || typeof area !== 'object' || !area.min || !area.max || !validPatrolArea(area, metrics)) return fail('Corrupt patrol area.');
-        if (!Array.isArray(patrol.points) || patrol.points.length < 2 || patrol.points.length > 4) return fail('Corrupt patrol stations.');
+        const maxPoints = mode === 'defend' ? 16 : 4;
+        if (!Array.isArray(patrol.points) || patrol.points.length < 2 || patrol.points.length > maxPoints) return fail('Corrupt patrol stations.');
         for (const point of patrol.points) {
           if (typeof point !== 'object' || point === null || !boundedNumber(point.x, 4, width - 4)
             || !boundedNumber(point.y, 4, height - 4) || !insidePatrolArea(area, point)) return fail('Corrupt patrol station.');
@@ -1146,9 +1152,27 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   if (!boundedNumber(captureTicks, 0, captureSeconds * CONFIG.tickRate)) return fail('Corrupt capture objective progress.');
   if (obj.sectorCaptured !== undefined && typeof obj.sectorCaptured !== 'boolean') return fail('Corrupt capture objective state.');
   if (obj.sectorSupplyPending !== undefined && typeof obj.sectorSupplyPending !== 'boolean') return fail('Corrupt sector supply state.');
+  if (obj.routePending !== undefined && typeof obj.routePending !== 'boolean') return fail('Corrupt campaign route state.');
+  const nextRouteSeed = obj.nextRouteSeed;
+  if (nextRouteSeed !== undefined && (typeof nextRouteSeed !== 'number' || !Number.isInteger(nextRouteSeed)
+    || nextRouteSeed < 0 || nextRouteSeed > 0xffffffff)) return fail('Corrupt campaign route.');
   if (obj.runMode !== undefined && obj.runMode !== 'campaign' && obj.runMode !== 'operation' && obj.runMode !== 'assault') return fail('Corrupt operation mode.');
   const baseTerrainSeed = obj.baseTerrainSeed ?? seed;
   if (!boundedNumber(baseTerrainSeed, 0, 0xffffffff)) return fail('Corrupt base terrain seed.');
+  if (nextRouteSeed !== undefined) {
+    if (obj.sectorCaptured !== true || obj.routePending === true
+      || !isCampaignCountry(obj.campaignCountry) || (obj.runMode !== undefined && obj.runMode !== 'campaign')
+      || obj.endless === true
+      || !campaignRouteChoices(obj.campaignCountry, baseTerrainSeed as number, (mapNumber as number) + 1, (mapsCleared as number) + 1)
+        .some((choice) => choice.seed === nextRouteSeed)) return fail('Unavailable campaign route.');
+  }
+  if (obj.routePending === true) {
+    if (obj.sectorCaptured !== true || nextRouteSeed !== undefined
+      || !isCampaignCountry(obj.campaignCountry) || (obj.runMode !== undefined && obj.runMode !== 'campaign')
+      || obj.endless === true || (mapsCleared as number) + 1 >= CONFIG.crossing.campaignMaps) {
+      return fail('Corrupt pending campaign route.');
+    }
+  }
 
   const crossedRaw = obj.crossedUnits ?? [];
   if (!Array.isArray(crossedRaw)) return fail('Corrupt crossed-soldier list.');
@@ -1382,6 +1406,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     captureTicks: captureTicks as number,
     sectorCaptured: obj.sectorCaptured === true,
     sectorSupplyPending: obj.sectorSupplyPending === true,
+    routePending: obj.routePending === true,
+    ...(nextRouteSeed === undefined ? {} : { nextRouteSeed: nextRouteSeed as number }),
     baseTerrainSeed: baseTerrainSeed as number,
     crossedUnits,
     medicalQueue: [...medicalQueue],

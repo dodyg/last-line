@@ -149,6 +149,8 @@ export interface HudCallbacks {
 
   onPatrol(): void;
 
+  onDefend(): void;
+
   onHeadlights(): void;
 
   onSpecialization(specialization: Specialization): void;
@@ -351,6 +353,7 @@ interface Elements {
   btnRun: HTMLButtonElement;
 
   btnPatrol: HTMLButtonElement;
+  btnDefend: HTMLButtonElement;
 
   selCondition: HTMLElement;
   staminaRow: HTMLElement;
@@ -752,6 +755,7 @@ export class Hud {
       btnRun: required('btn-run'),
 
       btnPatrol: required('btn-patrol'),
+      btnDefend: required('btn-defend'),
 
       selCondition: required('sel-condition'),
       staminaRow: required('stamina-row'),
@@ -901,6 +905,7 @@ export class Hud {
     this.el.btnRun.addEventListener('click', () => this.cb.onRun());
 
     this.el.btnPatrol.addEventListener('click', () => this.cb.onPatrol());
+    this.el.btnDefend.addEventListener('click', () => this.cb.onDefend());
 
     this.el.btnHeadlights.addEventListener('click', () => this.cb.onHeadlights());
 
@@ -1514,6 +1519,12 @@ export class Hud {
 
         : 'Click the first corner of the patrol area, then the opposite corner. Esc or right-click cancels.',
 
+      defend: mode.kind === 'defend' && mode.origin
+
+        ? 'Click the opposite corner to confirm the defensive sector (at least 48 × 48). Esc or right-click cancels.'
+
+        : 'Click the first corner of the defensive sector, then the opposite corner. Esc or right-click cancels.',
+
     };
 
     const mineHint = (kind: 'ap' | 'at'): string => {
@@ -1958,7 +1969,7 @@ export class Hud {
 
     const patrolUnits = selection.filter((unit) => isPatrolRole(unit.role));
 
-    const patrolling = patrolUnits.length > 0 && patrolUnits.every((unit) => unit.patrol);
+    const patrolling = patrolUnits.length > 0 && patrolUnits.every((unit) => unit.patrol && unit.patrol.mode !== 'defend');
 
     this.el.btnPatrol.hidden = patrolUnits.length === 0;
 
@@ -1971,6 +1982,14 @@ export class Hud {
     this.el.btnPatrol.setAttribute('aria-pressed', String(mode.kind === 'patrol' || patrolling));
 
     this.el.btnPatrol.title = 'Riflemen, scouts, snipers, and medics patrol the marked area. Fighters stop to engage enemies; medics stop to treat nearby wounded soldiers, then resume. A move or building order replaces the patrol.';
+
+    const defending = selectedInfantry.length > 0 && selectedInfantry.every((unit) => unit.patrol?.mode === 'defend');
+    this.el.btnDefend.hidden = selectedInfantry.length === 0;
+    this.el.btnDefend.disabled = !defending && selectedInfantry.every((unit) => unit.pinned);
+    this.el.btnDefend.textContent = mode.kind === 'defend' ? 'Cancel defense area' : defending ? 'Stop defense' : 'Defend area';
+    this.el.btnDefend.classList.toggle('active', mode.kind === 'defend' || defending);
+    this.el.btnDefend.setAttribute('aria-pressed', String(mode.kind === 'defend' || defending));
+    this.el.btnDefend.title = 'Infantry hold fighting positions inside the marked defensive sector and shift within it as the nearest threat changes. A move or building order replaces the defense.';
 
     this.el.btnStance.hidden = selectedInfantry.length === 0;
 
@@ -2253,9 +2272,11 @@ export class Hud {
           : selected.deployment.ticks > 0 ? `Deploying / traversing · ${Math.ceil(selected.deployment.ticks / CONFIG.tickRate)}s`
             : selected.targetId !== null ? 'Deployed · engaging' : 'Deployed · covering firing arc';
       if (selected.role === 'scout' && !selected.path.length && selected.targetId === null && !selected.pinned) action = 'Observing · spotting for mortars';
-      if (selected.patrol && !selected.pinned && (selected.upgradeTimer ?? 0) === 0) action = selected.role === 'medic' && !selected.path.length && selected.healTimer > 0
-
-        ? 'Patrol · tending wounded' : selected.targetId !== null ? 'Patrol · engaging' : selected.path.length ? 'Patrolling' : 'Patrol · waiting for route';
+      if (selected.patrol && !selected.pinned && (selected.upgradeTimer ?? 0) === 0) action = selected.patrol.mode === 'defend'
+        ? selected.role === 'medic' && !selected.path.length && selected.healTimer > 0 ? 'Defense · tending wounded'
+          : selected.targetId !== null ? 'Defense · engaging' : selected.path.length ? 'Moving within sector' : 'Defending sector'
+        : selected.role === 'medic' && !selected.path.length && selected.healTimer > 0
+          ? 'Patrol · tending wounded' : selected.targetId !== null ? 'Patrol · engaging' : selected.path.length ? 'Patrolling' : 'Patrol · waiting for route';
 
       if (selected.fireOrder === 'seekGunfire' && !selected.pinned && (selected.upgradeTimer ?? 0) === 0) action = selected.targetId !== null
 
@@ -2540,9 +2561,11 @@ export class Hud {
 
           : waitingPatients.includes(soldier.id) ? `Waiting for medic · #${waitingPatients.indexOf(soldier.id) + 1}` : '',
 
-        soldier.patrol ? soldier.role === 'medic' && !soldier.path.length && soldier.healTimer > 0 ? 'Patrol · tending wounded'
-
-          : soldier.targetId !== null ? 'Patrol · engaging' : 'Patrolling' : '',
+        soldier.patrol ? soldier.patrol.mode === 'defend'
+          ? soldier.role === 'medic' && !soldier.path.length && soldier.healTimer > 0 ? 'Defense · tending wounded'
+            : soldier.targetId !== null ? 'Defense · engaging' : 'Defending'
+          : soldier.role === 'medic' && !soldier.path.length && soldier.healTimer > 0 ? 'Patrol · tending wounded'
+            : soldier.targetId !== null ? 'Patrol · engaging' : 'Patrolling' : '',
 
         soldier.terrainCrawling ? 'Crawling on slope' : '',
 

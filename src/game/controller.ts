@@ -5,7 +5,8 @@ import { ambushShape, supportsAmbush } from '../simulation/ambush';
 import { findPath } from '../simulation/navigation';
 import { cellCenter, isCellBlocked, posToCol, posToRow } from '../simulation/terrain';
 import { wireContains } from '../simulation/barbed-wire';
-import { operationOrders, sectorWaves, type RunMode } from '../content/operations';
+import { campaignGoal, operationOrders, sectorWaves, type RunMode } from '../content/operations';
+import { campaignRouteChoices } from '../content/campaign-routes';
 import { CONFIG } from '../content/config';
 import { battlefieldMetrics, battlefieldMetricsForSize } from '../content/map-sizes';
 import { CAMPAIGNS } from '../content/campaigns';
@@ -41,6 +42,8 @@ import { soldierName } from '../simulation/soldiers';
 import { buildingArchitecture } from '../simulation/buildings';
 import { SEASON_NAMES, seasonForSeed } from '../simulation/seasons';
 import { isPatrolRole, patrolArea, validPatrolArea } from '../simulation/patrol';
+import { isInfantry } from '../simulation/movement';
+import { describeCampaignRoute, type CampaignRouteOption } from '../ui/campaign-route';
 import { satchelError } from '../simulation/satchels';
 import { fenceDemolitionError, FENCE_DEMOLITION_RANGE } from '../simulation/fence-demolition';
 import { friendlyRoleCount, recruitBuild } from '../simulation/recruit-build';
@@ -53,6 +56,7 @@ export type UIMode =
   | { kind: 'suppress'; unitId: number }
   | { kind: 'ambush'; unitIds: number[]; arcDegrees: number }
   | { kind: 'patrol'; unitIds: number[]; origin?: { x: number; y: number } }
+  | { kind: 'defend'; unitIds: number[]; origin?: { x: number; y: number } }
   | { kind: 'recruit'; role: FriendlyRole; build?: RecruitBuild }
   | { kind: 'barbedWire' }
   | { kind: 'sandbag' }
@@ -456,6 +460,8 @@ export class GameController {
     this.sim.paused = true;
     if (this.sim.state.sectorSupplyPending) {
       this.openSectorSupplyChoice();
+    } else if (this.sim.state.routePending) {
+      this.openRouteChoice();
     } else {
       this.menus.showPause(false, this.sim.state);
       this.overlayOpen = true;
@@ -463,7 +469,9 @@ export class GameController {
     this.hud.notice(
       this.sim.state.sectorSupplyPending
         ? 'Run restored - choose the captured-sector reward to continue.'
-        : 'Run restored - paused. Press Resume when ready.',
+        : this.sim.state.routePending
+          ? 'Run restored - choose the next campaign route to continue.'
+          : 'Run restored - paused. Press Resume when ready.',
       'good',
     );
   }
@@ -500,6 +508,47 @@ export class GameController {
       this.hud.notice(`${this.soldierLabel(result.unitId!)} received medical resupply · +${result.reward} HP.`, 'good');
       this.audio.play('heal');
     }
+    this.saveRun();
+  }
+
+  private campaignRouteOptions(): CampaignRouteOption[] {
+    const s = this.sim?.state;
+    if (!s || !s.routePending || s.campaignCountry === undefined || s.endless
+      || (s.runMode !== undefined && s.runMode !== 'campaign')) return [];
+    const nextSector = s.mapsCleared + 1;
+    return campaignRouteChoices(s.campaignCountry, s.baseTerrainSeed, s.mapNumber + 1, nextSector)
+      .map((choice) => describeCampaignRoute(s.campaignCountry!, choice, nextSector, campaignGoal(s)));
+  }
+
+  private openRouteChoice(): void {
+    const sim = this.sim;
+    const options = this.campaignRouteOptions();
+    if (sim === null || !sim.state.routePending || options.length === 0) return;
+    sim.paused = true;
+    this.audio.cancelChatter();
+    this.accumulator = 0;
+    this.hud.setPausedBadge(true);
+    this.menus.showRouteChoice(options);
+    this.overlayOpen = true;
+    this.saveRun();
+  }
+
+  chooseCampaignRoute(seed: number): void {
+    const sim = this.sim;
+    if (sim === null) return;
+    const option = this.campaignRouteOptions().find((candidate) => candidate.seed === seed);
+    const result = sim.selectNextRoute(seed);
+    if (!result.ok) {
+      this.hud.notice(result.reason ?? 'That route is not available.', 'error');
+      return;
+    }
+    sim.paused = false;
+    this.accumulator = 0;
+    this.hud.setPausedBadge(false);
+    this.menus.hideAll();
+    this.overlayOpen = false;
+    this.hud.notice(`Route chosen · ${option?.title ?? 'next sector'}. March the squad north to continue.`, 'good');
+    this.audio.play('ui');
     this.saveRun();
   }
 
@@ -628,7 +677,7 @@ export class GameController {
   }
 
   resumeRun(): void {
-    if (this.sim === null || this.sim.state.sectorSupplyPending) return;
+    if (this.sim === null || this.sim.state.sectorSupplyPending || this.sim.state.routePending) return;
     this.sim.paused = false;
     this.accumulator = 0;
     this.hud.setPausedBadge(false);
@@ -970,8 +1019,14 @@ export class GameController {
           this.audio.play('heal');
           break;
         case 'advanceAvailable':
-          this.hud.notice(this.sim && (this.sim.state.runMode === 'operation' || this.sim.state.runMode === 'assault') ? operationOrders(this.sim.state) : 'All 15 waves repelled. Move the squad north to advance; the next map starts at wave 1.', 'good');
-          this.saveRun();
+          if (this.sim?.state.routePending) {
+            this.hud.notice('All 15 waves repelled. Choose a route to the next sector before marching north.', 'good');
+            this.saveRun();
+            this.openRouteChoice();
+          } else {
+            this.hud.notice(this.sim && (this.sim.state.runMode === 'operation' || this.sim.state.runMode === 'assault') ? operationOrders(this.sim.state) : 'All 15 waves repelled. Move the squad north to advance; the next map starts at wave 1.', 'good');
+            this.saveRun();
+          }
           break;
         case 'crossingBegan':
           this.hud.notice('The squad is marching north. No further wave will start on this map.', 'warn');
@@ -1481,13 +1536,29 @@ export class GameController {
     const sim = this.requireSim();
     const selected = this.selectedUnits().filter((unit) => isPatrolRole(unit.role));
     if (!sim || !selected.length) return;
-    if (selected.every((unit) => unit.patrol)) {
+    if (selected.every((unit) => unit.patrol && unit.patrol.mode !== 'defend')) {
       const result = sim.command({ type: 'stopPatrol', unitIds: selected.map((unit) => unit.id) });
       if (result.ok) this.saveRun();
       else if (result.reason) this.hud.notice(result.reason, 'warn');
       return;
     }
     this.setMode({ kind: 'patrol', unitIds: selected.filter((unit) => !unit.pinned).map((unit) => unit.id) });
+  }
+
+  toggleDefend(): void {
+    if (this.mode.kind === 'defend') { this.cancelMode(); return; }
+    const sim = this.requireSim();
+    const selected = this.selectedUnits().filter(isInfantry);
+    if (!sim || !selected.length) return;
+    if (selected.every((unit) => unit.patrol?.mode === 'defend')) {
+      const result = sim.command({ type: 'stopPatrol', unitIds: selected.map((unit) => unit.id) });
+      if (result.ok) {
+        this.hud.notice('Defensive sector released. Soldiers hold their current positions.', 'info');
+        this.saveRun();
+      } else if (result.reason) this.hud.notice(result.reason, 'warn');
+      return;
+    }
+    this.setMode({ kind: 'defend', unitIds: selected.filter((unit) => !unit.pinned).map((unit) => unit.id) });
   }
 
   toggleVehicleHeadlights(): void {
@@ -1715,18 +1786,23 @@ export class GameController {
       } else if (result.reason) this.hud.notice(result.reason, 'warn');
       return;
     }
-    if (this.mode.kind === 'patrol') {
+    if (this.mode.kind === 'patrol' || this.mode.kind === 'defend') {
+      const defending = this.mode.kind === 'defend';
       if (sim.paused) { this.hud.notice('Orders are locked while paused.', 'warn'); return; }
       if (!this.mode.origin) {
         if (pos.x < 4 || pos.y < 4 || pos.x > this.metrics.width - 4 || pos.y > this.metrics.height - 4) {
-          this.hud.notice('Mark the patrol area inside the battlefield.', 'warn'); return;
+          this.hud.notice(`Mark the ${defending ? 'defensive sector' : 'patrol area'} inside the battlefield.`, 'warn'); return;
         }
         this.setMode({ ...this.mode, origin: { ...pos } });
         return;
       }
-      const result = sim.command({ type: 'patrol', unitIds: this.mode.unitIds, from: this.mode.origin, to: pos });
+      const result = defending
+        ? sim.command({ type: 'defend', unitIds: this.mode.unitIds, from: this.mode.origin, to: pos })
+        : sim.command({ type: 'patrol', unitIds: this.mode.unitIds, from: this.mode.origin, to: pos });
       if (result.ok) {
-        this.hud.notice('Patrol assigned. Soldiers pause to fight or treat wounded, then resume. A move order cancels patrol.', 'good');
+        this.hud.notice(defending
+          ? 'Defensive sector assigned. Soldiers hold the marked area and shift positions as threats change. A move order cancels defense.'
+          : 'Patrol assigned. Soldiers pause to fight or treat wounded, then resume. A move order cancels patrol.', 'good');
         this.cancelMode(); this.saveRun();
       } else if (result.reason) this.hud.notice(result.reason, 'warn');
       return;
@@ -2153,9 +2229,14 @@ export class GameController {
         && !sim.state.constructionSites.some((site) => site.builderId === unit.id)) && pos.x >= 0 && pos.y >= 0 && pos.x <= this.metrics.width && pos.y <= this.metrics.height,
         ambushArcs: units.map((unit) => ({ origin: { ...unit.pos }, ...ambushShape(unit.pos, pos, sim.weaponOf(unit)!.range, arc) })) };
     }
-    if (this.mode.kind === 'patrol') {
+    if (this.mode.kind === 'patrol' || this.mode.kind === 'defend') {
       const area = this.mode.origin ? patrolArea(this.mode.origin, pos) : undefined;
-      return { kind: 'patrol', pos, patrolArea: area, valid: area ? validPatrolArea(area, this.metrics) : true };
+      return {
+        kind: this.mode.kind,
+        pos,
+        patrolArea: area,
+        valid: area ? validPatrolArea(area, this.metrics) : true,
+      };
     }
     if (this.mode.kind === 'recruit') {
       const check = sim.validatePlacement('recruit', pos, this.mode.role);

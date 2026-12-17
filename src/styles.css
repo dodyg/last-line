@@ -678,6 +678,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .panel, .terrain-tooltip, .soldier-options { border-top: 3px solid var(--accent); border-radius: 3px; }
 .terrain-tooltip, .soldier-options { background: var(--panel); color: var(--ink); }
+.route-option { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; text-align: left; }
+.route-option span { color: var(--ink-dim); font-size: 0.84rem; }
 .menu-button.primary { border-color: var(--accent); background: var(--accent); color: var(--bg); font-weight: 700; }
 .menu-button.primary:hover { background: #ffcf7d; }
 .menu-button:disabled { opacity: 0.4; cursor: not-allowed; }

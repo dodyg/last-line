@@ -54,11 +54,13 @@ import { latestNightContact, nightContactFor, recordNightGunfire } from './perce
 import { BUILDING_FACINGS, buildingArchitecture, buildingLevels, buildingSlot, containsBuilding, positionCapacity, positionFacing, unitBuildingHeight, unitEyeHeight, FLOOR_HEIGHT } from './buildings';
 import type { BuildingFacing, BuildingLevel, BuildingPosition } from './types';
 import { ELEVATION, elevationAt, elevationTraversal, slopeAt } from './elevation';
-import { canRun, runDuration, updateStamina } from './movement';
+import { canRun, isInfantry, runDuration, updateStamina } from './movement';
 import { damageTankComponent, tankImmobilized, TANK_COMPONENTS } from './tank-damage';
 import { nextSeasonalWeather, seasonForSeed, SEASON_WEATHER } from './seasons';
 import { strikeIsImminent } from './incoming-fire';
 import { insidePatrolArea, isPatrolRole, patrolArea, patrolPoints, patrolTerrain, validPatrolArea } from './patrol';
+import { defenseStations } from './defense';
+import { campaignRouteChoices, mapTerrainSeed } from '../content/campaign-routes';
 import { BRIDGE, bridgeContains, bridgeDeckHeight, bridgeFootHeight, bridgeKey, bridgeTraversal, unitBridge } from './bridges';
 import {
   acquireTarget,
@@ -104,6 +106,8 @@ import type {
   TerrainEffects,
   Building,
   FireOrder,
+  PatrolArea,
+  PatrolOrder,
   Specialization,
 } from './types';
 
@@ -120,18 +124,7 @@ export function sec(s: number): number {
 const BATTERY_RNG_SALT = 0x2b17;
 const UNIT_SEPARATION = { infantry: 13, vehicle: 46 } as const;
 
-/**
- * Terrain seed for a map of a campaign. Map 1 is the run's own seed, so a fresh
- * run and a restored one generate the identical first battlefield; each further
- * map derives its own seed from the same base. The sequence of maps is therefore
- * a fixed property of the run seed and a reload reproduces the same
- * battlefields. `mix` is one-to-one over the 32-bit range (an odd multiplier plus
- * a constant), so no two maps of a run share a seed.
- */
-export function mapTerrainSeed(baseSeed: number, mapNumber: number): number {
-  if (mapNumber <= 1) return baseSeed >>> 0;
-  return (Math.imul(mapNumber, 0x9e3779b1) + (baseSeed >>> 0)) >>> 0;
-}
+export { mapTerrainSeed } from '../content/campaign-routes';
 
 /**
  * Whether a victory came from marching the whole campaign clear. Both roads to
@@ -327,6 +320,7 @@ export class Simulation {
   static fromSnapshot(snap: SimSnapshot, content: Content = getContent()): Simulation {
     const base = snap.baseTerrainSeed ?? snap.seed;
     const mapNumber = snap.mapNumber ?? 1;
+    const mapSeed = snap.seed;
     // A save from before buildings existed has no record of them, so its map is
     // generated without any rather than with structures the save cannot describe.
     const withBuildings = snap.terrainHasBuildings !== false;
@@ -334,11 +328,11 @@ export class Simulation {
     const season = snap.campaignCountry !== undefined && (snap.terrainLayoutVersion ?? 1) >= 4
       ? campaignSeason(snap.campaignCountry, snap.mapsCleared ?? Math.max(0, mapNumber - 1), campaignGoal(snap))
       : snap.season ?? (snap.weather?.toLowerCase().includes('snow') ? 'winter' : seasonForSeed(snap.seed));
-    const sim = new Simulation(base, content, generateTerrain(mapTerrainSeed(base, mapNumber), withBuildings, snap.terrainLayoutVersion ?? 1, snap.campaignCountry, season, battlefieldSize), withBuildings);
+    const sim = new Simulation(base, content, generateTerrain(mapSeed, withBuildings, snap.terrainLayoutVersion ?? 1, snap.campaignCountry, season, battlefieldSize), withBuildings);
     const s = sim.state;
     s.battlefieldSize = battlefieldSize;
     // The constructor uses the run seed for identity; terrain lookups need this map's seed.
-    s.seed = mapTerrainSeed(base, mapNumber);
+    s.seed = mapSeed;
     const cloneUnit = (u: Unit): Unit => ({
       ...structuredClone(u),
       rockets: u.rockets ?? (u.team === 'friendly' && u.role === 'at' ? content.friendly.at.rockets ?? 0 : 0),
@@ -443,6 +437,8 @@ export class Simulation {
     s.sectorCaptured = snap.sectorCaptured ?? false;
     s.runMode = snap.runMode;
     s.sectorSupplyPending = snap.sectorSupplyPending ?? false;
+    s.routePending = snap.routePending === true;
+    if (snap.nextRouteSeed !== undefined) s.nextRouteSeed = snap.nextRouteSeed;
     s.baseTerrainSeed = base >>> 0;
     s.crossedUnits = (snap.crossedUnits ?? []).map(cloneUnit);
     // The crossing flag is the inverse of field presence, so it is rebuilt from
@@ -534,6 +530,8 @@ export class Simulation {
       sectorCaptured: s.sectorCaptured,
       runMode: s.runMode,
       sectorSupplyPending: s.sectorSupplyPending ?? false,
+      routePending: s.routePending === true,
+      ...(s.nextRouteSeed === undefined ? {} : { nextRouteSeed: s.nextRouteSeed }),
       baseTerrainSeed: s.baseTerrainSeed,
       crossedUnits: s.crossedUnits.map(cloneUnit),
       terrainHasBuildings: s.terrainHasBuildings,
@@ -1037,12 +1035,22 @@ export class Simulation {
     s.enemyArtilleryExposedUntil = 0;
     s.foodSupplyCooldown = 0;
     const credited = s.sectorCaptured;
+    const nextMapNumber = s.mapNumber + 1;
+    const nextSectorIndex = s.mapsCleared + 1;
     if (credited) s.mapsCleared += 1;
     s.captureTicks = 0;
     s.sectorCaptured = false;
     s.sectorSupplyPending = credited && s.mapsCleared < campaignGoal(s);
-    s.mapNumber += 1;
-    s.seed = mapTerrainSeed(s.baseTerrainSeed, s.mapNumber);
+    const branching = credited && s.campaignCountry !== undefined && (s.runMode === undefined || s.runMode === 'campaign') && !s.endless;
+    const routes = branching
+      ? campaignRouteChoices(s.campaignCountry!, s.baseTerrainSeed, nextMapNumber, nextSectorIndex)
+      : [];
+    const chosenRoute = branching && s.nextRouteSeed !== undefined && routes.some((route) => route.seed === s.nextRouteSeed)
+      ? s.nextRouteSeed : undefined;
+    s.mapNumber = nextMapNumber;
+    s.seed = chosenRoute ?? mapTerrainSeed(s.baseTerrainSeed, nextMapNumber);
+    delete s.routePending;
+    delete s.nextRouteSeed;
     s.season = s.campaignCountry === undefined ? seasonForSeed(s.seed) : campaignSeason(s.campaignCountry, s.mapsCleared, campaignGoal(s));
     s.weather = weatherForSeed(s.seed, s.campaignCountry, s.season);
     s.weatherChangeTick = s.ticks + sec(CONFIG.weatherChangeSeconds);
@@ -1140,6 +1148,8 @@ export class Simulation {
       s.captureTicks = Math.min(sec(CONFIG.crossing.captureSeconds), s.captureTicks + 1);
       if (s.captureTicks >= sec(CONFIG.crossing.captureSeconds)) {
         s.sectorCaptured = true;
+        s.routePending = s.campaignCountry !== undefined && (s.runMode === undefined || s.runMode === 'campaign')
+          && s.mapsCleared + 1 < campaignGoal(s);
         this.emit({ type: 'sectorCaptured' });
       } else if (s.ticks % CONFIG.tickRate === 0) {
         this.emit({ type: 'sectorCaptureProgress', ticks: s.captureTicks, total: sec(CONFIG.crossing.captureSeconds) });
@@ -1453,6 +1463,8 @@ export class Simulation {
         return this.commandMove(cmd.unitId, cmd.pos);
       case 'patrol':
         return this.commandPatrol(cmd.unitIds, cmd.from, cmd.to);
+      case 'defend':
+        return this.commandDefend(cmd.unitIds, cmd.from, cmd.to);
       case 'stopPatrol': {
         let stopped = false;
         for (const unit of this.state.units) {
@@ -1462,7 +1474,7 @@ export class Simulation {
           unit.path = []; unit.moveGoal = null; unit.running = false; unit.movementPace = 'walk';
           stopped = true;
         }
-        return stopped ? { ok: true } : { ok: false, reason: 'Select a patrolling rifleman, scout, sniper, or medic.' };
+        return stopped ? { ok: true } : { ok: false, reason: 'Select a patrolling or defending soldier.' };
       }
       case 'moveGroup':
         if (cmd.unitIds.length === 1) {
@@ -2096,9 +2108,118 @@ export class Simulation {
     return accepted ? { ok: true } : { ok: false, reason: 'No route from the selected soldiers to that patrol area.' };
   }
 
+  private commandDefend(unitIds: readonly number[], from: Vec2, to: Vec2): CommandResult {
+    const area = patrolArea(from, to);
+    if (!validPatrolArea(area, this.map)) return { ok: false, reason: 'Mark an area at least 48 × 48 inside the battlefield.' };
+    const stations = defenseStations(this.state.terrain, area);
+    if (stations.length < 2) return { ok: false, reason: 'No open defensive positions inside that area.' };
+    const selected = this.state.units.filter((unit) => unitIds.includes(unit.id) && unit.team === 'friendly' && isInfantry(unit)
+      && !unit.dead && unit.health > 0 && !unit.crossed && !unit.pinned);
+    if (!selected.length) return { ok: false, reason: 'Select an unpinned infantry soldier to defend an area.' };
+    let accepted = false;
+    for (const unit of selected) {
+      const start = this.buildingExit(unit) ?? unit.pos;
+      const threat = this.defenseThreat(area, unit);
+      const order = stations.map((_, index) => index)
+        .sort((a, b) => this.defenseStationScore(unit, stations[a]!, threat) - this.defenseStationScore(unit, stations[b]!, threat) || a - b);
+      for (const index of order) {
+        const goal = stations[index]!;
+        const route = insidePatrolArea(area, start)
+          ? findPath(patrolTerrain(this.state.terrain, area), start, goal, undefined, 'infantry', unit.bridgePosition)
+          : this.findUnitPath(unit, start, goal);
+        if (!route.reachable) continue;
+        if ((unit.buildingPosition || unit.buildingOrder) && !this.leaveBuilding(unit)) continue;
+        unit.patrol = { area: structuredClone(area), points: structuredClone(stations), nextPoint: index, retryTick: 0, mode: 'defend' };
+        this.cancelSupportRequest(unit);
+        this.cancelGunfireOrder(unit);
+        delete unit.dodgingStrike;
+        unit.path = route.waypoints;
+        unit.moveGoal = { ...goal };
+        unit.movementPace = 'walk';
+        unit.running = false;
+        this.emit({ type: 'moveOrdered', unitId: unit.id, pos: goal });
+        accepted = true;
+        break;
+      }
+    }
+    return accepted ? { ok: true } : { ok: false, reason: 'No route from the selected soldiers to that defensive area.' };
+  }
+
+  private defenseThreat(area: PatrolArea, observer: Unit): Unit | undefined {
+    const center = { x: (area.min.x + area.max.x) / 2, y: (area.min.y + area.max.y) / 2 };
+    const weapon = this.weaponOf(observer) ?? this.content.weapons.rifle!;
+    const visibility = (candidate: Unit) => this.visibilityMultiplierFor(observer, candidate);
+    let threat: Unit | undefined;
+    let best = Infinity;
+    for (const unit of this.state.units) {
+      if (unit.team !== 'enemy' || unit.dead || unit.health <= 0) continue;
+      if (!targetIsValid(this.content, this.state.terrain, this.state.sandbags, observer, unit, weapon, CONFIG,
+        this.state.trenches, this.state.smokes, visibility)) continue;
+      const distance = dist(unit.pos, center);
+      if (distance < best || (distance === best && threat !== undefined && unit.id < threat.id)) {
+        best = distance;
+        threat = unit;
+      }
+    }
+    return threat;
+  }
+
+  private defenseStationScore(unit: Unit, station: Vec2, threat: Unit | undefined): number {
+    return (threat ? dist(station, threat.pos) : 0) + dist(unit.pos, station) * 0.35 - this.groundCover(station) * 80;
+  }
+
+  private defensePath(unit: Unit, area: PatrolArea, goal: Vec2): ReturnType<typeof findPath> {
+    const start = this.buildingExit(unit) ?? unit.pos;
+    return insidePatrolArea(area, start)
+      ? findPath(patrolTerrain(this.state.terrain, area), start, goal, undefined, 'infantry', unit.bridgePosition)
+      : this.findUnitPath(unit, start, goal);
+  }
+
+  private updateDefense(unit: Unit, target: Unit | null, order: PatrolOrder): void {
+    if (target) { unit.path = []; unit.running = false; return; }
+    if (unit.path.length || this.state.ticks < order.retryTick) return;
+    order.retryTick = this.state.ticks + Math.round(CONFIG.tickRate * 1.5);
+    const current = Math.max(0, Math.min(order.points.length - 1, order.nextPoint));
+    let next = current;
+    const threat = this.defenseThreat(order.area, unit);
+    if (threat) {
+      const currentScore = this.defenseStationScore(unit, order.points[current]!, threat);
+      let bestScore = currentScore;
+      for (let index = 0; index < order.points.length; index++) {
+        const score = this.defenseStationScore(unit, order.points[index]!, threat);
+        if (score < bestScore - 0.001 || (Math.abs(score - bestScore) <= 0.001 && index < next)) {
+          bestScore = score;
+          next = index;
+        }
+      }
+      // Ignore marginal changes so a moving threat does not make a defender pace.
+      const chosenScore = this.defenseStationScore(unit, order.points[next]!, threat);
+      if (next !== current && chosenScore >= currentScore - 16) next = current;
+    }
+    const goal = order.points[next]!;
+    if (insidePatrolArea(order.area, unit.pos) && dist(unit.pos, goal) <= 6) {
+      order.nextPoint = next;
+      unit.path = [];
+      unit.moveGoal = { ...goal };
+      unit.running = false;
+      return;
+    }
+    const route = this.defensePath(unit, order.area, goal);
+    if (!route.reachable) {
+      order.retryTick = this.state.ticks + CONFIG.tickRate;
+      return;
+    }
+    order.nextPoint = next;
+    unit.path = route.waypoints;
+    unit.moveGoal = { ...goal };
+    unit.movementPace = 'walk';
+    unit.running = false;
+  }
+
   private updatePatrol(unit: Unit, target: Unit | null): void {
     const patrol = unit.patrol;
     if (!patrol || unit.pinned) return;
+    if (patrol.mode === 'defend') { this.updateDefense(unit, target, patrol); return; }
     // A patrol watches its assigned ground, stops to shoot, then resumes its leg.
     if (target) { unit.path = []; unit.running = false; return; }
     if (unit.path.length || this.state.ticks < patrol.retryTick) return;
@@ -3456,6 +3577,24 @@ export class Simulation {
     return { ok: true, reward: healed, unitId: soldier.id };
   }
 
+  /** Choose one of the offered roads to the next campaign sector. */
+  selectNextRoute(seed: number): CommandResult {
+    const s = this.state;
+    if (s.phase !== 'running') return { ok: false, reason: 'The battle is over.' };
+    if (s.campaignCountry === undefined || (s.runMode !== undefined && s.runMode !== 'campaign') || s.endless) {
+      return { ok: false, reason: 'Campaign routes apply only to campaign runs.' };
+    }
+    if (!s.routePending || !s.sectorCaptured) return { ok: false, reason: 'No next-sector route is waiting.' };
+    if (s.mapsCleared + 1 >= campaignGoal(s)) return { ok: false, reason: 'No sectors remain.' };
+    const choices = campaignRouteChoices(s.campaignCountry, s.baseTerrainSeed, s.mapNumber + 1, s.mapsCleared + 1);
+    if (!Number.isSafeInteger(seed) || !choices.some((choice) => choice.seed === seed)) {
+      return { ok: false, reason: 'That route is not available.' };
+    }
+    s.nextRouteSeed = seed >>> 0;
+    s.routePending = false;
+    return { ok: true };
+  }
+
   // -------------------------------------------------------------- placement
 
   /** Shared placement validation for UI previews. */
@@ -3644,6 +3783,8 @@ export class Simulation {
       if (!s.endless && sched.waveIndex >= authored - 1) {
         s.score += s.integrity * CONFIG.rewards.integrityBonusScore;
         s.sectorCaptured = (s.runMode !== 'operation' && s.runMode !== 'assault') || operationSector(s).holdSeconds === 0;
+        s.routePending = s.sectorCaptured && s.campaignCountry !== undefined
+          && (s.runMode === undefined || s.runMode === 'campaign') && s.mapsCleared + 1 < campaignGoal(s);
         sched.phase = 'advance';
         sched.spawnQueue = [];
         this.emit({ type: 'advanceAvailable' });
@@ -4556,6 +4697,7 @@ export class Simulation {
     // Resolve axis-by-axis so corridors don't trap units.
     const mode = isVehicle(this.content, unit) ? 'vehicle' : 'infantry';
     const tryStep = (pos: Vec2): void => {
+      if (unit.patrol?.mode === 'defend' && !insidePatrolArea(unit.patrol.area, pos)) return;
       if (this.isSolid(pos.x, pos.y) || !elevationTraversal(this.state.terrain, unit.pos, pos, mode).allowed) return;
       const step = bridgeTraversal(this.state.terrain, unit.pos, pos, unit.bridgePosition, mode);
       if (!step.allowed) return;
@@ -4996,6 +5138,7 @@ export class Simulation {
       return true;
     }
 
+    const defenseArea = unit.patrol?.mode === 'defend' ? unit.patrol.area : undefined;
     const stepOut = Math.max(96, Math.max(...strikes.map((strike) => strike.radius + 24)));
     const angleOffset = (unit.id % 16) * (Math.PI / 8);
     const options: Array<{ goal: Vec2; score: number }> = [];
@@ -5006,7 +5149,7 @@ export class Simulation {
         y: Math.max(12, Math.min(this.map.height - 12, unit.pos.y + Math.sin(angle) * stepOut)),
       };
       const goal = nearestOpenCell(this.state.terrain, proposed, 3);
-      if (goal === null) continue;
+      if (goal === null || (defenseArea && !insidePatrolArea(defenseArea, goal))) continue;
       const clearance = Math.min(...strikes.map((strike) => dist(goal, strike.pos) - strike.radius));
       const spacing = this.state.units
         .filter((other) => other.team === unit.team && other.id !== unit.id && other.health > 0)
@@ -5016,7 +5159,9 @@ export class Simulation {
     }
     options.sort((a, b) => b.score - a.score);
     for (const option of options.slice(0, 5)) {
-      const route = unit.team === 'enemy' ? this.findEnemyPath(unit.pos, option.goal, unit) : this.findUnitPath(unit, unit.pos, option.goal);
+      const route = defenseArea
+        ? this.defensePath(unit, defenseArea, option.goal)
+        : unit.team === 'enemy' ? this.findEnemyPath(unit.pos, option.goal, unit) : this.findUnitPath(unit, unit.pos, option.goal);
       if (!route.reachable) continue;
       unit.path = route.waypoints;
       // Keep a friendly's commanded goal so it can resume after the shells land.

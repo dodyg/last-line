@@ -14,6 +14,8 @@ export interface PatrolOrder {
   nextPoint: number;
   /** Retry a temporarily blocked leg at most once a second. */
   retryTick: number;
+  /** Absent on older patrol orders. A defensive sector repositions within the same area as threats change. */
+  mode?: 'patrol' | 'defend';
 }
 
 export type Team = 'friendly' | 'enemy';
@@ -784,6 +786,10 @@ export interface SimSnapshot {
   sectorCaptured?: boolean;
   /** A captured-sector reward waiting to be chosen on the next map. */
   sectorSupplyPending?: boolean;
+  /** A campaign sector was secured and its next route still needs a choice. */
+  routePending?: boolean;
+  /** Chosen route seed for the next campaign map; cleared when that map starts. */
+  nextRouteSeed?: number;
   /** Original run seed; map N's terrain seed is derived from it, so it survives save/restore. */
   baseTerrainSeed: number;
   /** Soldiers who have reached the north edge and are off this map's order of battle. */
@@ -877,6 +883,10 @@ export interface SimState {
   sectorCaptured: boolean;
   /** A captured-sector reward waiting to be chosen on the next map. */
   sectorSupplyPending?: boolean;
+  /** A campaign sector was secured and its next route still needs a choice. */
+  routePending?: boolean;
+  /** Chosen route seed for the next campaign map; cleared when that map starts. */
+  nextRouteSeed?: number;
   /** Original run seed; map N's terrain seed is derived from it. */
   baseTerrainSeed: number;
   /**
@@ -1005,6 +1015,7 @@ export type Command =
   | { type: 'leaveBuilding'; unitIds: number[] }
   | { type: 'move'; unitId: number; pos: Vec2 }
   | { type: 'patrol'; unitIds: number[]; from: Vec2; to: Vec2 }
+  | { type: 'defend'; unitIds: number[]; from: Vec2; to: Vec2 }
   | { type: 'stopPatrol'; unitIds: number[] }
   /**
    * A whole selection moved at once. The order carries the group rather than one

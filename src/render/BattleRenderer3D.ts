@@ -2344,7 +2344,7 @@ export class BattleRenderer3D implements RendererPort {
     // Geometry depends on commands and cursor positions, not on render frequency.
     const overlayKey = JSON.stringify([preview, drag, state.units
       .filter((unit) => selection.includes(unit.id) && !unit.dead && unit.health > 0)
-      .map((unit) => [unit.id, unit.roleDuty && [unit.roleDuty.kind, unit.roleDuty.origin, unit.roleDuty.target], unit.scoutReports, Math.floor(state.ticks / CONFIG.tickRate), unit.deployment && [unit.pos, unit.deployment.facing, unit.deployment.ticks === 0], unit.patrol?.area, unit.ambush && !unit.ambush.triggered && !unit.crossed
+      .map((unit) => [unit.id, unit.roleDuty && [unit.roleDuty.kind, unit.roleDuty.origin, unit.roleDuty.target], unit.scoutReports, Math.floor(state.ticks / CONFIG.tickRate), unit.deployment && [unit.pos, unit.deployment.facing, unit.deployment.ticks === 0], unit.patrol && [unit.patrol.area, unit.patrol.mode], unit.ambush && !unit.ambush.triggered && !unit.crossed
         ? [unit.pos, unit.ambush.facing, unit.ambush.range, unit.ambush.arcDegrees, unit.ambush.prepTicks > 0] : null])]);
     if (overlayKey !== this.overlayKey) {
       this.overlayKey = overlayKey;
@@ -2379,13 +2379,13 @@ export class BattleRenderer3D implements RendererPort {
       const patrolAreas = new Set<string>();
       for (const unit of state.units) {
         if (!unit.patrol || !selection.includes(unit.id) || unit.dead || unit.health <= 0) continue;
-        const key = JSON.stringify(unit.patrol.area);
+        const key = JSON.stringify([unit.patrol.area, unit.patrol.mode ?? 'patrol']);
         if (patrolAreas.has(key)) continue;
         patrolAreas.add(key);
-        this.drawPatrolArea(unit.patrol.area, 0x9bbf8a, unit.id);
+        this.drawPatrolArea(unit.patrol.area, unit.patrol.mode === 'defend' ? 0x6fa8dc : 0x9bbf8a, unit.id);
       }
       if (preview) {
-        const color = preview.valid ? 0x8dbb7a : 0xc95642;
+        const color = preview.valid ? (preview.kind === 'defend' ? 0x6fa8dc : 0x8dbb7a) : 0xc95642;
         for (const arc of preview.ambushArcs ?? []) this.drawAmbushArc(arc.origin, arc, color, true);
         if (preview.patrolArea) this.drawPatrolArea(preview.patrolArea, color);
         const ghost: THREE.Mesh<THREE.BufferGeometry> = new THREE.Mesh(drapedRingGeometry(state.terrain, preview.pos, 0, .31, .08), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false })); ghost.name = 'placement-preview'; this.overlayGroup.add(ghost);

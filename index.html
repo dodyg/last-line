@@ -306,6 +306,7 @@
               <button id="btn-headlights" class="action-button" hidden>Headlights: On</button>
 
               <div class="unit-field-actions">
+                <button id="btn-defend" class="action-button" type="button" aria-pressed="false" hidden>Defend area</button>
                 <button id="btn-patrol" class="action-button" type="button" aria-pressed="false" hidden>Patrol area</button>
                 <button id="btn-light-fire" class="action-button" type="button" hidden>Light small fire</button>
                 <button id="btn-demolish-fence" class="action-button" type="button" hidden>Demolish fence · Free</button>
@@ -543,6 +544,22 @@
 
 
 
+      <div id="overlay-route" class="overlay" hidden>
+
+        <div class="panel">
+
+          <h2>Choose the next sector</h2>
+
+          <p class="subtle">Pick one of the routes before marching north. Each route previews its terrain, battlefield size, weather, and enemy approach.</p>
+
+          <div id="route-options" class="button-stack"></div>
+
+        </div>
+
+      </div>
+
+
+
       <div id="overlay-sector-supply" class="overlay" hidden>
 
         <div class="panel">
@@ -613,6 +630,8 @@
 
                 <li>Select one or more <strong>Riflemen, Snipers, or Medics</strong>, press <strong>Patrol area</strong>, then click two opposite corners. They walk a repeating route inside the area. Fighters stop to engage enemies; medics pause to treat nearby wounded soldiers at the same floor height, then resume their route. <strong>Stop patrol</strong>, a move order, or a building order ends the patrol. Esc or right-click cancels marking the area.</li>
 
+                <li>Select one or more <strong>infantry</strong>, press <strong>Defend area</strong>, then click two opposite corners. Assigned soldiers take fighting positions inside the marked defensive sector and shift to a better position within its boundaries as the nearest threat changes. They stay inside the area and pause to fight or treat wounded before repositioning. <strong>Stop defense</strong>, a move order, or a building order ends the order. Esc or right-click cancels marking the area.</li>
+
                 <li>Soldiers normally <strong>walk</strong>. <strong>Double right-click</strong> a destination, or press <strong>Run</strong> while moving, at about twice walking speed. A soldier with average endurance can run for eight seconds. Running stands soldiers upright and spends stamina; exhaustion or arrival restores walking. Walking recovers stamina, and resting recovers it faster. Use <strong>Stance</strong> to cycle standing, crouching, and prone, or <strong>Crawl</strong> to move slowly while prone. Pinned soldiers stay down, and steep slopes require crawling.</li>
 
                 <li><strong>Space</strong> pauses/resumes (ignored while typing or a button has focus).</li>
@@ -650,7 +669,7 @@
 
                 <li>Axis forces cross the southern line to damage its integrity. Defeat at zero integrity.</li>
 
-                <li><strong>Marching north.</strong> Clear all 15 waves to secure the sector. Then order every soldier into the pale exit strip to advance; the next map starts again at wave 1. On arrival, choose either 8 supply points or medical resupply for one wounded soldier (up to 35 HP). You may evacuate early to preserve the squad, but an uncleared sector earns no campaign credit. Veterans keep their wounds, experience, kills and upgrades. Field defenses and enemies stay behind.</li>
+                <li><strong>Marching north.</strong> Clear all 15 waves to secure the sector. In a campaign, choose one of three routes to the next sector; the preview shows its terrain, size, weather, and enemy approach. Then order every soldier into the pale exit strip to advance; the next map starts again at wave 1. On arrival, choose either 8 supply points or medical resupply for one wounded soldier (up to 35 HP). You may evacuate early to preserve the squad, but an uncleared sector earns no campaign credit. Veterans keep their wounds, experience, kills and upgrades. Field defenses and enemies stay behind.</li>
 
                 <li><strong>Ambush orders.</strong> Select armed infantry, choose an ambush arc width, click the ambush icon, then click the battlefield to set direction and trigger range. After 3 seconds preparing, soldiers hold guns and grenades until a visible enemy enters the cone. Their first burst gains 35% accuracy and double suppression, then normal fire resumes. Smoke and blocked sight prevent triggering. Moving, changing fire orders, or clicking Cancel ambush cancels it. Preparation and opening bonuses survive Continue.</li>
                 <li><strong>Enemy sapper teams.</strong> From wave 8, a marked demolition specialist advances with two rifle escorts. They target bunkers, occupied buildings and bridges. Planting takes 4 seconds: pin the sapper to pause it, or kill him to cancel. An armed charge has an 8-second fuse that keeps burning after the team dies. Evacuate the red blast ring! The charge demolishes its targeted bunker or bridge and heavily damages its targeted building. Demolished bridges become water crossings; engineers can build replacement pontoons.</li>

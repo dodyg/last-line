@@ -9,6 +9,7 @@ import type { CampaignCountry, FriendlyRole, Unit } from '../simulation/types';
 import { CAMPAIGNS, CAMPAIGN_COUNTRIES } from '../content/campaigns';
 import { CAMPAIGN_STORIES, type FieldDispatch } from '../content/campaign-story';
 import { renderCampaignBriefing } from './campaign-briefing';
+import type { CampaignRouteOption } from './campaign-route';
 import { RecruitmentScreen } from './recruitment';
 import { personnelReport } from './personnel';
 import type { Personnel, SimState } from '../simulation/types';
@@ -31,6 +32,7 @@ export interface MenusCallbacks {
   onVoicePreview?(): string | Promise<string>;
   onResetCamera?(): void;
   onSectorSupply(choice: 'points' | 'medical', unitId?: number): void;
+  onRouteChoice(seed: number): void;
   onMapReviewOpen(): void;
   onMapReviewGenerate(country: CampaignCountry): string;
   onMapReviewClose(): void;
@@ -65,6 +67,7 @@ interface Overlays {
   settings: HTMLElement;
   mapReview: HTMLElement;
   sectorSupply: HTMLElement;
+  route: HTMLElement;
 }
 
 export class Menus {
@@ -98,6 +101,7 @@ export class Menus {
       settings: required('overlay-settings'),
       mapReview: required('overlay-map-review'),
       sectorSupply: required('overlay-sector-supply'),
+      route: required('overlay-route'),
     };
     this.pauseNote = document.createElement('p');
     this.pauseNote.className = 'subtle';
@@ -387,6 +391,27 @@ export class Menus {
       }
     }
     this.el.sectorSupply.hidden = false;
+  }
+
+  showRouteChoice(options: readonly CampaignRouteOption[]): void {
+    this.hideAll();
+    const container = required('route-options');
+    container.replaceChildren();
+    options.forEach((option, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'menu-button route-option';
+      const title = document.createElement('strong');
+      title.textContent = `Route ${index + 1} · ${option.title}`;
+      const terrain = document.createElement('span');
+      terrain.textContent = `Terrain: ${option.terrain}`;
+      const opposition = document.createElement('span');
+      opposition.textContent = `Opposition: ${option.opposition}`;
+      button.append(title, terrain, opposition);
+      button.addEventListener('click', () => this.cb.onRouteChoice(option.seed));
+      container.append(button);
+    });
+    this.el.route.hidden = false;
   }
 
   showHelp(): void {

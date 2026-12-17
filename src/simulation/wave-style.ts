@@ -5,10 +5,15 @@ import type { SimState, Unit, Vec2 } from './types';
 export const styles = ['Classic', 'Rally', 'Rush', 'Split'] as const;
 export type WaveStyle = typeof styles[number];
 
+/** Route-independent style lookup, also used to preview a future sector. */
+export function waveStyleFor(seed: number, mapsCleared: number, waveIndex: number): WaveStyle {
+  if (waveIndex === 0) return 'Classic';
+  return styles[1 + ((seed >>> 0) + waveIndex + mapsCleared) % 3]!;
+}
+
 /** No RNG draws or hidden player positions. Same map and wave always get the same style. */
 export function waveStyle(s: SimState): WaveStyle {
-  if (s.scheduler.waveIndex === 0) return 'Classic';
-  return styles[1 + ((s.seed >>> 0) + s.scheduler.waveIndex + s.mapsCleared) % 3]!;
+  return waveStyleFor(s.seed, s.mapsCleared, s.scheduler.waveIndex);
 }
 
 /** Change spacing in time, never the authored roster, stats, or victory conditions. */
