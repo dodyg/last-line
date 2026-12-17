@@ -21,17 +21,21 @@ export class RecruitmentScreen {
       <div class="recruit-columns">
         <section aria-labelledby="recruit-equipment-heading"><h3 id="recruit-equipment-heading">Equipment</h3>
           <label for="recruit-weapon">Primary weapon</label><select id="recruit-weapon"></select>
-          <p id="recruit-weapon-description"></p><p id="recruit-weapon-history" class="subtle"></p>
-          <dl id="recruit-weapon-stats" class="weapon-stats"></dl>
-          <h3>Standard role kit</h3><p id="recruit-role-kit"></p>
-          <p class="subtle">Attributes start at 25–75. Every three cleared waves survived adds +1 to each, up to 100. Role abilities and standard ammunition are included.</p>
+          <p id="recruit-weapon-description" class="recruit-weapon-note"></p>
         </section>
         <section aria-labelledby="recruit-orders-heading"><h3 id="recruit-orders-heading">Initial orders</h3><label for="recruit-stance">Posture</label><select id="recruit-stance"><option value="standing">Standing · fastest movement</option><option value="crouching">Crouching · lower profile</option><option value="prone">Prone · lowest profile</option></select>
           <label for="recruit-fire-order">Fire order</label><select id="recruit-fire-order"></select>
-          <p class="subtle">Posture and fire orders can be changed in the field.</p>
+          <p class="subtle recruit-orders-note">Posture and fire orders can be changed in the field.</p>
         </section>
       </div>
-      <footer><dl id="recruit-cost-breakdown" class="weapon-stats"></dl><p id="recruit-build-status" role="status"></p>
+      <p class="recruit-kit"><span class="recruit-kit-label">Standard role kit</span><span id="recruit-role-kit"></span></p>
+      <details class="recruit-more"><summary>Weapon stats &amp; history</summary>
+        <div class="recruit-more-grid">
+          <div><p id="recruit-weapon-history" class="subtle"></p><dl id="recruit-weapon-stats" class="weapon-stats"></dl></div>
+          <p class="subtle">Attributes start at 25–75. Every three cleared waves survived adds +1 to each, up to 100. Role abilities and standard ammunition are included.</p>
+        </div>
+      </details>
+      <footer><p id="recruit-cost-breakdown" class="recruit-costs"></p><p id="recruit-build-status" role="status"></p>
         <div class="dialog-actions"><button id="btn-recruit-cancel" class="menu-button" type="button">Cancel</button><button id="btn-recruit-deploy" class="menu-button primary" type="submit">Choose deployment position</button></div>
         <p class="subtle">Points are spent only when you place this soldier in the southern deployment zone.</p>
       </footer></form>`;
@@ -47,7 +51,7 @@ export class RecruitmentScreen {
     this.root.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.cancel(); }
       if (event.key !== 'Tab') return;
-      const controls = [...this.root.querySelectorAll<HTMLElement>('select:not(:disabled), button:not(:disabled), a[href]')];
+      const controls = [...this.root.querySelectorAll<HTMLElement>('select:not(:disabled), button:not(:disabled), summary, a[href]')];
       const first = controls[0]!, last = controls.at(-1)!;
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
@@ -90,8 +94,10 @@ export class RecruitmentScreen {
     if (role === 'rifleman' || role === 'engineer' || role === 'assault_infantry') kit.push(`${CONFIG.smoke.startingGrenades} smoke grenade${CONFIG.smoke.startingGrenades === 1 ? '' : 's'}`);
     this.get('#recruit-role-kit').textContent = kit.join(' · ');
     this.root.hidden = false; this.render();
-    this.get<HTMLButtonElement>('#btn-recruit-cancel').focus({ preventScroll: true });
-    this.get('.recruit-columns').scrollTop = 0;
+    this.get<HTMLElement>('.recruit-panel').scrollTop = 0;
+    const initialControl = this.root.querySelector<HTMLElement>('.recruit-columns select:not(:disabled)')
+      ?? this.get<HTMLButtonElement>('#btn-recruit-cancel');
+    initialControl.focus({ preventScroll: true });
   }
 
   private read(): RecruitBuild {
@@ -119,12 +125,12 @@ export class RecruitmentScreen {
     const cost = 'cost' in result ? result.cost : roleCost;
     const duplicateCost = roleCost - base;
     const weaponCost = build.weaponId && build.weaponId !== content.friendly[this.role].weapon ? issue?.cost ?? 0 : 0;
-    this.rows('#recruit-cost-breakdown', [
-      ['Recruit', `${base} pt`],
-      ...(duplicateCost > 0 ? [['Duplicate role', `+${duplicateCost} pt`]] : []),
-      ['Weapon change', `${weaponCost} pt`],
-      ['Total / available', `${cost} / ${this.points} pt`],
-    ]);
+    this.get('#recruit-cost-breakdown').textContent = [
+      `Recruit ${base} pt`,
+      ...(duplicateCost > 0 ? [`Duplicate role +${duplicateCost} pt`] : []),
+      `Weapon change ${weaponCost} pt`,
+      `Total / available ${cost} / ${this.points} pt`,
+    ].join(' · ');
     const error = 'error' in result ? result.error : cost > this.points ? `Need ${cost - this.points} more points.` : 'Build ready. Choose a position next.';
     this.get('#recruit-build-status').textContent = error;
     this.get<HTMLButtonElement>('#btn-recruit-deploy').disabled = 'error' in result || cost > this.points;

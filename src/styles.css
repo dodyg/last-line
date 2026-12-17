@@ -921,22 +921,37 @@ button:focus-visible, input:focus-visible {
 .weapon-stats dt { color: var(--ink-dim); }
 .weapon-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
-.recruit-panel { display: flex; flex-direction: column; width: min(880px, 94vw); max-width: 880px; height: min(850px, 92dvh); max-height: 92dvh; overflow: hidden; text-align: left; }
+.recruit-panel { display: flex; flex-direction: column; width: min(720px, 94vw); max-width: 720px; height: auto; max-height: 92dvh; overflow-y: auto; text-align: left; }
 .recruit-panel header, .recruit-panel footer { flex: none; }
-.recruit-eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: .72rem; color: var(--accent); }
-.recruit-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin: .5rem 0; min-height: 0; overflow-y: auto; padding-right: .35rem; scrollbar-width: thin; scrollbar-color: var(--accent) var(--panel-edge); }
+.recruit-eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: .72rem; color: var(--accent); margin: 0 0 .2rem; }
+.recruit-panel h2 { margin: 0 0 .3rem; }
+#recruit-role-description { margin: 0 0 .55rem; font-size: .82rem; line-height: 1.4; }
+.recruit-columns { display: grid; grid-template-columns: 1.15fr .85fr; gap: 1.2rem; margin: .35rem 0 .5rem; }
 .recruit-columns section { min-width: 0; }
-.recruit-panel h3 { color: var(--accent); font-size: .9rem; margin: 1rem 0 .65rem; }
-.recruit-panel label { display: block; font-size: .8rem; margin-top: .65rem; color: var(--ink-dim); }
-.recruit-panel select { width: 100%; min-height: 2.5rem; padding: .5rem; background: var(--bg); color: var(--ink); border: 1px solid var(--panel-edge); }
-.recruit-panel p { line-height: 1.5; font-size: .85rem; }
-.recruit-panel .weapon-stats { font-size: .82rem; }
-.recruit-panel footer { border-top: 1px solid var(--panel-edge); padding-top: .75rem; }
-.recruit-panel footer .weapon-stats { max-width: 360px; }
-.recruit-panel .dialog-actions { flex-wrap: wrap; }
+.recruit-panel h3 { color: var(--accent); font-size: .86rem; margin: .35rem 0 .25rem; }
+.recruit-panel label { display: block; font-size: .78rem; margin-top: .35rem; color: var(--ink-dim); }
+.recruit-panel select { width: 100%; min-height: 2.2rem; padding: .35rem .5rem; background: var(--bg); color: var(--ink); border: 1px solid var(--panel-edge); }
+.recruit-panel p { line-height: 1.4; font-size: .82rem; }
+.recruit-weapon-note { margin: .45rem 0 0; color: var(--ink-dim); }
+.recruit-orders-note { margin-top: .45rem; }
+.recruit-kit { display: flex; flex-wrap: wrap; gap: .25rem .6rem; margin: .15rem 0 .45rem; color: var(--ink-dim); }
+.recruit-kit-label { color: var(--accent); font-weight: 600; }
+.recruit-panel .weapon-stats { font-size: .8rem; }
+.recruit-more { border-top: 1px solid var(--panel-edge); border-bottom: 1px solid var(--panel-edge); margin: .15rem 0 .5rem; }
+.recruit-more summary { display: flex; align-items: center; gap: .35rem; list-style: none; cursor: pointer; padding: .45rem 0; color: var(--ink); font-size: .82rem; }
+.recruit-more summary::-webkit-details-marker { display: none; }
+.recruit-more summary::after { content: '▸'; margin-left: auto; color: var(--ink-dim); }
+.recruit-more[open] summary::after { content: '▾'; }
+.recruit-more-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: .1rem 0 .55rem; }
+.recruit-more-grid p { margin: .15rem 0 .4rem; }
+.recruit-panel footer { border-top: 1px solid var(--panel-edge); padding-top: .55rem; }
+.recruit-costs { margin: 0 0 .2rem; color: var(--ink-dim); font-size: .78rem; }
+#recruit-build-status { margin: .15rem 0 .45rem; color: var(--accent); }
+.recruit-panel .dialog-actions { flex-wrap: wrap; margin-top: 0; }
 .recruit-panel .dialog-actions button { flex: 1 1 180px; }
 @media (max-width: 640px) {
   .recruit-columns { grid-template-columns: 1fr; gap: .5rem; }
+  .recruit-more-grid { grid-template-columns: 1fr; gap: .4rem; }
   .recruit-panel { padding: 1rem; }
 }
 
