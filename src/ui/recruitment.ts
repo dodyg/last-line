@@ -72,12 +72,12 @@ export class RecruitmentScreen {
     this.get<HTMLSelectElement>('#recruit-weapon').replaceChildren(...weapons.map((id) => {
       const option = document.createElement('option'); option.value = id;
       const surcharge = id === def.weapon ? 0 : ARMORY.find((issue) => issue.id === id)?.cost ?? 0;
-      option.textContent = `${content.weapons[id]?.name ?? (role === 'mortarman' ? 'M2 60 mm mortar' : 'Medical supplies')} · ${surcharge ? `+${surcharge} pt` : 'Included'}`;
+      option.textContent = `${content.weapons[id]?.name ?? (role === 'mortarman' ? 'M2 60 mm mortar' : role === 'jeep_transport' ? 'Unarmed transport vehicle' : 'Medical supplies')} · ${surcharge ? `+${surcharge} pt` : 'Included'}`;
       return option;
     }));
     this.get<HTMLSelectElement>('#recruit-weapon').value = def.weapon ?? '';
     this.get<HTMLSelectElement>('#recruit-weapon').disabled = choices.length < 2;
-    const vehicle = role === 'gun_truck';
+    const vehicle = role === 'gun_truck' || role === 'jeep_transport';
     const stance = this.get<HTMLSelectElement>('#recruit-stance'); stance.value = 'standing'; stance.disabled = vehicle;
     const labels = { auto: 'Automatic targeting', antiArmor: 'Prioritize armor', stopBreakthrough: 'Stop breakthroughs', holdGrenades: 'Hold grenades', seekGunfire: 'Seek heard gunfire', returnFire: 'Return fire only' };
     const orders = this.get<HTMLSelectElement>('#recruit-fire-order');
@@ -91,6 +91,7 @@ export class RecruitmentScreen {
     if (def.rockets) kit.push(`${def.rockets} rockets`);
     if (def.mortarBombs) kit.push(`${def.mortarBombs} mortar bombs`);
     if (def.heal) kit.push(`Medical supplies · ${def.heal.amount} HP per treatment`);
+    if (role === 'jeep_transport') kit.push(`Carries ${CONFIG.jeepTransport.capacity} infantry · ${Math.round(CONFIG.jeepTransport.roadSpeedMult * 100)}% road speed`);
     if (role === 'rifleman' || role === 'engineer' || role === 'assault_infantry') kit.push(`${CONFIG.smoke.startingGrenades} smoke grenade${CONFIG.smoke.startingGrenades === 1 ? '' : 's'}`);
     this.get('#recruit-role-kit').textContent = kit.join(' · ');
     this.root.hidden = false; this.render();
@@ -118,7 +119,7 @@ export class RecruitmentScreen {
       ['Damage per hit', `${Math.round(weapon.damage * 10) / 10}`],
       ['Base firing cycle', `${(weapon.reloadTicks / CONFIG.tickRate).toFixed(1)}s`],
       ['Shots per burst', `${weapon.burstShots}`],
-    ] : [['Equipment', this.role === 'mortarman' ? 'Indirect fire mortar' : 'Medical treatment']]);
+    ] : [['Equipment', this.role === 'mortarman' ? 'Indirect fire mortar' : this.role === 'jeep_transport' ? `Unarmed transport · ${CONFIG.jeepTransport.capacity} passenger seats` : 'Medical treatment']]);
     const result = recruitBuild(content, this.role, build, this.existingSameRole);
     const base = CONFIG.costs.recruit[this.role];
     const roleCost = recruitRoleCost(this.role, this.existingSameRole);

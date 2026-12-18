@@ -30,7 +30,7 @@ export function updateCrew(unit: Unit, target: Unit | null, moved: boolean): boo
   return deployment.ticks === 0;
 }
 export function specialistPriority(shooter: Unit, target: Unit): number {
-  if (shooter.role === 'at_gun') return ['vehicle','gun_truck','troop_transport'].includes(target.role) ? .1 : 2;
+  if (shooter.role === 'at_gun') return ['vehicle','gun_truck','jeep_transport','troop_transport'].includes(target.role) ? .1 : 2;
   if (shooter.role === 'sharpshooter') return ['medic','radio_engineer','supply_officer','officer','mortarman','scout'].includes(target.role) ? .2 : 1;
   return 1;
 }

@@ -16,7 +16,7 @@ export const ATTRIBUTE_GROWTH_WAVES = 3;
 /** Field experience grows slowly, including for soldiers in support roles. */
 export function trainSoldierAttributes(unit: Unit): void {
   if (unit.team !== 'friendly' || unit.dead || unit.health <= 0 || unit.crossed
-    || ['vehicle', 'gun_truck', 'troop_transport'].includes(unit.role)) return;
+    || ['vehicle', 'gun_truck', 'jeep_transport', 'troop_transport'].includes(unit.role)) return;
   unit.attributeTrainingWaves = (unit.attributeTrainingWaves ?? 0) + 1;
   if (unit.attributeTrainingWaves < ATTRIBUTE_GROWTH_WAVES) return;
   unit.attributeTrainingWaves = 0;
@@ -51,7 +51,7 @@ export function generateStartingAccuracySkill(seed: number, id: number, baseline
 
 /** Neutral legacy ratings and vehicle immunity keep existing equipment stats intact. */
 export function soldierAttributeMultiplier(unit: Unit, key: keyof SoldierAttributes): number {
-  if (['vehicle', 'gun_truck', 'troop_transport'].includes(unit.role)) return 1;
+  if (['vehicle', 'gun_truck', 'jeep_transport', 'troop_transport'].includes(unit.role)) return 1;
   return 1 + ((unit.attributes?.[key] ?? 50) - 50) * .004;
 }
 

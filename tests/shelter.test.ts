@@ -119,7 +119,7 @@ describe('weather shelters', () => {
     sim.state.shelters.push({ id: sim.state.nextEntityId++, pos: { x: 480, y: 600 } });
     const checked = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
     if ('error' in checked) throw new Error(checked.error);
-    expect(checked.snap.schemaVersion).toBe(35);
+    expect(checked.snap.schemaVersion).toBe(36);
     expect(checked.snap.shelters).toEqual(sim.state.shelters);
     const restored = Simulation.fromSnapshot(checked.snap);
     expect(restored.state.shelters).toEqual(sim.state.shelters);

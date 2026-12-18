@@ -13,7 +13,7 @@ export interface VehicleTrack { unitId: number; from: Vec2; to: Vec2; tick: numb
 export function recordVehicleTracks(state: SimState, zones: TerrainData['zones']): void {
   const tracks = state.vehicleTracks ??= [];
   for (const unit of state.units) {
-    if (unit.dead || unit.health <= 0 || unit.crossed || !['vehicle', 'gun_truck', 'troop_transport'].includes(unit.role)) continue;
+    if (unit.dead || unit.health <= 0 || unit.crossed || !['vehicle', 'gun_truck', 'jeep_transport', 'troop_transport'].includes(unit.role)) continue;
     const dx = unit.pos.x - unit.prevPos.x, dy = unit.pos.y - unit.prevPos.y, distance = Math.hypot(dx, dy);
     if (distance < .01 || distance > 8) continue;
     const points = [unit.prevPos, { x: (unit.prevPos.x + unit.pos.x) / 2, y: (unit.prevPos.y + unit.pos.y) / 2 }, unit.pos];

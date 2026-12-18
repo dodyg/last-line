@@ -154,6 +154,10 @@ export interface HudCallbacks {
 
   onHeadlights(): void;
 
+  onBoardTransport(): void;
+
+  onUnloadTransport(): void;
+
   onSpecialization(specialization: Specialization): void;
   onPromote(): void;
 
@@ -365,6 +369,10 @@ interface Elements {
 
   btnHeadlights: HTMLButtonElement;
 
+  btnBoardTransport: HTMLButtonElement;
+
+  btnUnloadTransport: HTMLButtonElement;
+
   specializationControls: HTMLElement;
 
   specializationSelect: HTMLSelectElement;
@@ -472,6 +480,8 @@ const SPECIALIZATION_CHOICES: Record<FriendlyRole, Array<{ value: Specialization
   officer: [{ value: 'steadyAim', label: 'Steady aim (+12% accuracy)' }, { value: 'fastReload', label: 'Fast reload (−15%)' }, { value: 'forcedMarch', label: 'Forced march (+20% movement speed)' }, { value: 'camouflage', label: 'Camouflage (−25% enemy detection range)' }],
 
   gun_truck: [{ value: 'steadyAim', label: 'Steady aim (+12% accuracy)' }, { value: 'fastReload', label: 'Fast reload (−15%)' }, { value: 'suppressor', label: 'Suppressor (+50% suppression)' }, { value: 'forcedMarch', label: 'Forced march (+20% movement speed)' }],
+
+  jeep_transport: [{ value: 'forcedMarch', label: 'Forced march (+20% movement speed)' }, { value: 'camouflage', label: 'Camouflage (−25% enemy detection range)' }],
 
 };
 
@@ -759,6 +769,10 @@ export class Hud {
 
       btnHeadlights: required('btn-headlights'),
 
+      btnBoardTransport: required('btn-board-transport') as HTMLButtonElement,
+
+      btnUnloadTransport: required('btn-unload-transport') as HTMLButtonElement,
+
       specializationControls: required('specialization-controls'),
 
       specializationSelect: required('sel-specialization') as HTMLSelectElement,
@@ -902,6 +916,10 @@ export class Hud {
 
     this.el.btnHeadlights.addEventListener('click', () => this.cb.onHeadlights());
 
+    this.el.btnBoardTransport.addEventListener('click', () => this.cb.onBoardTransport());
+
+    this.el.btnUnloadTransport.addEventListener('click', () => this.cb.onUnloadTransport());
+
     this.el.btnSpecialization.addEventListener('click', () => this.cb.onSpecialization(this.el.specializationSelect.value as Specialization));
     this.serviceFile = new ServiceFile(() => this.cb.onPromote());
 
@@ -957,7 +975,7 @@ export class Hud {
 
     this.el.recruitButtons.replaceChildren();
 
-    const roles: FriendlyRole[] = ['rifleman', 'mg', 'medic', 'supply_officer', 'at', 'sniper', 'engineer', 'radio_engineer', 'officer', 'mortarman', 'gun_truck', 'scout', 'heavy_mg', 'assault_infantry', 'at_gun', 'grenadier', 'flamethrower'];
+    const roles: FriendlyRole[] = ['rifleman', 'mg', 'medic', 'supply_officer', 'at', 'sniper', 'engineer', 'radio_engineer', 'officer', 'mortarman', 'gun_truck', 'jeep_transport', 'scout', 'heavy_mg', 'assault_infantry', 'at_gun', 'grenadier', 'flamethrower'];
 
     for (const role of roles) {
 
@@ -1906,7 +1924,7 @@ export class Hud {
 
     this.el.btnSmoke.textContent = primary === null ? 'Smoke grenade · select one' : `Smoke grenade · ${primary.smokeGrenades ?? 0}`;
 
-    this.el.btnLightFire.hidden = selection.length === 0 || (primary !== null && (primary.role === 'gun_truck' || primary.role === 'vehicle'));
+    this.el.btnLightFire.hidden = selection.length === 0 || (primary !== null && isVehicle(getContent(), primary));
 
     const fireError = campfireError(state, primary ?? undefined);
 
@@ -1918,7 +1936,7 @@ export class Hud {
 
     this.el.btnLightFire.title = fireError ?? `Light a free fire at this soldier's position for ${CONFIG.campfire.durationSeconds}s. Illuminates ${CONFIG.campfire.radius}px for both sides. One fire per soldier at a time; extinguished at dawn.`;
 
-    const ability = primary ? ROLE_ABILITIES[primary.role] : undefined;
+    const ability = primary && primary.aboardJeepId === undefined ? ROLE_ABILITIES[primary.role] : undefined;
     this.roleAbilityButton.hidden = !ability || selection.length !== 1;
     this.roleAbilityButton.disabled = !primary || !!primary.panicTicks || primary.pinned || primary.crossed === true || (!primary.roleDuty && (primary.roleCooldown ?? 0) > 0);
     const duty = primary?.roleDuty;
@@ -1958,7 +1976,7 @@ export class Hud {
 
       this.el.btnFireOrder.setAttribute('aria-label', `Fire order: ${FIRE_ORDER_LABELS[order]}`);
 
-      const sharedOrdersExcludeGrenades = selection.some((unit) => unit.role === 'gun_truck');
+      const sharedOrdersExcludeGrenades = selection.some((unit) => unit.role === 'gun_truck' || unit.role === 'jeep_transport');
 
       this.el.btnFireOrder.title = order === 'returnFire'
 
@@ -1976,7 +1994,7 @@ export class Hud {
 
     }
 
-    const selectedInfantry = selection.filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
+    const selectedInfantry = selection.filter((unit) => !isVehicle(getContent(), unit) && unit.aboardJeepId === undefined);
 
     const patrolUnits = selection.filter((unit) => isPatrolRole(unit.role));
 
@@ -2045,7 +2063,7 @@ export class Hud {
 
     }
 
-    const selectedVehicles = selection.filter((unit) => unit.team === 'friendly' && (unit.role === 'gun_truck' || unit.role === 'vehicle'));
+    const selectedVehicles = selection.filter((unit) => unit.team === 'friendly' && (unit.role === 'gun_truck' || unit.role === 'vehicle' || unit.role === 'jeep_transport'));
 
     this.el.btnHeadlights.hidden = selectedVehicles.length === 0;
 
@@ -2064,6 +2082,41 @@ export class Hud {
       this.el.btnHeadlights.title = 'At night, headlights on restore daytime speed but make vehicles easier to spot and hit. Lights off keep the 25% night speed penalty and conceal the vehicle.';
 
     }
+
+    const selectedJeeps = selection.filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport');
+
+    const usableJeeps = selectedJeeps.filter((unit) => !unit.pinned);
+
+    const boardableInfantry = selection.filter((unit) => unit.team === 'friendly' && !isVehicle(getContent(), unit)
+      && unit.role !== 'at_gun' && unit.aboardJeepId === undefined && !unit.pinned && !unit.buildingPosition && !unit.buildingOrder);
+
+    const jeepHasRoom = usableJeeps.some((unit) => (unit.jeepPassengers?.length ?? 0) < CONFIG.jeepTransport.capacity);
+
+    const showBoardTransport = selectedJeeps.length > 0
+      ? selectedJeeps.some((unit) => (unit.jeepPassengers?.length ?? 0) < CONFIG.jeepTransport.capacity) : boardableInfantry.length > 0;
+
+    this.el.btnBoardTransport.hidden = !showBoardTransport;
+
+    this.el.btnBoardTransport.disabled = !showBoardTransport || (selectedJeeps.length > 0 && !jeepHasRoom);
+
+    this.el.btnBoardTransport.textContent = selectedJeeps.length > 0 ? 'Load nearby infantry' : 'Board Jeep';
+
+    this.el.btnBoardTransport.title = selectedJeeps.length > 0
+      ? usableJeeps.length === 0 ? 'The Jeep is pinned and cannot take passengers until suppression drops.'
+        : `Load up to ${CONFIG.jeepTransport.capacity} nearby friendly infantry into this Jeep.`
+      : `Board selected infantry into the nearest friendly Jeep within ${CONFIG.jeepTransport.boardRange}px. A Jeep carries up to ${CONFIG.jeepTransport.capacity} passengers.`;
+
+    const jeepPassengers = selectedJeeps.reduce((total, unit) => total + (unit.jeepPassengers?.length ?? 0), 0);
+
+    this.el.btnUnloadTransport.hidden = selectedJeeps.length === 0;
+
+    this.el.btnUnloadTransport.disabled = selectedJeeps.length === 0 || jeepPassengers === 0;
+
+    this.el.btnUnloadTransport.textContent = selectedJeeps.length === 1
+      ? `Unload passengers (${jeepPassengers}/${CONFIG.jeepTransport.capacity})` : 'Unload passengers';
+
+    this.el.btnUnloadTransport.title = selectedJeeps.length === 1
+      ? `Dismount all ${jeepPassengers} passenger${jeepPassengers === 1 ? '' : 's'} beside the Jeep.` : 'Dismount all passengers from the selected Jeeps.';
 
     const canChoose = primary !== null && primary.xp >= CONFIG.specialization.unlockXp && primary.specialization === undefined;
 
@@ -2169,9 +2222,9 @@ export class Hud {
 
       this.el.selMoraleText.textContent = `${Math.round(morale)} · ${moraleState}`;
 
-      this.el.selCondition.hidden = ['vehicle', 'gun_truck', 'troop_transport'].includes(selected.role);
+      this.el.selCondition.hidden = isVehicle(getContent(), selected);
       this.el.selCondition.textContent = `Fatigue ${Math.round(selected.fatigue ?? 0)}% · Cohesion ${Math.round(selected.cohesion ?? 0)}%`;
-      this.el.staminaRow.hidden = selected.role === 'gun_truck' || selected.role === 'vehicle';
+      this.el.staminaRow.hidden = isVehicle(getContent(), selected);
 
       const stamina = Math.max(0, Math.min(1, selected.stamina ?? 1));
 
@@ -2179,7 +2232,7 @@ export class Hud {
 
       this.el.selStaminaText.textContent = `${Math.round(stamina * 100)}%`;
 
-      this.el.selAttributes.hidden = ['vehicle', 'gun_truck', 'troop_transport'].includes(selected.role);
+      this.el.selAttributes.hidden = isVehicle(getContent(), selected);
       for (const { key, label, effect } of SOLDIER_ATTRIBUTES) {
         const row = this.el.selAttributes.querySelector<HTMLElement>(`[data-attribute="${key}"]`)!;
         const rating = selected.attributes?.[key] ?? 50;
@@ -2194,7 +2247,7 @@ export class Hud {
 
       this.el.selXp.textContent = `Aim ${Math.round(upgradedAim * 100)}% · XP ${selected.xp} · ${selected.kills} kill${selected.kills === 1 ? '' : 's'}`;
 
-      if (selected.xp >= CONFIG.automaticSupport.unlockXp && selected.role !== 'gun_truck' && selected.role !== 'vehicle') this.el.selXp.textContent += ' · Auto support';
+      if (selected.xp >= CONFIG.automaticSupport.unlockXp && !isVehicle(getContent(), selected)) this.el.selXp.textContent += ' · Auto support';
 
       this.el.selXp.title = `At ${CONFIG.automaticSupport.unlockXp} XP, infantry automatically call a medic when wounded and request ammunition when empty. During lulls every infantry soldier also asks a Supply Officer for comfort items. Recruit the needed support soldier first.`;
 
@@ -2254,6 +2307,10 @@ export class Hud {
       else if (selected.supplyTargetId !== undefined) action = state.units.find((unit) => unit.id === selected.supplyTargetId)?.role === 'mortarman' ? 'Delivering mortar supplies' : state.units.find((unit) => unit.id === selected.supplyTargetId)?.role === 'at' ? 'Delivering rocket supplies' : 'Delivering grenade supplies';
 
       else if (selected.path.length > 0) action = selected.role === 'vehicle' ? 'Moving' : selected.crawling || selected.stance === 'prone' ? 'Crawling' : 'Walking';
+
+      if (selected.aboardJeepId !== undefined) action = 'Aboard Jeep Transport';
+
+      else if (selected.role === 'jeep_transport') action = `${selected.path.length > 0 ? 'Driving' : 'Parked'} · ${selected.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity} passengers`;
 
       else if (selected.medicalTargetId !== undefined) action = selected.path.length || selected.buildingOrder ? 'Attending wounded' : 'Tending wounded';
 
@@ -2323,6 +2380,10 @@ export class Hud {
         : selected.role === 'officer'
 
           ? `Nearby unpinned officers within ${CONFIG.morale.officerAuraRange}px help soldiers recover morale and suppression faster.`
+
+        : selected.role === 'jeep_transport'
+
+          ? `Fast open-top transport carrying up to ${CONFIG.jeepTransport.capacity} friendly infantry. Select the Jeep and choose Load nearby infantry, or select infantry within ${CONFIG.jeepTransport.boardRange}px and choose Board Jeep. Unload passengers sends everyone out beside the Jeep.`
 
         : selected.role === 'gun_truck'
 
@@ -2567,7 +2628,9 @@ export class Hud {
 
         soldier.bridgePosition?.level === 'under' ? 'Under bridge' : '',
 
-        soldier.path.length > 0 && !soldier.pinned && !soldier.terrainCrawling && soldier.role !== 'gun_truck' && soldier.role !== 'vehicle'
+        soldier.aboardJeepId !== undefined ? 'Aboard Jeep Transport' : soldier.role === 'jeep_transport' ? `Passengers ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity}` : '',
+
+        soldier.path.length > 0 && !soldier.pinned && !soldier.terrainCrawling && !isVehicle(getContent(), soldier) && soldier.aboardJeepId === undefined
 
           ? soldier.running ? 'Running' : soldier.crawling || soldier.stance === 'prone' ? 'Crawling' : 'Walking' : '',
 

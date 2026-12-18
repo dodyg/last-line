@@ -284,12 +284,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   // v33 adds service, field appointments, bonds, convalescence and the memorial.
   // v34 adds the per-sector battlefield size; older saves remain small battlefields.
   // v35 adds weather shelters; older saves load with none built.
+  // v36 adds friendly Jeep Transport passengers; older saves load with empty seats.
   // v29 preserves sapper missions, enemy demolition fuses, and demolished bridges.
   // v28 preserves barbed wire and enemy cutting progress.
   // v27 preserves planted satchel charges and their remaining fuse time.
   // Older vehicles resume with their lights on and old infantry do not gain vehicle lighting.
   // Each older version loads with the features it knew.
-  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35];
+  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36];
   if (typeof obj.schemaVersion !== 'number' || !supportedVersions.includes(obj.schemaVersion)) {
     return { error: `Unsupported save version (found ${String(obj.schemaVersion)}).` };
   }
@@ -589,7 +590,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       const supportedFireOrder = fireOrdersForRole(role as UnitRole).includes(fireOrder as FireOrder)
         ? fireOrder
         : 'auto';
-      const headlightsOn = u.headlightsOn ?? (role === 'vehicle' || role === 'gun_truck' || role === 'troop_transport');
+      const headlightsOn = u.headlightsOn ?? (role === 'vehicle' || role === 'gun_truck' || role === 'jeep_transport' || role === 'troop_transport');
       if (typeof headlightsOn !== 'boolean') return fail('Corrupt vehicle headlight state.');
       const smokeGrenades = u.smokeGrenades ?? (team === 'friendly' && (role === 'rifleman' || role === 'engineer' || role === 'assault_infantry') ? CONFIG.smoke.startingGrenades : 0);
       if (!boundedNumber(smokeGrenades, 0, 20) || !Number.isInteger(smokeGrenades)) return fail('Corrupt smoke ammunition.');
@@ -657,7 +658,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         || !boundedNumber(u.supplyStock, 0, CONFIG.supplyStock.max) || !Number.isInteger(u.supplyStock))) return fail('Corrupt supply stock.');
       if (u.poncho !== undefined && typeof u.poncho !== 'boolean') return fail('Corrupt poncho state.');
       if (u.weatherExposure !== undefined && !boundedNumber(u.weatherExposure, 0, 100)) return fail('Corrupt weather exposure.');
-      if (u.comfortItem !== undefined && (team !== 'friendly' || ['vehicle', 'gun_truck', 'troop_transport', 'supply_officer'].includes(role as string)
+      if (u.comfortItem !== undefined && (team !== 'friendly' || ['vehicle', 'gun_truck', 'jeep_transport', 'troop_transport', 'supply_officer'].includes(role as string)
         || !isComfortItem(u.comfortItem))) return fail('Corrupt comfort supply request.');
       if (u.comfortReadyAt !== undefined && (!boundedNumber(u.comfortReadyAt, 0, Number.MAX_SAFE_INTEGER) || !Number.isSafeInteger(u.comfortReadyAt))) return fail('Corrupt comfort supply timer.');
       if (u.attributeTrainingWaves !== undefined && (!Number.isInteger(u.attributeTrainingWaves)
@@ -671,7 +672,22 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       // Before v32 a friendly soldier's stance was the player's persistent choice.
       const legacyPosture = (obj.schemaVersion as number) < 32 && team === 'friendly' && u.stancePreference === undefined
         && (u.stance === 'crouching' || u.stance === 'prone' || u.stance === 'standing');
+      if (u.jeepPassengers !== undefined) {
+        if (team !== 'friendly' || role !== 'jeep_transport' || !Array.isArray(u.jeepPassengers)
+          || u.jeepPassengers.length > CONFIG.jeepTransport.capacity) return fail('Corrupt Jeep passengers.');
+        const seenPassengers = new Set<number>();
+        for (const id of u.jeepPassengers) {
+          if (!Number.isSafeInteger(id) || (id as number) < 1 || seenPassengers.has(id as number)) return fail('Corrupt Jeep passengers.');
+          seenPassengers.add(id as number);
+        }
+      }
+      if (u.aboardJeepId !== undefined) {
+        if (team !== 'friendly' || role === 'jeep_transport' || !isInfantry(u as unknown as Unit)
+          || !Number.isSafeInteger(u.aboardJeepId) || (u.aboardJeepId as number) < 1) return fail('Corrupt Jeep passenger.');
+      }
+      const jeepPassengers = team === 'friendly' && role === 'jeep_transport' ? (u.jeepPassengers ?? []) : undefined;
       parsed.push({ ...u, ...(legacyPosture ? { stancePreference: u.stance } : {}),
+        ...(jeepPassengers !== undefined ? { jeepPassengers } : {}),
         fireOrder: supportedFireOrder, headlightsOn, smokeGrenades, rockets, mortarBombs, specialistAmmo, mortarTimer, accuracySkill, morale, service, weaponUpgrades: unitWeaponUpgrades } as unknown as Unit);
     }
     return parsed;
@@ -1194,6 +1210,27 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   if (!Array.isArray(crossedRaw)) return fail('Corrupt crossed-soldier list.');
   const crossedUnits = readUnits(crossedRaw);
   if ('error' in crossedUnits) return { error: `Crossed soldiers: ${crossedUnits.error}` };
+  const mapUnits = new Map(units.map((unit) => [unit.id, unit]));
+  for (const unit of [...units, ...crossedUnits]) {
+    const isCrossed = crossedUnits.includes(unit);
+    if (unit.aboardJeepId !== undefined) {
+      const jeep = mapUnits.get(unit.aboardJeepId);
+      if (isCrossed || !jeep || jeep.team !== 'friendly' || jeep.role !== 'jeep_transport' || !isInfantry(unit)
+        || !(jeep.jeepPassengers ?? []).includes(unit.id) || unit.buildingPosition || unit.buildingOrder || unit.bridgePosition) {
+        return fail('Corrupt Jeep passenger.');
+      }
+    }
+    if (unit.team === 'friendly' && unit.role === 'jeep_transport') {
+      const passengers = unit.jeepPassengers ?? [];
+      if (!Array.isArray(passengers) || passengers.length > CONFIG.jeepTransport.capacity
+        || (isCrossed && passengers.length > 0)) return fail('Corrupt Jeep passengers.');
+      for (const id of passengers) {
+        const passenger = mapUnits.get(id);
+        if (!passenger || passenger.team !== 'friendly' || passenger.role === 'jeep_transport' || !isInfantry(passenger)
+          || passenger.aboardJeepId !== unit.id) return fail('Corrupt Jeep passengers.');
+      }
+    } else if (unit.jeepPassengers !== undefined) return fail('Corrupt Jeep passengers.');
+  }
   const personnel = emptyPersonnel();
   if (obj.personnel !== undefined) {
     if (!obj.personnel || typeof obj.personnel !== 'object') return fail('Corrupt personnel records.');
@@ -1202,7 +1239,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     const patients = readUnits(recovering);
     if ('error' in patients || patients.some(u => u.team !== 'friendly' || !isInfantry(u) || u.dead || u.crossed
       || u.health <= 0 || u.health > content.friendly[u.role as FriendlyRole].health * CRITICAL_HEALTH
-      || u.buildingPosition || u.buildingOrder || u.bridgePosition)) return fail('Corrupt hospital patient.');
+      || u.buildingPosition || u.buildingOrder || u.bridgePosition || u.aboardJeepId !== undefined || u.jeepPassengers !== undefined)) return fail('Corrupt hospital patient.');
     personnel.recovering = patients;
     const living = new Map([...units, ...crossedUnits, ...patients].filter(u => u.team === 'friendly' && isInfantry(u)
       && !u.dead && u.health > 0).map(u => [u.id, u]));
@@ -1244,7 +1281,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     for (const key of ['buildingPosition', 'buildingOrder'] as const) {
       const position = unit[key];
       if (position === undefined) continue;
-      if (typeof position !== 'object' || position === null || crossedUnits.includes(unit) || unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport') return fail('Corrupt building occupant.');
+      if (typeof position !== 'object' || position === null || crossedUnits.includes(unit) || unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport') return fail('Corrupt building occupant.');
       const building = buildings.find((b) => b.id === position.buildingId && !b.destroyed);
       if (!building || !buildingLevels(building).includes(position.level)) return fail('Unavailable building position.');
       if (!Number.isInteger(position.slot) || position.slot < 0 || position.slot >= positionCapacity(position.level)) return fail('Corrupt firing slot.');
@@ -1348,7 +1385,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   }
 
   const snap: SimSnapshot = {
-    schemaVersion: 35,
+    schemaVersion: 36,
     battlefieldSize,
     personnel,
     ...(obj.runMode === 'operation' || obj.runMode === 'campaign' || obj.runMode === 'assault' ? { runMode: obj.runMode } : {}),

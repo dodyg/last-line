@@ -120,6 +120,16 @@
       "threat": 3.6,
       "blurb": "An open-bed U.S. Army truck with a crew-served M1919 Browning machine gun. Travels twice as fast on roads as on open ground. Dangerous against infantry, but vulnerable to all fire."
     },
+    "jeep_transport": {
+      "label": "Jeep Transport",
+      "health": 135,
+      "speed": 60,
+      "weapon": null,
+      "radius": 12,
+      "initialAccuracySkill": 0.8,
+      "threat": 1.6,
+      "blurb": "A fast open-top U.S. Army Jeep carrying up to four infantry across the battlefield. Select the Jeep and choose Load nearby infantry, or select infantry within 80px and choose Board Jeep. Unload passengers sends everyone out together."
+    },
     "scout": {
       "label": "Scout",
       "health": 75,

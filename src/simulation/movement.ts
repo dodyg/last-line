@@ -3,7 +3,7 @@ import { soldierAttributeMultiplier } from './soldiers';
 import type { Unit } from './types';
 
 export function isInfantry(unit: Unit): boolean {
-  return unit.role !== 'vehicle' && unit.role !== 'gun_truck' && unit.role !== 'troop_transport';
+  return unit.role !== 'vehicle' && unit.role !== 'gun_truck' && unit.role !== 'jeep_transport' && unit.role !== 'troop_transport';
 }
 
 export function canRun(unit: Unit): boolean {
@@ -18,7 +18,7 @@ export function runDuration(unit: Unit): number {
 
 /** Spend endurance only on actual running; walking and holding recover it. */
 export function updateStamina(unit: Unit): void {
-  if (!isInfantry(unit) || unit.dead || unit.health <= 0 || unit.crossed) { unit.running = false; return; }
+  if (!isInfantry(unit) || unit.dead || unit.health <= 0 || unit.crossed || unit.aboardJeepId !== undefined) { unit.running = false; return; }
   const moved = Math.hypot(unit.pos.x - unit.prevPos.x, unit.pos.y - unit.prevPos.y) > .0001;
   const tuning = CONFIG.infantryMovement;
   if (unit.running && moved) {

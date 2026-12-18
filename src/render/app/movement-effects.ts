@@ -77,7 +77,7 @@ export class MovementEffects {
         const kind = kinds?.[Math.floor(unit.pos.y / cell) * cols + Math.floor(unit.pos.x / cell)];
         if (kind === TERRAIN_KIND.tallGrass || kind === TERRAIN_KIND.shrub) wind?.brush(root.position.x, root.position.z);
         const wet = kind === TERRAIN_KIND.river || kind === TERRAIN_KIND.rapids || (kind === TERRAIN_KIND.mud && state.season !== 'winter');
-        const vehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
+        const vehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport';
         const dx = (unit.pos.x - unit.prevPos.x) / distance, dz = (unit.pos.y - unit.prevPos.y) / distance;
         // Space prints by distance travelled, independent of frame rate and game speed.
         let side = .068;

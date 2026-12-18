@@ -25,7 +25,7 @@ export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 /** `rain` is the steady, medium intensity retained for older saves. */
 export type WeatherKind = 'clear' | 'lightRain' | 'rain' | 'heavyRain' | 'lightFog' | 'fog' | 'heavyFog' | 'lightSnow' | 'snow' | 'heavySnow';
 
-export type FriendlyRole = 'rifleman' | 'mg' | 'medic' | 'supply_officer' | 'at' | 'sniper' | 'engineer' | 'radio_engineer' | 'officer' | 'mortarman' | 'gun_truck' | 'scout' | 'heavy_mg' | 'assault_infantry' | 'at_gun' | 'grenadier' | 'flamethrower';
+export type FriendlyRole = 'rifleman' | 'mg' | 'medic' | 'supply_officer' | 'at' | 'sniper' | 'engineer' | 'radio_engineer' | 'officer' | 'mortarman' | 'gun_truck' | 'jeep_transport' | 'scout' | 'heavy_mg' | 'assault_infantry' | 'at_gun' | 'grenadier' | 'flamethrower';
 export type EnemyArchetype = 'mortar_team' | 'rifle' | 'assault' | 'vehicle' | 'observer' | 'gun_truck' | 'troop_transport' | 'sapper' | 'mg_team' | 'sharpshooter' | 'field_officer' | 'at_infantry' | 'infiltrator';
 export type UnitRole = FriendlyRole | EnemyArchetype;
 export type WeaponUpgradeType = 'accuracy' | 'reload' | 'damage';
@@ -81,6 +81,10 @@ export interface Unit {
   tankDamage?: TankDamage;
   /** Passengers remain aboard until the whole squad dismounts together. */
   transport?: { passengers: number; dropOff: Vec2; exit: Vec2; unloadTicks: number; retryTick: number };
+  /** Friendly infantry riding in this Jeep Transport, at most CONFIG.jeepTransport.capacity. */
+  jeepPassengers?: number[];
+  /** Friendly Jeep Transport carrying this soldier; hidden and out of the order of battle while set. */
+  aboardJeepId?: number;
   /** Personal audible enemy shots, during daylight as well as at night. */
   heardGunfire?: HeardGunfire[];
   /** Last heard position being investigated, never a hidden live position. */
@@ -264,7 +268,7 @@ export function isComfortItem(value: unknown): value is ComfortItem {
 export type FireOrder = 'auto' | 'antiArmor' | 'stopBreakthrough' | 'holdGrenades' | 'seekGunfire' | 'returnFire';
 export const FIRE_ORDERS: readonly FireOrder[] = ['auto', 'antiArmor', 'stopBreakthrough', 'holdGrenades', 'seekGunfire', 'returnFire'];
 export function fireOrdersForRole(role: UnitRole): readonly FireOrder[] {
-  if (role === 'gun_truck' || role === 'vehicle' || role === 'troop_transport') return ['auto', 'antiArmor', 'stopBreakthrough', 'returnFire'];
+  if (role === 'gun_truck' || role === 'jeep_transport' || role === 'vehicle' || role === 'troop_transport') return ['auto', 'antiArmor', 'stopBreakthrough', 'returnFire'];
   return role === 'medic' || role === 'mortarman' || role === 'heavy_mg' || role === 'at_gun' ? FIRE_ORDERS.filter((order) => order !== 'seekGunfire') : FIRE_ORDERS;
 }
 export type Specialization = 'steadyAim' | 'fastReload' | 'tankHunter' | 'fieldMedic' | 'surgeon' | 'rapidBuilder' | 'heavyCharges' | 'spotter' | 'forwardObserver' | 'signalOfficer' | 'suppressor' | 'forcedMarch' | 'camouflage';
@@ -1056,6 +1060,8 @@ export type Command =
   | { type: 'cancelAmbush'; unitIds: readonly number[] }
   | { type: 'fireOrder'; unitIds: number[]; order: FireOrder }
   | { type: 'headlights'; unitIds: number[]; on: boolean }
+  | { type: 'boardTransport'; transportId: number; unitIds: number[] }
+  | { type: 'unloadTransport'; transportId: number }
   | { type: 'posture'; unitIds: number[]; stance: SoldierStance; crawling: boolean }
   | { type: 'pace'; unitIds: number[]; pace: 'walk' | 'run' }
   | { type: 'specialization'; unitId: number; specialization: Specialization };
@@ -1264,6 +1270,14 @@ export interface GameConfig {
     /** Moving trucks can fire at this fraction of their normal accuracy. */
     movingAccuracyMult: number;
     /** Road travel speed relative to open ground for either army's trucks. */
+    roadSpeedMult: number;
+  };
+  jeepTransport: {
+    /** Friendly infantry that can ride in one Jeep Transport. */
+    capacity: number;
+    /** How close a passenger must be to board. */
+    boardRange: number;
+    /** Road travel speed relative to open ground for the Jeep. */
     roadSpeedMult: number;
   };
   armoredVehicle: {

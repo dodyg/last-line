@@ -89,7 +89,7 @@ export const CONFIG: GameConfig = {
     liveEnemies: 26,
   },
   costs: {
-    recruit: { rifleman: 4, mg: 7, medic: 6, supply_officer: 6, at: 8, sniper: 10, engineer: 6, radio_engineer: 6, officer: 10, mortarman: 10, gun_truck: 25, scout: 6, heavy_mg: 12, assault_infantry: 8, at_gun: 18, grenadier: 9, flamethrower: 12 },
+    recruit: { rifleman: 4, mg: 7, medic: 6, supply_officer: 6, at: 8, sniper: 10, engineer: 6, radio_engineer: 6, officer: 10, mortarman: 10, gun_truck: 25, jeep_transport: 16, scout: 6, heavy_mg: 12, assault_infantry: 8, at_gun: 18, grenadier: 9, flamethrower: 12 },
     duplicateRole: {
       /** The first three living soldiers in a role cost the base price. */
       includedCopies: 3,
@@ -143,6 +143,7 @@ export const CONFIG: GameConfig = {
     movingAccuracyMult: 0.6,
     roadSpeedMult: 2,
   },
+  jeepTransport: { capacity: 4, boardRange: 80, roadSpeedMult: 1.5 },
   troopTransport: { capacity: 6, unloadSeconds: 1, dropMinY: 160, dropMaxY: 520, standOff: 120, roadSpeedMult: 1.5 },
   armoredVehicle: {
     movingAccuracyMult: 0.68,

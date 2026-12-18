@@ -1087,7 +1087,7 @@ export class GameController {
           }
           break;
         case 'breakthrough':
-          const unitLabel = ev.role === 'vehicle' ? 'vehicle' : ev.role === 'gun_truck' ? 'machine-gun truck' : ev.role === 'troop_transport' ? 'troop transport' : 'infantry';
+          const unitLabel = ev.role === 'vehicle' ? 'vehicle' : ev.role === 'gun_truck' ? 'machine-gun truck' : ev.role === 'jeep_transport' ? 'Jeep Transport' : ev.role === 'troop_transport' ? 'troop transport' : 'infantry';
           this.hud.notice(`Enemy ${unitLabel} broke through! Line integrity -${ev.damage}.`, 'error');
           this.audio.play('breakthrough');
           break;
@@ -1096,7 +1096,7 @@ export class GameController {
             this.hud.notice(`${this.soldierLabel(ev.unitId)} lost.`, 'error');
             this.audio.play('explosion');
           } else {
-            if (ev.role === 'vehicle' || ev.role === 'troop_transport') this.audio.play('explosion');
+            if (ev.role === 'vehicle' || ev.role === 'troop_transport' || ev.role === 'jeep_transport') this.audio.play('explosion');
           }
           break;
         case 'satchelPlanted':
@@ -1486,7 +1486,7 @@ export class GameController {
 
   cycleStance(): void {
     const sim = this.requireSim();
-    const selected = this.selectedUnits().filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
+    const selected = this.selectedUnits().filter((unit) => isInfantry(unit) && unit.aboardJeepId === undefined);
     if (sim === null || selected.length === 0) return;
     const order = ['standing', 'crouching', 'prone', 'crawling'] as const;
     const first = selected[0]!;
@@ -1505,7 +1505,7 @@ export class GameController {
 
   toggleRun(): void {
     const sim = this.requireSim();
-    const selected = this.selectedUnits().filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
+    const selected = this.selectedUnits().filter((unit) => isInfantry(unit) && unit.aboardJeepId === undefined);
     if (sim === null || !selected.length) return;
     const pace = selected.some((unit) => unit.movementPace === 'run') ? 'walk' : 'run';
     const result = sim.command({ type: 'pace', unitIds: selected.map((unit) => unit.id), pace });
@@ -1575,10 +1575,85 @@ export class GameController {
     this.setMode({ kind: 'defend', unitIds: selected.filter((unit) => !unit.pinned).map((unit) => unit.id) });
   }
 
+  /** Board nearby infantry when a Jeep is selected, or the nearest Jeep for selected infantry. */
+  boardTransport(): void {
+    const sim = this.requireSim();
+    if (!sim) return;
+    const selected = this.selectedUnits();
+    const distance = (a: Unit, b: Unit): number => Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y);
+    const range = CONFIG.jeepTransport.boardRange, capacity = CONFIG.jeepTransport.capacity;
+    const jeeps = selected.filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport');
+    let jeep: Unit | undefined;
+    let boardIds: number[];
+    if (jeeps.length > 0) {
+      jeep = jeeps[0]!;
+      if (jeep.pinned) { this.hud.notice('The Jeep is pinned and cannot take passengers.', 'warn'); return; }
+      const room = capacity - (jeep.jeepPassengers?.length ?? 0);
+      if (room <= 0) { this.hud.notice(`The Jeep is full (${capacity}/${capacity} passengers).`, 'warn'); return; }
+      boardIds = sim.state.units
+        .filter((unit) => unit.team === 'friendly' && unit.id !== jeep!.id && unit.health > 0 && !unit.dead && !unit.crossed
+          && unit.aboardJeepId === undefined && !unit.pinned && !unit.buildingPosition && !unit.buildingOrder
+          && isInfantry(unit) && unit.role !== 'at_gun' && distance(unit, jeep!) <= range)
+        .sort((a, b) => distance(a, jeep!) - distance(b, jeep!) || a.id - b.id)
+        .slice(0, room).map((unit) => unit.id);
+      if (boardIds.length === 0) {
+        this.hud.notice(`No unpinned infantry within ${Math.round(range)}px of the Jeep.`, 'warn');
+        return;
+      }
+    } else {
+      const infantry = selected.filter((unit) => unit.team === 'friendly' && isInfantry(unit) && unit.role !== 'at_gun'
+        && unit.health > 0 && unit.aboardJeepId === undefined && !unit.pinned && !unit.buildingPosition && !unit.buildingOrder);
+      if (infantry.length === 0) {
+        this.hud.notice('Select infantry near a Jeep, or select a Jeep Transport.', 'warn');
+        return;
+      }
+      const pivot = infantry[0]!;
+      jeep = sim.state.units
+        .filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && unit.health > 0 && !unit.dead && !unit.crossed
+          && !unit.pinned && distance(unit, pivot) <= range)
+        .sort((a, b) => distance(a, pivot) - distance(b, pivot) || a.id - b.id)[0];
+      if (!jeep) {
+        this.hud.notice(`Bring the selected infantry within ${Math.round(range)}px of a Jeep Transport.`, 'warn');
+        return;
+      }
+      boardIds = infantry.map((unit) => unit.id);
+    }
+    const result = sim.command({ type: 'boardTransport', transportId: jeep.id, unitIds: boardIds });
+    if (!result.ok) {
+      if (result.reason) this.hud.notice(result.reason, 'warn');
+      return;
+    }
+    if (!selected.some((unit) => unit.id === jeep!.id)) this.setSelection([jeep.id]);
+    this.hud.notice(`${jeep.jeepPassengers?.length ?? 0}/${capacity} infantry aboard the Jeep. Select the Jeep to drive.`, 'info');
+    this.saveRun();
+  }
+
+  unloadTransport(): void {
+    const sim = this.requireSim();
+    if (!sim) return;
+    const jeeps = this.selectedUnits().filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport');
+    if (jeeps.length === 0) {
+      this.hud.notice('Select a Jeep Transport to unload its passengers.', 'warn');
+      return;
+    }
+    let unloaded = 0;
+    let reason = '';
+    for (const jeep of jeeps) {
+      if ((jeep.jeepPassengers?.length ?? 0) === 0) continue;
+      const result = sim.command({ type: 'unloadTransport', transportId: jeep.id });
+      if (result.ok) unloaded++;
+      else if (result.reason) reason = result.reason;
+    }
+    if (unloaded > 0) {
+      this.hud.notice(unloaded === 1 ? 'Passengers unloaded.' : 'Passengers unloaded from the selected Jeeps.', 'info');
+      this.saveRun();
+    } else this.hud.notice(reason || 'No passengers are aboard the selected Jeep.', 'warn');
+  }
+
   toggleVehicleHeadlights(): void {
     const sim = this.sim;
     if (sim === null) return;
-    const vehicles = this.selectedUnits().filter((unit) => unit.role === 'gun_truck' || unit.role === 'vehicle');
+    const vehicles = this.selectedUnits().filter((unit) => unit.role === 'gun_truck' || unit.role === 'vehicle' || unit.role === 'jeep_transport');
     if (vehicles.length === 0) return;
     const on = vehicles.some((unit) => unit.headlightsOn === false);
     const result = sim.command({ type: 'headlights', unitIds: vehicles.map((unit) => unit.id), on });
@@ -2014,7 +2089,7 @@ export class GameController {
       const previousPaths = targets.map((unit) => unit.path);
       if (this.orderMoveGroup(targets.map((u) => u.id), { x: worldX, y: worldY })) {
         const infantry = targets.filter((unit, index) => unit.path !== previousPaths[index]
-          && unit.role !== 'vehicle' && unit.role !== 'gun_truck');
+          && isInfantry(unit) && unit.aboardJeepId === undefined);
         if (infantry.length) {
           const result = this.sim!.command({ type: 'pace', unitIds: infantry.map((unit) => unit.id), pace: run ? 'run' : 'walk' });
           if (!result.ok && run && result.reason) this.hud.notice(result.reason, 'warn');
@@ -2416,7 +2491,7 @@ function secSafe(seconds: number): number {
 /** Role metadata for the recruitment UI. */
 export function roleCatalog(): Array<{ role: FriendlyRole; label: string; cost: number; blurb: string }> {
   const content = getContent();
-  const roles: FriendlyRole[] = ['rifleman', 'mg', 'medic', 'supply_officer', 'at', 'sniper', 'engineer', 'radio_engineer', 'officer', 'mortarman', 'gun_truck', 'scout', 'heavy_mg', 'assault_infantry', 'at_gun', 'grenadier', 'flamethrower'];
+  const roles: FriendlyRole[] = ['rifleman', 'mg', 'medic', 'supply_officer', 'at', 'sniper', 'engineer', 'radio_engineer', 'officer', 'mortarman', 'gun_truck', 'jeep_transport', 'scout', 'heavy_mg', 'assault_infantry', 'at_gun', 'grenadier', 'flamethrower'];
   return roles.map((role) => ({
     role,
     label: content.friendly[role].label,

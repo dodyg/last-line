@@ -48,7 +48,7 @@ export function updateRoleAbilities(state: SimState, emit: (event: SimEvent) => 
     }
     if (unit.pinned || (unit.upgradeTimer ?? 0) > 0) continue;
     if (duty.kind === 'rally') {
-      for (const ally of state.units) if (ally.team === unit.team && !ally.dead && !ally.crossed && ally.health > 0 && dist(ally.pos, unit.pos) <= 160 && !['vehicle', 'gun_truck', 'troop_transport'].includes(ally.role)) {
+      for (const ally of state.units) if (ally.team === unit.team && !ally.dead && !ally.crossed && ally.health > 0 && ally.aboardJeepId === undefined && dist(ally.pos, unit.pos) <= 160 && !['vehicle', 'gun_truck', 'jeep_transport', 'troop_transport'].includes(ally.role)) {
         steady(ally);
         ally.suppression = Math.max(0, ally.suppression - 9 / CONFIG.tickRate);
         ally.morale = Math.min(100, ally.morale + 4 / CONFIG.tickRate);

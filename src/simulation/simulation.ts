@@ -191,7 +191,7 @@ export class Simulation {
     const state: SimState = {
       battlefieldSize: terrain.battlefieldSize ?? 'small',
       season: terrain.season,
-      schemaVersion: 35,
+      schemaVersion: 36,
       personnel: emptyPersonnel(),
       ...(terrain.campaignCountry === undefined ? {} : { campaignCountry: terrain.campaignCountry }),
       seed,
@@ -350,6 +350,7 @@ export class Simulation {
       specialistAmmo: u.specialistAmmo ?? (u.team === 'friendly' ? content.friendly[u.role as FriendlyRole]?.specialistAmmo ?? 0 : 0),
       mortarBombs: u.mortarBombs ?? (u.role === 'mortar_team' ? CONFIG.enemy.mortarTeam.bombs : u.team === 'friendly' && u.role === 'mortarman' ? content.friendly.mortarman.mortarBombs ?? 0 : 0),
       ...(u.team === 'friendly' && u.role === 'supply_officer' && u.supplyStock === undefined ? { supplyStock: CONFIG.supplyStock.starting } : {}),
+      ...(u.team === 'friendly' && u.role === 'jeep_transport' ? { jeepPassengers: u.jeepPassengers ?? [] } : {}),
     });
     // Replace generated defaults with snapshot data (deep-copied to detach).
     s.rng = { s: snap.rng.s >>> 0 };
@@ -456,7 +457,11 @@ export class Simulation {
     // The crossing flag is the inverse of field presence, so it is rebuilt from
     // the two arrays rather than trusted from the save.
     const crossedIds = new Set(s.crossedUnits.map((unit) => unit.id));
-    for (const unit of s.crossedUnits) unit.crossed = false;
+    for (const unit of s.crossedUnits) {
+      unit.crossed = false;
+      if (unit.role === 'jeep_transport') unit.jeepPassengers = [];
+      delete unit.aboardJeepId;
+    }
     s.units = s.units.filter((unit) => !crossedIds.has(unit.id));
     sim.pendingEvents = [];
     return sim;
@@ -914,6 +919,9 @@ export class Simulation {
     if (unit.role === 'gun_truck' && effects === CONFIG.terrain.effects.road) {
       effects = { ...effects, speedMult: CONFIG.gunTruck.roadSpeedMult };
     }
+    if (unit.role === 'jeep_transport' && effects === CONFIG.terrain.effects.road) {
+      effects = { ...effects, speedMult: CONFIG.jeepTransport.roadSpeedMult };
+    }
     if (unit.role === 'troop_transport' && effects === CONFIG.terrain.effects.road) {
       effects = { ...effects, speedMult: CONFIG.troopTransport.roadSpeedMult };
     }
@@ -977,6 +985,20 @@ export class Simulation {
       this.emit({ type: 'unitCrossed', unitId: unit.id, remaining: this.livingFriendlies().length });
     }
     if (leaving.length > 0) {
+      for (const unit of leaving) {
+        if (unit.aboardJeepId !== undefined) {
+          const jeep = this.findUnit(unit.aboardJeepId);
+          if (jeep?.jeepPassengers) jeep.jeepPassengers = jeep.jeepPassengers.filter((id) => id !== unit.id);
+        }
+        delete unit.aboardJeepId;
+        if (unit.role === 'jeep_transport') {
+          for (const id of unit.jeepPassengers ?? []) {
+            const passenger = this.findUnit(id);
+            if (passenger?.aboardJeepId === unit.id) delete passenger.aboardJeepId;
+          }
+          unit.jeepPassengers = [];
+        }
+      }
       const gone = new Set(leaving.map((unit) => unit.id));
       s.units = s.units.filter((unit) => !gone.has(unit.id));
       s.crossedUnits.push(...leaving);
@@ -1051,6 +1073,10 @@ export class Simulation {
     const fallen = s.crossedUnits.filter((unit) => unit.dead || unit.health <= 0);
     for (const unit of fallen) removeComrade(s, unit, true);
     const squad = rotateWounded(s, survivors, unit => this.content.friendly[unit.role as FriendlyRole].health);
+    for (const unit of survivors) {
+      if (unit.role === 'jeep_transport') unit.jeepPassengers = [];
+      delete unit.aboardJeepId;
+    }
     if (fallen.length > 0) s.battleRecord.casualties += fallen.length;
     s.crossedUnits = [];
     s.units = [];
@@ -1607,6 +1633,10 @@ export class Simulation {
         return this.commandFireOrder(cmd.unitIds, cmd.order);
       case 'headlights':
         return this.commandHeadlights(cmd.unitIds, cmd.on);
+      case 'boardTransport':
+        return this.commandBoardTransport(cmd.transportId, cmd.unitIds);
+      case 'unloadTransport':
+        return this.commandUnloadTransport(cmd.transportId);
       case 'posture':
         return this.commandPosture(cmd.unitIds, cmd.stance, cmd.crawling);
       case 'pace':
@@ -1623,11 +1653,12 @@ export class Simulation {
   }
 
   private needsMedic(patient: Unit | undefined): patient is Unit {
-    return !!patient && patient.team === 'friendly' && !patient.dead && !patient.crossed
+    return !!patient && patient.team === 'friendly' && !patient.dead && !patient.crossed && patient.aboardJeepId === undefined
       && !isVehicle(this.content, patient) && patient.health > 0 && patient.health < this.maxHealthOf(patient);
   }
 
   private supportInRange(medic: Unit, patient: Unit, range: number): boolean {
+    if (patient.aboardJeepId !== undefined) return false;
     const height = (u: Unit) => elevationAt(this.state.terrain, u.pos.x, u.pos.y) + unitBuildingHeight(this.state.terrain, u);
     if (patient.buildingOrder || ((medic.buildingPosition || patient.buildingPosition || medic.bridgePosition || patient.bridgePosition)
       && Math.abs(height(medic) - height(patient)) > 2)) return false;
@@ -1979,7 +2010,7 @@ export class Simulation {
     let accepted = false;
     for (const id of new Set(unitIds)) {
       const unit = this.findUnit(id);
-      if (!unit || unit.team !== 'friendly') continue;
+      if (!unit || unit.team !== 'friendly' || unit.aboardJeepId !== undefined) continue;
       if (unit.role === 'assault_infantry' && !unit.pinned && !unit.dead && !unit.crossed && unit.health > 0
         && this.state.units.some((u) => u.team === 'enemy' && u.health > 0 && u.buildingPosition?.buildingId === building.id)) {
         const entrance = this.buildingEntrances(building).sort((a,b) => dist(a,unit.pos)-dist(b,unit.pos))
@@ -1996,7 +2027,7 @@ export class Simulation {
   }
 
   private assignBuildingPosition(unit: Unit, building: Building, level: BuildingLevel, facing?: BuildingFacing, preserveSupportRequest = false): boolean {
-    if (unit.dead || unit.health <= 0 || unit.crossed || unit.pinned || isVehicle(this.content, unit) || unit.role === 'at_gun') return false;
+    if (unit.dead || unit.health <= 0 || unit.crossed || unit.pinned || unit.aboardJeepId !== undefined || isVehicle(this.content, unit) || unit.role === 'at_gun') return false;
     if (this.state.constructionSites.some((site) => site.builderId === unit.id)) return false;
     // Each side reserves its own positions so even a full garrison can be assaulted.
     const used = new Set(this.state.units.filter((u) => u.id !== unit.id && u.team === unit.team && u.health > 0 && !u.dead).flatMap((u) =>
@@ -2139,7 +2170,7 @@ export class Simulation {
     const area = patrolArea(from, to);
     if (!validPatrolArea(area, this.map)) return { ok: false, reason: 'Mark an area at least 48 × 48 inside the battlefield.' };
     const selected = this.state.units.filter((unit) => unitIds.includes(unit.id) && unit.team === 'friendly' && isPatrolRole(unit.role)
-      && !unit.dead && unit.health > 0 && !unit.crossed && !unit.pinned);
+      && !unit.dead && unit.health > 0 && !unit.crossed && !unit.pinned && unit.aboardJeepId === undefined);
     if (!selected.length) return { ok: false, reason: 'Select an unpinned rifleman, scout, sniper, or medic to patrol.' };
     const points = patrolPoints(this.state.terrain, area);
     if (!points) return { ok: false, reason: 'No connected patrol route inside that area. Mark more open ground.' };
@@ -2173,7 +2204,7 @@ export class Simulation {
     const stations = defenseStations(this.state.terrain, area);
     if (stations.length < 2) return { ok: false, reason: 'No open defensive positions inside that area.' };
     const selected = this.state.units.filter((unit) => unitIds.includes(unit.id) && unit.team === 'friendly' && isInfantry(unit)
-      && !unit.dead && unit.health > 0 && !unit.crossed && !unit.pinned);
+      && !unit.dead && unit.health > 0 && !unit.crossed && !unit.pinned && unit.aboardJeepId === undefined);
     if (!selected.length) return { ok: false, reason: 'Select an unpinned infantry soldier to defend an area.' };
     let accepted = false;
     for (const unit of selected) {
@@ -2299,6 +2330,7 @@ export class Simulation {
     // A soldier already walking off the north edge has left this map's chain of
     // command; the only order left for the squad is to follow him.
     if (unit.crossed === true) return { ok: false, reason: 'That soldier is already marching north to the next map.' };
+    if (unit.aboardJeepId !== undefined) return { ok: false, reason: 'That soldier is aboard a Jeep Transport. Unload the Jeep first.' };
     if (unit.pinned) return { ok: false, reason: 'Pinned - this unit cannot move until suppression drops.' };
     if (!this.inBounds(pos, 4)) return { ok: false, reason: 'Order is outside the battlefield.' };
     const building = this.state.buildings.find((b) => !b.destroyed && containsBuilding(b, pos, this.state.terrain.cell));
@@ -2343,7 +2375,7 @@ export class Simulation {
       return { ok: true };
     }
     const living = new Set(
-      this.state.units.filter((u) => u.team === 'friendly' && u.health > 0 && !u.dead && u.crossed !== true).map((u) => u.id),
+      this.state.units.filter((u) => u.team === 'friendly' && u.health > 0 && !u.dead && u.crossed !== true && u.aboardJeepId === undefined).map((u) => u.id),
     );
     const selected = unitIds
       .filter((id, index) => living.has(id) && unitIds.indexOf(id) === index)
@@ -3509,19 +3541,140 @@ export class Simulation {
   private commandHeadlights(unitIds: readonly number[], on: boolean): CommandResult {
     if (typeof on !== 'boolean') return { ok: false, reason: 'Choose whether the headlights should be on or off.' };
     const selected = [...new Set(unitIds)].map((id) => this.findUnit(id)).filter((unit): unit is Unit =>
-      unit !== undefined && unit.team === 'friendly' && unit.health > 0 && unit.crossed !== true &&
-      (unit.role === 'gun_truck' || unit.role === 'vehicle'),
+      unit !== undefined && unit.team === 'friendly' && unit.health > 0 && unit.crossed !== true && isVehicle(this.content, unit),
     );
-    if (selected.length === 0) return { ok: false, reason: 'Select a living friendly truck or tank.' };
+    if (selected.length === 0) return { ok: false, reason: 'Select a living friendly vehicle.' };
     for (const unit of selected) unit.headlightsOn = on;
     return { ok: true };
+  }
+
+  /** Load friendly infantry into a Jeep Transport, filling up to its seat capacity. */
+  private commandBoardTransport(transportId: number, unitIds: readonly number[]): CommandResult {
+    const jeep = this.findUnit(transportId);
+    if (!jeep || jeep.team !== 'friendly' || jeep.role !== 'jeep_transport' || jeep.dead || jeep.health <= 0) {
+      return { ok: false, reason: 'Select a living friendly Jeep Transport.' };
+    }
+    if (jeep.crossed === true) return { ok: false, reason: 'That Jeep is already marching north to the next map.' };
+    if (jeep.pinned) return { ok: false, reason: 'The Jeep is pinned and cannot take passengers.' };
+    const capacity = CONFIG.jeepTransport.capacity;
+    const passengers = (jeep.jeepPassengers ??= []).filter((id) => {
+      const unit = this.findUnit(id);
+      return unit !== undefined && unit.aboardJeepId === jeep.id && unit.health > 0 && !unit.dead;
+    });
+    jeep.jeepPassengers = passengers;
+    const room = capacity - passengers.length;
+    if (room <= 0) return { ok: false, reason: `The Jeep is full (${capacity}/${capacity} passengers).` };
+    const requested = [...new Set(unitIds)].map((id) => this.findUnit(id)).filter((unit): unit is Unit => unit !== undefined);
+    const eligible = requested.filter((unit) =>
+      unit.id !== jeep.id && unit.team === 'friendly' && unit.health > 0 && !unit.dead && unit.crossed !== true
+      && unit.aboardJeepId === undefined && !unit.pinned && !unit.buildingPosition && !unit.buildingOrder
+      && isInfantry(unit) && unit.role !== 'at_gun' && dist(unit.pos, jeep.pos) <= CONFIG.jeepTransport.boardRange,
+    );
+    if (eligible.length === 0) {
+      const distance = Math.round(CONFIG.jeepTransport.boardRange);
+      return { ok: false, reason: `Bring unpinned infantry within ${distance}px of the Jeep to board.` };
+    }
+    for (const unit of eligible.slice(0, room)) {
+      this.leaveBuilding(unit);
+      this.cancelSupportRequest(unit);
+      this.cancelGunfireOrder(unit);
+      delete unit.patrol;
+      delete unit.bridgePosition;
+      delete unit.roleDuty;
+      delete unit.medicalTargetId;
+      delete unit.supplyTargetId;
+      delete unit.deployment;
+      delete unit.dodgingStrike;
+      unit.aboardJeepId = jeep.id;
+      unit.path = [];
+      unit.moveGoal = null;
+      unit.targetId = null;
+      unit.burstRemaining = 0;
+      unit.running = false;
+      unit.pos = { ...jeep.pos };
+      unit.prevPos = { ...jeep.pos };
+      jeep.jeepPassengers.push(unit.id);
+    }
+    return { ok: true };
+  }
+
+  /** Dismount every passenger of a Jeep Transport around its current position. */
+  private commandUnloadTransport(transportId: number): CommandResult {
+    const jeep = this.findUnit(transportId);
+    if (!jeep || jeep.team !== 'friendly' || jeep.role !== 'jeep_transport' || jeep.dead || jeep.health <= 0) {
+      return { ok: false, reason: 'Select a living friendly Jeep Transport.' };
+    }
+    if (jeep.crossed === true) return { ok: false, reason: 'That Jeep is already marching north to the next map.' };
+    const passengers = (jeep.jeepPassengers ?? []).map((id) => this.findUnit(id)).filter((unit): unit is Unit =>
+      unit !== undefined && unit.health > 0 && !unit.dead && unit.aboardJeepId === jeep.id);
+    if (passengers.length === 0) return { ok: false, reason: 'No passengers are aboard this Jeep.' };
+    this.dismountJeepPassengers(jeep, passengers);
+    return { ok: true };
+  }
+
+  /** Shared by the unload order and the emergency bailout when a Jeep is destroyed. */
+  private dismountJeepPassengers(jeep: Unit, passengers: readonly Unit[]): void {
+    const slots = this.jeepDropSlots(jeep.pos, passengers.length);
+    for (let i = 0; i < passengers.length; i++) {
+      const passenger = passengers[i]!, slot = slots[i]!;
+      delete passenger.aboardJeepId;
+      delete passenger.buildingPosition;
+      delete passenger.buildingOrder;
+      delete passenger.bridgePosition;
+      delete passenger.patrol;
+      delete passenger.ambush;
+      delete passenger.roleDuty;
+      delete passenger.deployment;
+      delete passenger.dodgingStrike;
+      passenger.path = [];
+      passenger.moveGoal = null;
+      passenger.targetId = null;
+      passenger.burstRemaining = 0;
+      passenger.running = false;
+      passenger.pos = { ...slot };
+      passenger.prevPos = { ...slot };
+    }
+    const remaining = (jeep.jeepPassengers ?? []).map((id) => this.findUnit(id)).filter((unit): unit is Unit =>
+      unit !== undefined && unit.aboardJeepId === jeep.id && unit.health > 0 && !unit.dead);
+    jeep.jeepPassengers = remaining.map((unit) => unit.id);
+  }
+
+  private jeepDropSlots(center: Vec2, count: number): Vec2[] {
+    const terrain = this.state.terrain, cell = terrain.cell;
+    const slots: Vec2[] = [], seen = new Set<string>();
+    for (let ring = 1; ring <= 5 && slots.length < count; ring++) {
+      for (let dy = -ring; dy <= ring && slots.length < count; dy++) {
+        for (let dx = -ring; dx <= ring && slots.length < count; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+          const slot = nearestOpenCell(terrain, { x: center.x + dx * cell, y: center.y + dy * cell }, 2);
+          if (!slot || dist(slot, center) < 6) continue;
+          const key = `${Math.round(slot.x)},${Math.round(slot.y)}`;
+          if (seen.has(key)) continue;
+          seen.add(key); slots.push(slot);
+        }
+      }
+    }
+    for (let i = 0; slots.length < count && i < 32; i++) {
+      const angle = (i / Math.max(1, count)) * Math.PI * 2;
+      const radius = cell * (1.5 + Math.floor(i / Math.max(1, count)) * .5);
+      const slot = { x: Math.max(4, Math.min(this.map.width - 4, center.x + Math.cos(angle) * radius)),
+        y: Math.max(4, Math.min(this.map.height - 4, center.y + Math.sin(angle) * radius)) };
+      const key = `${Math.round(slot.x)},${Math.round(slot.y)}`;
+      if (seen.has(key)) continue;
+      seen.add(key); slots.push(slot);
+    }
+    while (slots.length < count) {
+      const index = slots.length;
+      slots.push({ x: Math.max(4, Math.min(this.map.width - 4, center.x + (index - count / 2) * 2)), y: center.y });
+    }
+    return slots.slice(0, count);
   }
 
   private commandPosture(unitIds: readonly number[], stance: Unit['stance'], crawling: boolean): CommandResult {
     if (stance !== 'standing' && stance !== 'crouching' && stance !== 'prone') return { ok: false, reason: 'Choose a valid infantry stance.' };
     const selected = [...new Set(unitIds)].map((id) => this.findUnit(id)).filter((unit): unit is Unit =>
       unit !== undefined && unit.team === 'friendly' && unit.health > 0 && unit.crossed !== true
-      && unit.role !== 'vehicle' && unit.role !== 'gun_truck',
+      && unit.aboardJeepId === undefined && !isVehicle(this.content, unit),
     );
     if (selected.length === 0) return { ok: false, reason: 'Select at least one living infantry soldier.' };
     if (crawling && selected.some((unit) => unit.pinned)) return { ok: false, reason: 'Pinned soldiers cannot take a crawl order.' };
@@ -3538,7 +3691,7 @@ export class Simulation {
     if (pace !== 'walk' && pace !== 'run') return { ok: false, reason: 'Choose walking or running.' };
     const selected = [...new Set(unitIds)].map((id) => this.findUnit(id)).filter((unit): unit is Unit =>
       unit !== undefined && unit.team === 'friendly' && unit.health > 0 && !unit.dead && !unit.crossed
-      && unit.role !== 'vehicle' && unit.role !== 'gun_truck' && !crewTuning(unit));
+      && unit.aboardJeepId === undefined && !isVehicle(this.content, unit) && !crewTuning(unit));
     if (!selected.length) return { ok: false, reason: 'Select living infantry to change pace. Weapon crews move at walking pace.' };
     const eligible = selected.filter((unit) => pace === 'walk' || (!unit.pinned && !unit.terrainCrawling
       && !unit.buildingPosition && (unit.stamina ?? 1) >= CONFIG.infantryMovement.minimumRunStamina));
@@ -3580,13 +3733,14 @@ export class Simulation {
       radio_engineer: ['forwardObserver', 'signalOfficer', 'forcedMarch', 'camouflage'],
       officer: ['steadyAim', 'fastReload', 'forcedMarch', 'camouflage'],
       gun_truck: ['steadyAim', 'fastReload', 'suppressor', 'forcedMarch'],
+      jeep_transport: ['forcedMarch', 'camouflage'],
     };
     return [...choices[role]];
   }
 
   private commandEquipWeapon(unitId: number, weaponId: string): CommandResult {
     const unit = this.findUnit(unitId);
-    if (!unit || unit.dead || unit.health <= 0 || unit.crossed || !canIssueWeapon(unit, weaponId)) return { ok: false, reason: 'Select a living soldier trained for this weapon.' };
+    if (!unit || unit.dead || unit.health <= 0 || unit.crossed || unit.aboardJeepId !== undefined || !canIssueWeapon(unit, weaponId)) return { ok: false, reason: 'Select a living soldier trained for this weapon.' };
     const issue = ARMORY.find((weapon) => weapon.id === weaponId);
     if (!issue || !this.content.weapons[weaponId]) return { ok: false, reason: 'This weapon is unavailable.' };
     if (equippedWeaponId(unit, this.content) === weaponId) return { ok: false, reason: 'This soldier already carries this weapon.' };
@@ -4383,7 +4537,7 @@ export class Simulation {
     const s = this.state, tuning = CONFIG.weatherExposure;
     const rate = tuning.rates[s.weather ?? 'clear'] ?? 0;
     for (const unit of s.units) {
-      if (unit.dead || unit.health <= 0 || unit.crossed || isVehicle(this.content, unit)) continue;
+      if (unit.dead || unit.health <= 0 || unit.crossed || unit.aboardJeepId !== undefined || isVehicle(this.content, unit)) continue;
       const current = unit.weatherExposure ?? 0;
       if (rate > 0 && !this.weatherSheltered(unit)) {
         const exposure = Math.min(100, current + rate / CONFIG.tickRate);
@@ -4430,6 +4584,16 @@ export class Simulation {
     const snapshot = [...s.units];
     for (const unit of snapshot) {
       if (unit.health <= 0 || s.phase !== 'running') continue;
+      if (unit.aboardJeepId !== undefined) {
+        const jeep = this.findUnit(unit.aboardJeepId);
+        if (jeep && jeep.role === 'jeep_transport' && !jeep.dead && jeep.health > 0) {
+          unit.prevPos = { x: unit.pos.x, y: unit.pos.y };
+          unit.pos = { x: jeep.pos.x, y: jeep.pos.y };
+          unit.path = []; unit.moveGoal = null; unit.targetId = null; unit.running = false;
+          continue;
+        }
+        delete unit.aboardJeepId;
+      }
       unit.prevPos = { x: unit.pos.x, y: unit.pos.y };
       unit.running = false;
       // Older saves had only the upper crossing; infer that level for them.
@@ -4775,10 +4939,10 @@ export class Simulation {
     const displaced = new Set<Unit>();
     for (let i = 0; i < units.length; i++) {
       const a = units[i]!;
-      if (a.health <= 0 || a.buildingPosition || a.buildingOrder) continue;
+      if (a.health <= 0 || a.buildingPosition || a.buildingOrder || a.aboardJeepId !== undefined) continue;
       for (let j = i + 1; j < units.length; j++) {
         const b = units[j]!;
-        if (b.health <= 0 || b.buildingPosition || b.buildingOrder || a.team !== b.team) continue;
+        if (b.health <= 0 || b.buildingPosition || b.buildingOrder || b.aboardJeepId !== undefined || a.team !== b.team) continue;
         if (Math.abs(bridgeFootHeight(s.terrain, a) - bridgeFootHeight(s.terrain, b)) > 8) continue;
         if (moving(a) && moving(b)) continue;
         const radius = (isVehicle(this.content, a) || isVehicle(this.content, b)) ? vehicleRadius : sepRadius;
@@ -5979,6 +6143,16 @@ export class Simulation {
 
   private killUnit(unit: Unit, killerId: number | null, escaped = false): void {
     if (unit.dead) return; // exactly once
+    if (unit.role === 'jeep_transport' && unit.team === 'friendly') {
+      const passengers = (unit.jeepPassengers ?? []).map((id) => this.findUnit(id)).filter((candidate): candidate is Unit =>
+        candidate !== undefined && candidate.health > 0 && !candidate.dead && candidate.aboardJeepId === unit.id);
+      if (passengers.length > 0) this.dismountJeepPassengers(unit, passengers);
+      unit.jeepPassengers = [];
+    }
+    if (unit.aboardJeepId !== undefined) {
+      const jeep = this.findUnit(unit.aboardJeepId);
+      if (jeep?.jeepPassengers) jeep.jeepPassengers = jeep.jeepPassengers.filter((id) => id !== unit.id);
+    }
     unit.dead = true;
     unit.health = 0;
     unit.path = [];
@@ -5993,7 +6167,7 @@ export class Simulation {
       killer = this.state.units.find((u) => u.id === killerId && u.health > 0) ?? null;
     }
     this.changeNearbyMorale(unit.team, unit.pos, -CONFIG.morale.nearbyCasualtyLoss);
-    if (!escaped && (unit.role === 'vehicle' || unit.role === 'troop_transport' || unit.role === 'gun_truck')) {
+    if (!escaped && (unit.role === 'vehicle' || unit.role === 'troop_transport' || unit.role === 'gun_truck' || unit.role === 'jeep_transport')) {
       const history = this.state.wrecks ??= [];
       const dx = unit.pos.x - unit.prevPos.x, dy = unit.pos.y - unit.prevPos.y;
       const yaw = dx || dy ? Math.atan2(dx, dy) : Math.sin(unit.id) * .42;
@@ -6206,7 +6380,8 @@ export class Simulation {
       // No one starts with work in hand; upgrades set this.
       upgradeTimer: 0,
       fireOrder: 'auto',
-      headlightsOn: role === 'gun_truck' || role === 'vehicle' || role === 'troop_transport',
+      headlightsOn: role === 'gun_truck' || role === 'vehicle' || role === 'jeep_transport' || role === 'troop_transport',
+      ...(team === 'friendly' && role === 'jeep_transport' ? { jeepPassengers: [] } : {}),
       kills: 0,
       service: { healthRestored: 0, fortificationsBuilt: 0, grenadesThrown: 0 },
       laneX: pos.x,

@@ -143,7 +143,7 @@ export class FieldMap {
         const p = this.project(u.pos);
         if (!p) continue;
         const x = p.x - bounds.left - 14, y = p.y - bounds.top - 34;
-        const infantry = !['vehicle', 'gun_truck', 'troop_transport'].includes(u.role);
+        const infantry = !['vehicle', 'gun_truck', 'jeep_transport', 'troop_transport'].includes(u.role) && u.aboardJeepId === undefined;
         paint.fillStyle = u.panicTicks ? '#a52e22' : '#10211f';
         paint.fillRect(x-1, y-1, 30, infantry ? 17 : 9);
         paint.fillStyle = u.morale < 35 ? '#ff9763' : '#81ea9f'; paint.fillRect(x,y,u.morale * .28,3);

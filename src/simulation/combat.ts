@@ -19,7 +19,7 @@ export function dist(a: Vec2, b: Vec2): number {
 }
 
 export function isVehicle(_content: Content, unit: Unit): boolean {
-  return unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
+  return unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport';
 }
 
 export function unitRadius(content: Content, unit: Unit): number {
@@ -177,6 +177,7 @@ export function targetIsValid(
   visibilityRangeMult: number | ((target: Unit) => number) = 1,
 ): boolean {
   if (target.dead || target.health <= 0) return false;
+  if (target.aboardJeepId !== undefined) return false;
   if (target.team === shooter.team) return false;
   if (shooter.role === 'at_infantry' && !isVehicle(_content, target)) return false;
   const d = dist(shooter.pos, target.pos);
@@ -216,7 +217,7 @@ export function grenadeTargets(
 ): Unit[] {
   const grenade = config.grenade;
   return candidates.filter((cand) => {
-    if (cand.dead || cand.health <= 0 || cand.team === shooter.team) return false;
+    if (cand.dead || cand.health <= 0 || cand.team === shooter.team || cand.aboardJeepId !== undefined) return false;
     return dist(shooter.pos, cand.pos) <= grenade.range;
   });
 }

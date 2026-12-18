@@ -43,7 +43,7 @@ export function recruitBuild(content: Content, role: FriendlyRole, raw: RecruitB
     upgrades[key] = level;
     cost += CONFIG.weaponUpgrades.costs[key].slice(0, level).reduce((sum, price) => sum + price, 0);
   }
-  const vehicle = ['gun_truck', 'vehicle', 'troop_transport'].includes(role);
+  const vehicle = ['gun_truck', 'vehicle', 'jeep_transport', 'troop_transport'].includes(role);
   const stance = raw.stance === undefined ? 'standing' : raw.stance;
   if (!['standing', 'crouching', 'prone'].includes(stance) || vehicle && stance !== 'standing') return { error: 'Invalid posture for this role.' };
   const fireOrder = raw.fireOrder === undefined ? (role === 'at_gun' || role === 'at' ? 'antiArmor' : 'auto') : raw.fireOrder;

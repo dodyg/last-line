@@ -1189,12 +1189,12 @@ export class BattleRenderer3D implements RendererPort {
     root.userData.stance = unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing'; root.userData.pinned = unit.pinned; root.userData.headlightsOn = unit.headlightsOn !== false;
     root.userData.backupRifle = usesBackupRifle(unit, getContent());
     root.userData.weaponId = equippedWeaponId(unit, getContent());
-    const isVehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
+    const isVehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport';
     const color = unit.tankCrew ? 0x66655a : new THREE.Color(unit.team === 'friendly' ? this.prefs.friendlyColor : this.prefs.enemyColor).getHex();
     const bodyMat = isVehicle ? this.material(0x626953) : this.uniformMaterial(color);
     if (isVehicle) {
       // Models face local -Z, the same axis used by infantry and path headings.
-      const hull = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.55, .36, unit.role === 'vehicle' ? .9 : unit.role === 'troop_transport' ? 1.45 : 1.05)), bodyMat); hull.userData.joint = 'chassis'; hull.position.y = .23; hull.castShadow = true; hull.userData.aimTarget = true; root.add(hull);
+      const hull = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.55, .36, unit.role === 'vehicle' ? .9 : unit.role === 'jeep_transport' ? .92 : unit.role === 'troop_transport' ? 1.45 : 1.05)), bodyMat); hull.userData.joint = 'chassis'; hull.position.y = .23; hull.castShadow = true; hull.userData.aimTarget = true; root.add(hull);
       if (unit.role === 'vehicle') {
         const turretRoot = new THREE.Group(); turretRoot.name = 'vehicle-turret'; turretRoot.position.y = .48; root.add(turretRoot);
         const turret = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.2, .27, .18, 8)), this.material(0x4b5144)); turret.name = 'tank-turret'; turretRoot.add(turret);
@@ -1207,6 +1207,28 @@ export class BattleRenderer3D implements RendererPort {
           const marker = new THREE.Mesh(this.modelGeometry(new THREE.RingGeometry(.63, .69, 8, 1, index * Math.PI * 2 / 3, Math.PI * .5)), this.basicMaterial(0xe4a052, .85));
           marker.name = `tank-damage-${component}`; marker.rotation.x = -Math.PI / 2; marker.position.y = .035; marker.visible = false; root.add(marker);
         });
+      } else if (unit.role === 'jeep_transport') {
+        const hood = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.5, .16, .28)), this.material(0x5c624d));
+        hood.position.set(0, .39, -.32); root.add(hood);
+        const windshield = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.46, .17, .025)), this.material(0x879d9d));
+        windshield.position.set(0, .5, -.15); windshield.rotation.x = -.18; root.add(windshield);
+        const bench = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.46, .05, .34)), this.material(0x3e4137));
+        bench.position.set(0, .39, .1); root.add(bench);
+        const spare = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.11, .11, .07, 8)), this.material(0x252a24));
+        spare.rotation.x = Math.PI / 2; spare.position.set(0, .3, .49); root.add(spare);
+        const passengers = new THREE.Group(); passengers.name = 'jeep-passengers';
+        const seats = [[-.13, -.02], [.13, -.02], [-.13, .2], [.13, .2]];
+        seats.forEach(([seatX, seatZ], index) => {
+          const soldier = new THREE.Group(); soldier.name = `jeep-passenger-${index + 1}`;
+          const torso = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.13, .17, .12)), this.material(0x696c58));
+          torso.position.y = .47; soldier.add(torso);
+          const helmet = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.075, 6, 4)), this.material(0x414c3c));
+          helmet.position.y = .61; soldier.add(helmet);
+          soldier.position.set(seatX!, 0, seatZ!);
+          soldier.visible = index < (unit.jeepPassengers?.length ?? 0);
+          passengers.add(soldier);
+        });
+        root.add(passengers);
       } else if (unit.role === 'troop_transport') {
         const cab = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.54, .28, .4)), this.material(0x777c68));
         cab.name = 'transport-cab'; cab.position.set(0, .5, -.45); root.add(cab);
@@ -1235,10 +1257,10 @@ export class BattleRenderer3D implements RendererPort {
         const gun = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.07, .07, .4)), this.material(0x292c28)); gun.position.z = -.2; gun.name = 'vehicle-weapon'; gun.userData.weapon = true; gun.userData.weaponLength = .4; gunPivot.add(gun);
       }
       for (const side of [-1, 1]) {
-        if (unit.role === 'troop_transport') {
-          for (const axle of [-.48, .12, .52]) {
+        if (unit.role === 'troop_transport' || unit.role === 'jeep_transport') {
+          for (const axle of unit.role === 'jeep_transport' ? [-.32, .34] : [-.48, .12, .52]) {
             const wheel = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.13, .13, .1, 8)), this.material(0x252a24));
-            wheel.userData.joint = 'wheel:' + side + ':' + axle; wheel.name = 'transport-wheel'; wheel.rotation.z = Math.PI / 2; wheel.position.set(side * .32, .13, axle); root.add(wheel);
+            wheel.userData.joint = 'wheel:' + side + ':' + axle; wheel.name = unit.role === 'jeep_transport' ? 'jeep-wheel' : 'transport-wheel'; wheel.rotation.z = Math.PI / 2; wheel.position.set(side * .32, .13, axle); root.add(wheel);
           }
         } else {
           const track = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.12, .23, 1.04)), this.material(0x30352f)); track.position.set(side * .31, .12, 0); track.userData.vehicleTrack = true; root.add(track);
@@ -1255,7 +1277,7 @@ export class BattleRenderer3D implements RendererPort {
           root.add(tread);
         }
       }
-      const lampZ = unit.role === 'vehicle' ? -.47 : unit.role === 'troop_transport' ? -.75 : -.55;
+      const lampZ = unit.role === 'vehicle' ? -.47 : unit.role === 'jeep_transport' ? -.46 : unit.role === 'troop_transport' ? -.75 : -.55;
       for (const side of [-1, 1]) {
         const light = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.045, 6, 4)), new THREE.MeshStandardMaterial({ color: 0xffe1a1, emissive: unit.headlightsOn === false ? 0x000000 : 0xffc962, emissiveIntensity: unit.headlightsOn === false ? 0 : 1.6 }));
         light.position.set(side * .26, .29, lampZ); root.add(light);
@@ -1469,7 +1491,7 @@ export class BattleRenderer3D implements RendererPort {
   private unitMarker(unit: Unit, root: THREE.Group): void {
     // A quiet ground crescent marks wounds without hovering over the soldier.
     // Its size stays fixed; healthy units have no health marker at all.
-    const radius = unit.role === 'troop_transport' ? .7 : unit.role === 'vehicle' || unit.role === 'gun_truck' ? .6 : .26;
+    const radius = unit.role === 'troop_transport' ? .7 : unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' ? .55 : .26;
     const health = new THREE.Mesh(this.modelGeometry(new THREE.RingGeometry(radius, radius + .035, 20, 1, Math.PI, Math.PI * .8)), this.basicMaterial(0xb99864, .5));
     health.rotation.x = -Math.PI / 2;
     health.position.y = .035;
@@ -1490,7 +1512,7 @@ export class BattleRenderer3D implements RendererPort {
     const unitsById = new Map(state.units.map((unit) => [unit.id, unit]));
     const night = dayNightAtTick(state.ticks, state.dayNightStartTick).night;
     const infantry = state.bunkers.length > 0 || state.mortarPits.length > 0
-      ? state.units.filter((unit) => unit.team === 'friendly' && unit.health > 0 && unit.role !== 'vehicle' && unit.role !== 'gun_truck').sort((a, b) => a.id - b.id)
+      ? state.units.filter((unit) => unit.team === 'friendly' && unit.health > 0 && unit.role !== 'vehicle' && unit.role !== 'gun_truck' && unit.role !== 'jeep_transport' && unit.aboardJeepId === undefined).sort((a, b) => a.id - b.id)
       : [];
     const below = new Set(state.units.filter((unit) => unit.health > 0 && !unit.dead && unit.bridgePosition?.level === 'under').map((unit) => unit.bridgePosition!.key));
     for (const group of this.structureGroup.children) if (group.userData.bridgeKey) {
@@ -1508,6 +1530,12 @@ export class BattleRenderer3D implements RendererPort {
     this.unitHitTargets.length = 0;
     for (const unit of state.units) {
       if (unit.dead || unit.health <= 0 || unit.crossed) continue;
+      if (unit.aboardJeepId !== undefined) {
+        const hidden = this.unitViews.get(unit.id);
+        if (hidden) hidden.visible = false;
+        live.add(unit.id);
+        continue;
+      }
       const concealed = unit.team === 'enemy' && ['infiltrator','sharpshooter'].includes(unit.role)
         && (unit.detectedUntil ?? 0) <= state.ticks && (unit.revealedUntil ?? 0) <= state.ticks;
       if (concealed) { const hidden = this.unitViews.get(unit.id); if (hidden) hidden.visible = false; live.add(unit.id); continue; }
@@ -1531,7 +1559,11 @@ export class BattleRenderer3D implements RendererPort {
       if (unit.buildingPosition) facing = { north: -Math.PI / 2, east: 0, south: Math.PI / 2, west: Math.PI }[positionFacing(unit.buildingPosition)];
       const target = unit.targetId !== null ? unitsById.get(unit.targetId) : undefined;
       const contact = night && unit.path.length === 0 ? latestNightContact(unit, state.ticks) : undefined;
-      const vehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
+      const vehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport';
+      if (unit.role === 'jeep_transport') {
+        const seated = root.getObjectByName('jeep-passengers');
+        if (seated) seated.children.forEach((child, index) => { child.visible = index < (unit.jeepPassengers?.length ?? 0); });
+      }
       const passengers = root.getObjectByName('transport-passengers');
       if (passengers) passengers.visible = (unit.transport?.passengers ?? 0) > 0;
       if (unit.role === 'vehicle') this.updateTankDamage(root, unit);
@@ -1707,7 +1739,7 @@ export class BattleRenderer3D implements RendererPort {
   private visualPosition(unit: Unit, state: SimState, alpha: number, infantry: readonly Unit[]): Vec2 {
     const pos = { x: unit.prevPos.x + (unit.pos.x - unit.prevPos.x) * alpha, y: unit.prevPos.y + (unit.pos.y - unit.prevPos.y) * alpha };
     if (unit.buildingPosition) return pos;
-    if (unit.team !== 'friendly' || unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport') return pos;
+    if (unit.team !== 'friendly' || unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport' || unit.aboardJeepId !== undefined) return pos;
     const bunkerSlots: readonly Vec2[] = [{ x: 0, y: 0 }, { x: -5, y: -3 }, { x: 5, y: -3 }, { x: -5, y: 4 }, { x: 5, y: 4 }, { x: 0, y: 7 }];
     for (const bunker of state.bunkers) {
       const occupants = infantry.filter((candidate) => Math.hypot(candidate.pos.x - bunker.pos.x, candidate.pos.y - bunker.pos.y) <= CONFIG.bunker.occupyRadius);
@@ -1808,7 +1840,7 @@ export class BattleRenderer3D implements RendererPort {
     const durableBlasts = new Set([...earthBlasts, ...events.filter((event) => event.type === 'artilleryImpact' || event.type === 'mineTriggered' || event.type === 'buildingDestroyed').map((event) => `${Math.round(event.pos.x)}:${Math.round(event.pos.y)}`)]);
     for (const event of events) {
       if (event.type === 'buildingDestroyed' || (event.type === 'unitDied' &&
-        (event.role === 'vehicle' || event.role === 'troop_transport' || event.role === 'gun_truck'))) {
+        (event.role === 'vehicle' || event.role === 'troop_transport' || event.role === 'gun_truck' || event.role === 'jeep_transport'))) {
         this.aftermath.start(...this.groundWorld(event.pos.x, event.pos.y), event.type === 'buildingDestroyed' ? 78 : 36);
       }
       if (event.type === 'treeHit') {

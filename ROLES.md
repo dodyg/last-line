@@ -1,6 +1,6 @@
 # Roles and specialist abilities
 
-The recruitment roster contains seventeen friendly roles. Thirteen enemy archetypes appear in waves; specialist archetypes replace ordinary attackers without changing total authored wave sizes.
+The recruitment roster contains eighteen friendly roles. Thirteen enemy archetypes appear in waves; specialist archetypes replace ordinary attackers without changing total authored wave sizes.
 
 | Friendly role | Cost | Behavior |
 | --- | ---: | --- |
@@ -15,6 +15,7 @@ The recruitment roster contains seventeen friendly roles. Thirteen enemy archety
 | Officer | 10 | M1 Garand. Improves morale and suppression recovery for nearby soldiers within 140 pixels and can use Rally. |
 | Mortarman | 10 | M2 60 mm mortar with six bombs and an M1 Garand when empty. Fires every 16 seconds while stationary; a mortar pit improves protection and reload time. Automatic fire avoids targets with friendlies in the blast area. |
 | Machine Gun Truck | 25 | Open-bed truck with a crew-served M1919 machine gun. Travelling twice as fast on roads and can fire while moving at reduced accuracy, but is vulnerable to all fire. |
+| Jeep Transport | 16 | Fast unarmed open-top Jeep that carries up to four friendly infantry. Select the Jeep and choose Load nearby infantry, or select infantry within 80 pixels and choose Board Jeep; Unload passengers sends everyone out beside the Jeep. Moves faster than infantry on open ground and gains 50% road speed. |
 | Scout | 6 | M1 Carbine. Spots concealed enemies within 420 pixels when terrain, weather, light and smoke permit. Observed mortar targets receive half the normal scatter. An Observation Post guides mortar and sniper target selection. |
 | Heavy Machine Gun Crew | 12 | Tripod M1919 with sustained suppression. Packs for 2 seconds, deploys for 3 seconds and covers a 70-degree arc. Automatically traverses and redeploys for targets outside that arc. |
 | Assault Infantry | 8 | Thompson SMG, six fragmentation grenades and smoke grenades. Can approach, clear and garrison hostile buildings in close combat. Vulnerable in the open. |
