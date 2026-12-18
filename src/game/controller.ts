@@ -72,7 +72,8 @@ export type UIMode =
   | { kind: 'flare' }
   | { kind: 'satchel' }
   | { kind: 'demolishFence' }
-  | { kind: 'smoke' };
+  | { kind: 'smoke' }
+  | { kind: 'jeepRoute'; jeepId: number; reset: boolean; placed: number };
 
 const STEP_MS = 1000 / CONFIG.tickRate;
 const MAX_STEPS_PER_FRAME = 5;
@@ -1575,6 +1576,59 @@ export class GameController {
     this.setMode({ kind: 'defend', unitIds: selected.filter((unit) => !unit.pinned).map((unit) => unit.id) });
   }
 
+  /** Start or finish placing a Jeep's pickup and numbered drop-off zones. */
+  beginJeepRoute(): void {
+    if (this.mode.kind === 'jeepRoute') { this.cancelMode(); return; }
+    const sim = this.requireSim();
+    if (!sim) return;
+    const jeeps = this.selectedUnits().filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && !unit.dead && unit.crossed !== true);
+    if (jeeps.length !== 1) {
+      this.hud.notice('Select one Jeep Transport to set up its route.', 'warn');
+      return;
+    }
+    this.setMode({ kind: 'jeepRoute', jeepId: jeeps[0]!.id, reset: true, placed: 0 });
+    this.hud.notice(`Route setup: click the pickup zone, then place drop-off zones 1–${CONFIG.jeepTransport.maxDropoffs}. Right-click or Esc finishes the route.`, 'info');
+  }
+
+  clearJeepRoute(): void {
+    const sim = this.requireSim();
+    if (!sim) return;
+    const jeeps = this.selectedUnits().filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && unit.jeepRoute !== undefined);
+    if (jeeps.length === 0) {
+      this.hud.notice('Select a routed Jeep Transport to clear its route.', 'warn');
+      return;
+    }
+    let cleared = 0, reason = '';
+    for (const jeep of jeeps) {
+      const result = sim.command({ type: 'clearJeepRoute', transportId: jeep.id });
+      if (result.ok) cleared++;
+      else if (result.reason) reason = result.reason;
+    }
+    if (cleared > 0) {
+      if (this.mode.kind === 'jeepRoute') this.cancelMode();
+      this.hud.notice(cleared === 1 ? 'Jeep route cleared. The Jeep can now be driven manually.' : 'Selected Jeep routes cleared.', 'info');
+      this.saveRun();
+    } else if (reason) this.hud.notice(reason, 'warn');
+  }
+
+  setJeepDropoff(dropoff: number): void {
+    const sim = this.requireSim();
+    if (!sim) return;
+    const units = this.selectedUnits().filter((unit) => unit.team === 'friendly' && isInfantry(unit)
+      && unit.role !== 'at_gun' && unit.aboardJeepId === undefined);
+    if (units.length === 0) {
+      this.hud.notice('Select living infantry to confirm a Jeep drop-off number.', 'warn');
+      return;
+    }
+    const result = sim.command({ type: 'setJeepDropoff', unitIds: units.map((unit) => unit.id), dropoff: dropoff > 0 ? dropoff : null });
+    if (result.ok) {
+      this.hud.notice(dropoff > 0
+        ? `Drop-off #${dropoff} confirmed for ${units.length} soldier${units.length === 1 ? '' : 's'}.`
+        : 'Drop-off confirmation cleared.', 'info');
+      this.saveRun();
+    } else if (result.reason) this.hud.notice(result.reason, 'warn');
+  }
+
   /** Board nearby infantry when a Jeep is selected, or the nearest Jeep for selected infantry. */
   boardTransport(): void {
     const sim = this.requireSim();
@@ -1857,6 +1911,29 @@ export class GameController {
 
   /** Execute a placement or targeting mode's click. */
   private applyModeClick(sim: Simulation, pos: { x: number; y: number }): void {
+    if (this.mode.kind === 'jeepRoute') {
+      const mode = this.mode;
+      const result = sim.command({ type: 'setJeepRouteZone', transportId: mode.jeepId, pos, reset: mode.reset });
+      if (!result.ok) {
+        if (result.reason) this.hud.notice(result.reason, 'warn');
+        return;
+      }
+      const jeep = sim.state.units.find((unit) => unit.id === mode.jeepId);
+      const route = jeep?.jeepRoute;
+      if (!route) { this.cancelMode(); return; }
+      if (route.dropoffs.length === 0) {
+        this.setMode({ ...mode, reset: false, placed: 1 });
+        this.hud.notice('Pickup zone placed. Click to place drop-off zone 1.', 'info');
+      } else if (route.dropoffs.length >= CONFIG.jeepTransport.maxDropoffs) {
+        this.cancelMode();
+        this.hud.notice(`Jeep route set: pickup zone and ${route.dropoffs.length} numbered drop-off zones.`, 'good');
+      } else {
+        this.setMode({ ...mode, reset: false, placed: 1 + route.dropoffs.length });
+        this.hud.notice(`Drop-off zone ${route.dropoffs.length} placed. Click for drop-off ${route.dropoffs.length + 1}, or right-click/Esc to finish.`, 'info');
+      }
+      this.saveRun();
+      return;
+    }
     if (this.mode.kind === 'move') {
       if (this.orderMoveGroup(this.selectedUnits().map((unit) => unit.id), pos)) this.cancelMode();
       return;
@@ -2323,6 +2400,14 @@ export class GameController {
     if (sim === null || sim.paused || this.mode.kind === 'none') return null;
     const pos = this.pointerPos;
     if (this.mode.kind === 'move') return null;
+    if (this.mode.kind === 'jeepRoute') {
+      const mode = this.mode;
+      const jeep = sim.state.units.find((unit) => unit.id === mode.jeepId && unit.team === 'friendly'
+        && unit.role === 'jeep_transport' && !unit.dead && unit.crossed !== true);
+      if (!jeep) return null;
+      const check = sim.validateJeepRouteZone(jeep.id, pos, mode.reset);
+      return { kind: 'jeepRoute', pos, valid: check.ok, reason: check.reason };
+    }
     if (this.mode.kind === 'suppress') {
       const check = sim.validateSuppression(this.mode.unitId, pos);
       return { kind: 'suppress', pos, valid: check.ok, reason: check.reason };

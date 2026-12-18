@@ -85,6 +85,10 @@ export interface Unit {
   jeepPassengers?: number[];
   /** Friendly Jeep Transport carrying this soldier; hidden and out of the order of battle while set. */
   aboardJeepId?: number;
+  /** Automatic pickup and numbered drop-off zones for a Jeep Transport. */
+  jeepRoute?: JeepRoute;
+  /** Confirmed destination: 1-based drop-off number on the Jeep's route. */
+  jeepDropoff?: number;
   /** Personal audible enemy shots, during daylight as well as at night. */
   heardGunfire?: HeardGunfire[];
   /** Last heard position being investigated, never a hidden live position. */
@@ -246,6 +250,18 @@ export interface Unit {
   headlightsOn?: boolean;
 }
 
+export interface JeepRouteZone { pos: Vec2; radius: number }
+export interface JeepRoute {
+  /** Special pickup zone: waiting soldiers must stand inside it to board. */
+  pickup: JeepRouteZone;
+  /** Numbered drop-off zones; index 0 is drop-off #1. */
+  dropoffs: JeepRouteZone[];
+  /** Current route leg. The Jeep waits at pickup while empty and cycles through numbered drop-offs. */
+  phase: 'pickup' | 'dropoff';
+  dropoffIndex: number;
+  dwellTicks: number;
+  retryTick?: number;
+}
 export interface RoleDuty { kind: 'rally' | 'observe' | 'supply' | 'repair' | 'suppress'; origin: Vec2; ticksRemaining: number; stock: number; target?: Vec2 }
 export interface SoldierAttributes {
   strength: number;
@@ -1062,6 +1078,9 @@ export type Command =
   | { type: 'headlights'; unitIds: number[]; on: boolean }
   | { type: 'boardTransport'; transportId: number; unitIds: number[] }
   | { type: 'unloadTransport'; transportId: number }
+  | { type: 'setJeepDropoff'; unitIds: number[]; dropoff: number | null }
+  | { type: 'setJeepRouteZone'; transportId: number; pos: Vec2; reset?: boolean }
+  | { type: 'clearJeepRoute'; transportId: number }
   | { type: 'posture'; unitIds: number[]; stance: SoldierStance; crawling: boolean }
   | { type: 'pace'; unitIds: number[]; pace: 'walk' | 'run' }
   | { type: 'specialization'; unitId: number; specialization: Specialization };
@@ -1279,6 +1298,14 @@ export interface GameConfig {
     boardRange: number;
     /** Road travel speed relative to open ground for the Jeep. */
     roadSpeedMult: number;
+    /** Maximum numbered drop-off zones on one Jeep route. */
+    maxDropoffs: number;
+    /** Radius of a pickup or drop-off zone. */
+    routeZoneRadius: number;
+    /** How long the Jeep waits at pickup once passengers are aboard. */
+    routeStopSeconds: number;
+    /** Delay before retrying an unreachable route zone. */
+    routeRetrySeconds: number;
   };
   armoredVehicle: {
     /** Moving tanks fire with reduced accuracy. */

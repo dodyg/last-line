@@ -143,7 +143,7 @@ export const CONFIG: GameConfig = {
     movingAccuracyMult: 0.6,
     roadSpeedMult: 2,
   },
-  jeepTransport: { capacity: 4, boardRange: 80, roadSpeedMult: 1.5 },
+  jeepTransport: { capacity: 4, boardRange: 80, roadSpeedMult: 1.5, maxDropoffs: 3, routeZoneRadius: 48, routeStopSeconds: 1.5, routeRetrySeconds: 1 },
   troopTransport: { capacity: 6, unloadSeconds: 1, dropMinY: 160, dropMaxY: 520, standOff: 120, roadSpeedMult: 1.5 },
   armoredVehicle: {
     movingAccuracyMult: 0.68,

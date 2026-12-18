@@ -2565,7 +2565,9 @@ export class BattleRenderer3D implements RendererPort {
     const overlayKey = JSON.stringify([preview, drag, state.units
       .filter((unit) => selection.includes(unit.id) && !unit.dead && unit.health > 0)
       .map((unit) => [unit.id, unit.roleDuty && [unit.roleDuty.kind, unit.roleDuty.origin, unit.roleDuty.target], unit.scoutReports, Math.floor(state.ticks / CONFIG.tickRate), unit.deployment && [unit.pos, unit.deployment.facing, unit.deployment.ticks === 0], unit.patrol && [unit.patrol.area, unit.patrol.mode], unit.ambush && !unit.ambush.triggered && !unit.crossed
-        ? [unit.pos, unit.ambush.facing, unit.ambush.range, unit.ambush.arcDegrees, unit.ambush.prepTicks > 0] : null])]);
+        ? [unit.pos, unit.ambush.facing, unit.ambush.range, unit.ambush.arcDegrees, unit.ambush.prepTicks > 0] : null]),
+      state.units.filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && unit.jeepRoute && !unit.dead && unit.crossed !== true)
+        .map((unit) => [unit.id, unit.jeepRoute!.pickup, unit.jeepRoute!.dropoffs, unit.jeepRoute!.phase, unit.jeepRoute!.dropoffIndex])]);
     if (overlayKey !== this.overlayKey) {
       this.overlayKey = overlayKey;
       this.clearGroup(this.overlayGroup, true, false);
@@ -2596,6 +2598,21 @@ export class BattleRenderer3D implements RendererPort {
           marker.name = 'last-observed-contact'; marker.userData.reportAgeSeconds = age; this.overlayGroup.add(marker);
         }
       }
+      for (const unit of state.units) {
+        const route = unit.jeepRoute;
+        if (!route || unit.team !== 'friendly' || unit.role !== 'jeep_transport' || unit.dead || unit.crossed || unit.health <= 0) continue;
+        const drawZone = (zone: { pos: { x: number; y: number }; radius: number }, color: number, rings: number, active: boolean): void => {
+          const outer = zone.radius * WORLD_UNITS_PER_PIXEL;
+          for (let ring = 0; ring < rings; ring++) {
+            const r = Math.max(.03, outer - ring * .09);
+            const mesh = new THREE.Mesh(drapedRingGeometry(state.terrain, zone.pos, Math.max(.01, r - .045), r), this.basicMaterial(color, active ? .9 : .48));
+            mesh.name = 'jeep-route-zone'; this.overlayGroup.add(mesh);
+          }
+        };
+        drawZone(route.pickup, 0x8dbb7a, 1, route.dropoffs.length > 0 && route.phase === 'pickup');
+        route.dropoffs.forEach((zone, index) => drawZone(zone,
+          index === 0 ? 0x6fa8dc : index === 1 ? 0xe4a052 : 0xb58bd6, index + 1, route.phase === 'dropoff' && route.dropoffIndex === index));
+      }
       const patrolAreas = new Set<string>();
       for (const unit of state.units) {
         if (!unit.patrol || !selection.includes(unit.id) || unit.dead || unit.health <= 0) continue;
@@ -2621,7 +2638,7 @@ export class BattleRenderer3D implements RendererPort {
           const danger = new THREE.Mesh(drapedRingGeometry(state.terrain, preview.pos, radius - .025, radius), new THREE.MeshBasicMaterial({ color: 0xd65c43, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false }));
           danger.name = 'satchel-blast-preview'; this.overlayGroup.add(danger);
         }
-        const radius = preview.kind === 'suppress' ? 55 : preview.kind === 'artillery' ? CONFIG.artillery.radius : preview.kind === 'airSupport' ? CONFIG.airSupport.radius
+        const radius = preview.kind === 'suppress' ? 55 : preview.kind === 'jeepRoute' ? CONFIG.jeepTransport.routeZoneRadius : preview.kind === 'artillery' ? CONFIG.artillery.radius : preview.kind === 'airSupport' ? CONFIG.airSupport.radius
           : preview.kind === 'flare' ? CONFIG.flare.radius : preview.kind === 'smoke' ? CONFIG.smoke.radius : 0;
         const targets = preview.kind === 'airSupport' ? Array.from({ length: CONFIG.airSupport.bombCount }, (_, index) => ({ x: preview.pos.x + (index - (CONFIG.airSupport.bombCount - 1) / 2) * CONFIG.airSupport.bombSpacing, y: preview.pos.y })) : [preview.pos];
         if (radius > 0) for (const target of targets) {

@@ -117,4 +117,97 @@ describe('Jeep Transport', () => {
     const rejected = validateSnapshot(corrupt);
     expect('error' in rejected).toBe(true);
   });
+
+  it('requires confirmed drop-off numbers and rejects invalid assignments', () => {
+    const sim = fixture();
+    const jeep = sim.spawnFriendly('jeep_transport', { x: 480, y: 620 });
+    const a = sim.spawnFriendly('rifleman', { x: 470, y: 610 });
+    const b = sim.spawnFriendly('rifleman', { x: 480, y: 610 });
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [a.id, b.id], dropoff: 2 }).ok).toBe(true);
+    expect(a.jeepDropoff).toBe(2);
+    expect(b.jeepDropoff).toBe(2);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [a.id], dropoff: 0 }).ok).toBe(true);
+    expect(a.jeepDropoff).toBeUndefined();
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [a.id], dropoff: CONFIG.jeepTransport.maxDropoffs + 1 }).ok).toBe(false);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [jeep.id], dropoff: 1 }).ok).toBe(false);
+
+    // Once a route is active, boarding requires a drop-off number that exists on the route.
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 480, y: 620 }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 660, y: 620 } }).ok).toBe(true);
+    const manual = sim.spawnFriendly('rifleman', { x: 480, y: 620 });
+    expect(sim.command({ type: 'boardTransport', transportId: jeep.id, unitIds: [manual.id] }).ok).toBe(false);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [manual.id], dropoff: 1 }).ok).toBe(true);
+    expect(sim.command({ type: 'boardTransport', transportId: jeep.id, unitIds: [manual.id] }).ok).toBe(true);
+    expect(manual.aboardJeepId).toBe(jeep.id);
+  });
+
+  it('automatically picks up confirmed infantry inside the pickup zone and drops each group inside its numbered zone', () => {
+    const sim = fixture();
+    const radius = CONFIG.jeepTransport.routeZoneRadius;
+    const jeep = sim.spawnFriendly('jeep_transport', { x: 300, y: 620 });
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 400, y: 620 }, reset: true }).ok).toBe(true);
+    const pickup = jeep.jeepRoute!.pickup;
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 620, y: 620 } }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 620, y: 460 } }).ok).toBe(true);
+    const drop1 = jeep.jeepRoute!.dropoffs[0]!;
+    const drop2 = jeep.jeepRoute!.dropoffs[1]!;
+
+    const riderA = sim.spawnFriendly('rifleman', { x: pickup.pos.x - 12, y: pickup.pos.y });
+    const riderB = sim.spawnFriendly('rifleman', { x: pickup.pos.x + 12, y: pickup.pos.y });
+    const riderC = sim.spawnFriendly('rifleman', { x: pickup.pos.x, y: pickup.pos.y - 12 });
+    const unconfirmed = sim.spawnFriendly('rifleman', { x: pickup.pos.x, y: pickup.pos.y + 12 });
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [riderA.id, riderB.id], dropoff: 1 }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [riderC.id], dropoff: 2 }).ok).toBe(true);
+
+    const runUntil = (predicate: () => boolean, maxTicks = 2000): boolean => {
+      for (let tick = 0; tick < maxTicks; tick++) {
+        if (predicate()) return true;
+        sim.step();
+      }
+      return predicate();
+    };
+
+    expect(runUntil(() => jeep.jeepPassengers?.length === 3)).toBe(true);
+    expect(riderA.aboardJeepId).toBe(jeep.id);
+    expect(riderB.aboardJeepId).toBe(jeep.id);
+    expect(riderC.aboardJeepId).toBe(jeep.id);
+    expect(unconfirmed.aboardJeepId).toBeUndefined();
+
+    expect(runUntil(() => riderA.aboardJeepId === undefined && riderB.aboardJeepId === undefined
+      && riderC.aboardJeepId === jeep.id)).toBe(true);
+    expect(Math.hypot(riderA.pos.x - drop1.pos.x, riderA.pos.y - drop1.pos.y)).toBeLessThanOrEqual(radius + 0.001);
+    expect(Math.hypot(riderB.pos.x - drop1.pos.x, riderB.pos.y - drop1.pos.y)).toBeLessThanOrEqual(radius + 0.001);
+    expect(riderA.jeepDropoff).toBe(1);
+    expect(riderB.jeepDropoff).toBe(1);
+
+    expect(runUntil(() => riderC.aboardJeepId === undefined)).toBe(true);
+    expect(Math.hypot(riderC.pos.x - drop2.pos.x, riderC.pos.y - drop2.pos.y)).toBeLessThanOrEqual(radius + 0.001);
+    expect(jeep.jeepPassengers).toEqual([]);
+    expect(unconfirmed.aboardJeepId).toBeUndefined();
+    expect(runUntil(() => Math.hypot(jeep.pos.x - pickup.pos.x, jeep.pos.y - pickup.pos.y) <= 6)).toBe(true);
+    expect(jeep.jeepRoute?.phase).toBe('pickup');
+  });
+
+  it('saves, restores, and validates Jeep routes and drop-off confirmations', () => {
+    const sim = fixture();
+    const jeep = sim.spawnFriendly('jeep_transport', { x: 480, y: 620 });
+    const soldier = sim.spawnFriendly('rifleman', { x: 470, y: 610 });
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 480, y: 620 }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 650, y: 620 } }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [soldier.id], dropoff: 1 }).ok).toBe(true);
+    const checked = validateSnapshot(sim.snapshot());
+    expect('snap' in checked).toBe(true);
+    if (!('snap' in checked)) return;
+    const restored = Simulation.fromSnapshot(checked.snap);
+    const restoredJeep = restored.state.units.find((unit) => unit.id === jeep.id)!;
+    expect(restoredJeep.jeepRoute?.dropoffs).toHaveLength(1);
+    expect(restored.state.units.find((unit) => unit.id === soldier.id)?.jeepDropoff).toBe(1);
+
+    const badRoute = structuredClone(sim.snapshot()) as any;
+    badRoute.units.find((unit: any) => unit.id === jeep.id).jeepRoute.phase = 'nowhere';
+    expect('error' in validateSnapshot(badRoute)).toBe(true);
+    const badDropoff = structuredClone(sim.snapshot()) as any;
+    badDropoff.units.find((unit: any) => unit.id === soldier.id).jeepDropoff = 99;
+    expect('error' in validateSnapshot(badDropoff)).toBe(true);
+  });
 });

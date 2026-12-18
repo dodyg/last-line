@@ -285,12 +285,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   // v34 adds the per-sector battlefield size; older saves remain small battlefields.
   // v35 adds weather shelters; older saves load with none built.
   // v36 adds friendly Jeep Transport passengers; older saves load with empty seats.
+  // v37 adds Jeep pickup/drop-off route zones and confirmed soldier drop-off numbers.
   // v29 preserves sapper missions, enemy demolition fuses, and demolished bridges.
   // v28 preserves barbed wire and enemy cutting progress.
   // v27 preserves planted satchel charges and their remaining fuse time.
   // Older vehicles resume with their lights on and old infantry do not gain vehicle lighting.
   // Each older version loads with the features it knew.
-  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36];
+  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37];
   if (typeof obj.schemaVersion !== 'number' || !supportedVersions.includes(obj.schemaVersion)) {
     return { error: `Unsupported save version (found ${String(obj.schemaVersion)}).` };
   }
@@ -684,6 +685,31 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       if (u.aboardJeepId !== undefined) {
         if (team !== 'friendly' || role === 'jeep_transport' || !isInfantry(u as unknown as Unit)
           || !Number.isSafeInteger(u.aboardJeepId) || (u.aboardJeepId as number) < 1) return fail('Corrupt Jeep passenger.');
+      }
+      if (u.jeepRoute !== undefined) {
+        if (team !== 'friendly' || role !== 'jeep_transport' || typeof u.jeepRoute !== 'object' || u.jeepRoute === null || Array.isArray(u.jeepRoute)) return fail('Corrupt Jeep route.');
+        const route = u.jeepRoute as Record<string, unknown>;
+        const validZone = (value: unknown): boolean => {
+          if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+          const zone = value as Record<string, unknown>, point = zone.pos as Record<string, unknown> | undefined;
+          return !!point && typeof point === 'object' && !Array.isArray(point)
+            && boundedNumber(point.x, 0, width) && boundedNumber(point.y, 0, height)
+            && boundedNumber(zone.radius, 4, 200);
+        };
+        if (!validZone(route.pickup) || !Array.isArray(route.dropoffs)
+          || route.dropoffs.length > CONFIG.jeepTransport.maxDropoffs || !route.dropoffs.every(validZone)) return fail('Corrupt Jeep route.');
+        if (route.phase !== 'pickup' && route.phase !== 'dropoff') return fail('Corrupt Jeep route.');
+        const dropoffIndex = route.dropoffIndex;
+        if (!Number.isInteger(dropoffIndex) || (dropoffIndex as number) < 0
+          || (dropoffIndex as number) >= Math.max(1, route.dropoffs.length)) return fail('Corrupt Jeep route.');
+        if (route.phase === 'dropoff' && (route.dropoffs.length === 0 || (dropoffIndex as number) >= route.dropoffs.length)) return fail('Corrupt Jeep route.');
+        if (!Number.isInteger(route.dwellTicks)
+          || !boundedNumber(route.dwellTicks, 0, Math.round(CONFIG.jeepTransport.routeStopSeconds * CONFIG.tickRate))) return fail('Corrupt Jeep route.');
+        if (route.retryTick !== undefined && (!Number.isSafeInteger(route.retryTick) || (route.retryTick as number) < 0)) return fail('Corrupt Jeep route.');
+      }
+      if (u.jeepDropoff !== undefined) {
+        if (team !== 'friendly' || role === 'jeep_transport' || !isInfantry(u as unknown as Unit)
+          || !Number.isInteger(u.jeepDropoff) || !boundedNumber(u.jeepDropoff, 1, CONFIG.jeepTransport.maxDropoffs)) return fail('Corrupt Jeep drop-off.');
       }
       const jeepPassengers = team === 'friendly' && role === 'jeep_transport' ? (u.jeepPassengers ?? []) : undefined;
       parsed.push({ ...u, ...(legacyPosture ? { stancePreference: u.stance } : {}),
@@ -1385,7 +1411,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   }
 
   const snap: SimSnapshot = {
-    schemaVersion: 36,
+    schemaVersion: 37,
     battlefieldSize,
     personnel,
     ...(obj.runMode === 'operation' || obj.runMode === 'campaign' || obj.runMode === 'assault' ? { runMode: obj.runMode } : {}),

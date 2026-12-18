@@ -158,6 +158,12 @@ export interface HudCallbacks {
 
   onUnloadTransport(): void;
 
+  onJeepRoute(): void;
+
+  onClearJeepRoute(): void;
+
+  onJeepDropoff(dropoff: number): void;
+
   onSpecialization(specialization: Specialization): void;
   onPromote(): void;
 
@@ -373,6 +379,16 @@ interface Elements {
 
   btnUnloadTransport: HTMLButtonElement;
 
+  btnJeepRoute: HTMLButtonElement;
+
+  btnClearJeepRoute: HTMLButtonElement;
+
+  jeepDropoffControls: HTMLElement;
+
+  jeepDropoffSelect: HTMLSelectElement;
+
+  btnJeepDropoff: HTMLButtonElement;
+
   specializationControls: HTMLElement;
 
   specializationSelect: HTMLSelectElement;
@@ -571,6 +587,8 @@ export class Hud {
   private multiSelectionKey = '';
 
   private selectionKey = '';
+
+  private dropoffSelectionKey = '';
 
   private specializationRole = '';
   private readonly serviceFile: ServiceFile;
@@ -773,6 +791,16 @@ export class Hud {
 
       btnUnloadTransport: required('btn-unload-transport') as HTMLButtonElement,
 
+      btnJeepRoute: required('btn-jeep-route') as HTMLButtonElement,
+
+      btnClearJeepRoute: required('btn-clear-jeep-route') as HTMLButtonElement,
+
+      jeepDropoffControls: required('jeep-dropoff-controls'),
+
+      jeepDropoffSelect: required('jeep-dropoff-select') as HTMLSelectElement,
+
+      btnJeepDropoff: required('btn-jeep-dropoff') as HTMLButtonElement,
+
       specializationControls: required('specialization-controls'),
 
       specializationSelect: required('sel-specialization') as HTMLSelectElement,
@@ -919,6 +947,14 @@ export class Hud {
     this.el.btnBoardTransport.addEventListener('click', () => this.cb.onBoardTransport());
 
     this.el.btnUnloadTransport.addEventListener('click', () => this.cb.onUnloadTransport());
+
+    this.el.btnJeepRoute.addEventListener('click', () => this.cb.onJeepRoute());
+
+    this.el.btnClearJeepRoute.addEventListener('click', () => this.cb.onClearJeepRoute());
+
+    this.el.jeepDropoffSelect.replaceChildren(new Option('Unconfirmed', '0'), ...Array.from({ length: CONFIG.jeepTransport.maxDropoffs }, (_, index) => new Option(`Drop-off ${index + 1}`, String(index + 1))));
+
+    this.el.btnJeepDropoff.addEventListener('click', () => this.cb.onJeepDropoff(Number(this.el.jeepDropoffSelect.value) || 0));
 
     this.el.btnSpecialization.addEventListener('click', () => this.cb.onSpecialization(this.el.specializationSelect.value as Specialization));
     this.serviceFile = new ServiceFile(() => this.cb.onPromote());
@@ -1465,6 +1501,8 @@ export class Hud {
   setModeUI(mode: UIMode): void {
     this.el.btnAmbush.classList.toggle('active', mode.kind === 'ambush');
 
+    this.el.btnJeepRoute.classList.toggle('active', mode.kind === 'jeepRoute');
+
     this.el.btnBarbedWire.classList.toggle('active', mode.kind === 'barbedWire');
 
     this.el.btnSandbag.classList.toggle('active', mode.kind === 'sandbag');
@@ -1568,7 +1606,15 @@ export class Hud {
 
       ? ''
 
-      : mode.kind === 'mine' ? mineHint(mode.mineKind) : hints[mode.kind] ?? '';
+      : mode.kind === 'jeepRoute'
+
+        ? mode.reset
+
+          ? `Click the map to place the Jeep pickup zone. Then place drop-off zones 1–${CONFIG.jeepTransport.maxDropoffs}. Soldiers must stand inside the pickup zone with a confirmed drop-off number. Right-click or Esc cancels.`
+
+          : `Click the map to place drop-off zone ${Math.min(CONFIG.jeepTransport.maxDropoffs, Math.max(1, mode.placed))} (${CONFIG.jeepTransport.routeZoneRadius}px radius). Right-click or Esc finishes the route.`
+
+        : mode.kind === 'mine' ? mineHint(mode.mineKind) : hints[mode.kind] ?? '';
 
   }
 
@@ -2118,6 +2164,64 @@ export class Hud {
     this.el.btnUnloadTransport.title = selectedJeeps.length === 1
       ? `Dismount all ${jeepPassengers} passenger${jeepPassengers === 1 ? '' : 's'} beside the Jeep.` : 'Dismount all passengers from the selected Jeeps.';
 
+    const routeMode = mode.kind === 'jeepRoute';
+
+    const selectedRoutedJeeps = selectedJeeps.filter((unit) => unit.jeepRoute !== undefined);
+
+    this.el.btnJeepRoute.hidden = selectedJeeps.length === 0 && !routeMode;
+
+    this.el.btnJeepRoute.disabled = (selectedJeeps.length === 0 && !routeMode) || !this.el.pausedBadge.hidden;
+
+    this.el.btnJeepRoute.textContent = routeMode ? 'Finish route setup'
+      : selectedRoutedJeeps.length > 0 ? 'Reset Jeep route' : 'Set Jeep route';
+
+    this.el.btnJeepRoute.title = routeMode
+      ? 'Right-click or press Esc to finish route placement.'
+      : selectedJeeps.length === 1
+        ? `Place a pickup zone and up to ${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones. Infantry must confirm a drop-off number and stand inside the pickup zone to board automatically.`
+        : 'Select one Jeep Transport to set up its route.';
+
+    this.el.btnJeepRoute.classList.toggle('active', routeMode);
+
+    this.el.btnClearJeepRoute.hidden = selectedRoutedJeeps.length === 0;
+
+    this.el.btnClearJeepRoute.disabled = selectedRoutedJeeps.length === 0 || !this.el.pausedBadge.hidden;
+
+    this.el.btnClearJeepRoute.textContent = selectedRoutedJeeps.length > 1 ? 'Clear Jeep routes' : 'Clear Jeep route';
+
+    this.el.btnClearJeepRoute.title = 'Stop the automatic route. Passengers stay aboard until unloaded.';
+
+    const dropoffUnits = selection.filter((unit) => unit.team === 'friendly' && !isVehicle(getContent(), unit)
+      && unit.role !== 'at_gun' && unit.aboardJeepId === undefined && !unit.crossed);
+
+    this.el.jeepDropoffControls.hidden = dropoffUnits.length === 0;
+
+    if (dropoffUnits.length > 0) {
+
+      const dropoffKey = dropoffUnits.map((unit) => `${unit.id}:${unit.jeepDropoff ?? 0}`).join(',');
+
+      if (dropoffKey !== this.dropoffSelectionKey && document.activeElement !== this.el.jeepDropoffSelect) {
+
+        this.dropoffSelectionKey = dropoffKey;
+
+        const values = new Set(dropoffUnits.map((unit) => unit.jeepDropoff ?? 0));
+
+        this.el.jeepDropoffSelect.value = values.size === 1 ? String([...values][0]) : '0';
+
+      }
+
+      const chosen = Number(this.el.jeepDropoffSelect.value) || 0;
+
+      this.el.btnJeepDropoff.disabled = !this.el.pausedBadge.hidden;
+
+      this.el.btnJeepDropoff.textContent = chosen > 0 ? `Confirm drop-off #${chosen}` : 'Clear drop-off';
+
+      this.el.btnJeepDropoff.title = chosen > 0
+        ? `Confirm drop-off #${chosen} for the selected soldiers. A routed Jeep picks them up only inside its pickup zone and drops them inside drop-off #${chosen}.`
+        : 'Clear the confirmed drop-off number for the selected soldiers.';
+
+    }
+
     const canChoose = primary !== null && primary.xp >= CONFIG.specialization.unlockXp && primary.specialization === undefined;
 
     this.el.specializationControls.hidden = primary === null || (primary.specialization === undefined && !canChoose);
@@ -2308,9 +2412,19 @@ export class Hud {
 
       else if (selected.path.length > 0) action = selected.role === 'vehicle' ? 'Moving' : selected.crawling || selected.stance === 'prone' ? 'Crawling' : 'Walking';
 
-      if (selected.aboardJeepId !== undefined) action = 'Aboard Jeep Transport';
+      if (selected.aboardJeepId !== undefined) action = selected.jeepDropoff !== undefined
+        ? `Aboard Jeep Transport · Drop-off #${selected.jeepDropoff}` : 'Aboard Jeep Transport · drop-off unconfirmed';
 
-      else if (selected.role === 'jeep_transport') action = `${selected.path.length > 0 ? 'Driving' : 'Parked'} · ${selected.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity} passengers`;
+      else if (selected.role === 'jeep_transport') {
+        const passengers = selected.jeepPassengers?.length ?? 0;
+        const route = selected.jeepRoute;
+        if (route && route.dropoffs.length > 0) {
+          const leg = route.phase === 'dropoff' ? `Driving to drop-off ${route.dropoffIndex + 1}`
+            : passengers > 0 ? 'Loading at pickup zone' : 'Waiting at pickup zone';
+          action = `${leg} · ${passengers}/${CONFIG.jeepTransport.capacity} passengers · route P→${route.dropoffs.map((_, index) => `D${index + 1}`).join('→')}`;
+        } else if (route) action = `Pickup zone set · ${passengers}/${CONFIG.jeepTransport.capacity} passengers · place a drop-off zone`;
+        else action = `${selected.path.length > 0 ? 'Driving' : 'Parked'} · ${passengers}/${CONFIG.jeepTransport.capacity} passengers`;
+      }
 
       else if (selected.medicalTargetId !== undefined) action = selected.path.length || selected.buildingOrder ? 'Attending wounded' : 'Tending wounded';
 
@@ -2347,6 +2461,9 @@ export class Hud {
         ? 'Ambush: opening burst'
         : selected.ambush.prepTicks > 0 ? `Preparing ambush - ${Math.ceil(selected.ambush.prepTicks / CONFIG.tickRate)}s`
           : `Ambush ready - ${Math.round(selected.ambush.range)}px / ${selected.ambush.arcDegrees} degrees - holding fire`;
+      if (selected.aboardJeepId === undefined && selected.role !== 'jeep_transport' && selected.jeepDropoff !== undefined) {
+        action += ` · Drop-off #${selected.jeepDropoff} confirmed`;
+      }
       this.el.selAction.textContent = action;
 
       const contact = dayNightAtTick(state.ticks, state.dayNightStartTick).night ? latestNightContact(selected, state.ticks) : undefined;
@@ -2383,7 +2500,7 @@ export class Hud {
 
         : selected.role === 'jeep_transport'
 
-          ? `Fast open-top transport carrying up to ${CONFIG.jeepTransport.capacity} friendly infantry. Select the Jeep and choose Load nearby infantry, or select infantry within ${CONFIG.jeepTransport.boardRange}px and choose Board Jeep. Unload passengers sends everyone out beside the Jeep.`
+          ? `Fast open-top transport carrying up to ${CONFIG.jeepTransport.capacity} friendly infantry. Set a route with a pickup zone and up to ${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones; soldiers must stand inside the pickup zone with a confirmed drop-off number to board automatically. Manual Load nearby infantry and Unload passengers still work, and Clear route returns control to you.`
 
         : selected.role === 'gun_truck'
 
@@ -2628,7 +2745,13 @@ export class Hud {
 
         soldier.bridgePosition?.level === 'under' ? 'Under bridge' : '',
 
-        soldier.aboardJeepId !== undefined ? 'Aboard Jeep Transport' : soldier.role === 'jeep_transport' ? `Passengers ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity}` : '',
+        soldier.aboardJeepId !== undefined
+          ? soldier.jeepDropoff !== undefined ? `Aboard Jeep · Drop-off #${soldier.jeepDropoff}` : 'Aboard Jeep · drop-off unconfirmed'
+          : soldier.role === 'jeep_transport'
+            ? soldier.jeepRoute && soldier.jeepRoute.dropoffs.length > 0
+              ? `Route P→${soldier.jeepRoute.dropoffs.map((_, index) => `D${index + 1}`).join('→')} · ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity} passengers`
+              : `Passengers ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity}`
+            : soldier.jeepDropoff !== undefined ? `Drop-off #${soldier.jeepDropoff} confirmed` : '',
 
         soldier.path.length > 0 && !soldier.pinned && !soldier.terrainCrawling && !isVehicle(getContent(), soldier) && soldier.aboardJeepId === undefined
 
