@@ -387,8 +387,6 @@ interface Elements {
 
   jeepDropoffSelect: HTMLSelectElement;
 
-  btnJeepDropoff: HTMLButtonElement;
-
   specializationControls: HTMLElement;
 
   specializationSelect: HTMLSelectElement;
@@ -589,6 +587,8 @@ export class Hud {
   private selectionKey = '';
 
   private dropoffSelectionKey = '';
+
+  private dropoffOptionCount = -1;
 
   private specializationRole = '';
   private readonly serviceFile: ServiceFile;
@@ -799,8 +799,6 @@ export class Hud {
 
       jeepDropoffSelect: required('jeep-dropoff-select') as HTMLSelectElement,
 
-      btnJeepDropoff: required('btn-jeep-dropoff') as HTMLButtonElement,
-
       specializationControls: required('specialization-controls'),
 
       specializationSelect: required('sel-specialization') as HTMLSelectElement,
@@ -952,9 +950,7 @@ export class Hud {
 
     this.el.btnClearJeepRoute.addEventListener('click', () => this.cb.onClearJeepRoute());
 
-    this.el.jeepDropoffSelect.replaceChildren(new Option('Unconfirmed', '0'), ...Array.from({ length: CONFIG.jeepTransport.maxDropoffs }, (_, index) => new Option(`Drop-off ${index + 1}`, String(index + 1))));
-
-    this.el.btnJeepDropoff.addEventListener('click', () => this.cb.onJeepDropoff(Number(this.el.jeepDropoffSelect.value) || 0));
+    this.el.jeepDropoffSelect.addEventListener('change', () => this.cb.onJeepDropoff(Number(this.el.jeepDropoffSelect.value) || 0));
 
     this.el.btnSpecialization.addEventListener('click', () => this.cb.onSpecialization(this.el.specializationSelect.value as Specialization));
     this.serviceFile = new ServiceFile(() => this.cb.onPromote());
@@ -1610,9 +1606,9 @@ export class Hud {
 
         ? mode.reset
 
-          ? `Click the map to place the Jeep pickup zone. Then place drop-off zones 1–${CONFIG.jeepTransport.maxDropoffs}. Soldiers must stand inside the pickup zone with a confirmed drop-off number. Right-click or Esc cancels.`
+          ? `Click the map to place drop-off zone D1. Add at least D2 to start the loop; up to D${CONFIG.jeepTransport.maxDropoffs} numbered zones are allowed. Every zone is both a pickup and drop-off stop. Right-click or Esc cancels.`
 
-          : `Click the map to place drop-off zone ${Math.min(CONFIG.jeepTransport.maxDropoffs, Math.max(1, mode.placed))} (${CONFIG.jeepTransport.routeZoneRadius}px radius). Right-click or Esc finishes the route.`
+          : `Click the map to place drop-off zone D${Math.min(CONFIG.jeepTransport.maxDropoffs, Math.max(1, mode.placed + 1))} (${CONFIG.jeepTransport.routeZoneRadius}px radius, numbered in placement order). Right-click or Esc finishes the route.`
 
         : mode.kind === 'mine' ? mineHint(mode.mineKind) : hints[mode.kind] ?? '';
 
@@ -2178,7 +2174,7 @@ export class Hud {
     this.el.btnJeepRoute.title = routeMode
       ? 'Right-click or press Esc to finish route placement.'
       : selectedJeeps.length === 1
-        ? `Place a pickup zone and up to ${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones. Infantry must confirm a drop-off number and stand inside the pickup zone to board automatically.`
+        ? `Place 2–${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones (D1–D${CONFIG.jeepTransport.maxDropoffs} in placement order). Every zone is also a pickup stop; the Jeep loops continuously without stopping.`
         : 'Select one Jeep Transport to set up its route.';
 
     this.el.btnJeepRoute.classList.toggle('active', routeMode);
@@ -2198,27 +2194,45 @@ export class Hud {
 
     if (dropoffUnits.length > 0) {
 
+      const routeLengths = state.units
+        .filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && !unit.dead && !unit.crossed && unit.health > 0 && (unit.jeepRoute?.dropoffs.length ?? 0) > 0)
+        .map((unit) => unit.jeepRoute!.dropoffs.length);
+
+      const maxAvailableDropoff = routeLengths.length > 0 ? Math.max(...routeLengths) : 0;
+
       const dropoffKey = dropoffUnits.map((unit) => `${unit.id}:${unit.jeepDropoff ?? 0}`).join(',');
+
+      const values = new Set(dropoffUnits.map((unit) => unit.jeepDropoff ?? 0));
+
+      const onlyValue = values.size === 1 ? [...values][0]! : 0;
+
+      const optionMax = Math.max(maxAvailableDropoff, onlyValue);
+
+      if (this.dropoffOptionCount !== optionMax) {
+
+        this.dropoffOptionCount = optionMax;
+
+        this.el.jeepDropoffSelect.replaceChildren(new Option('No drop-off', '0'), ...Array.from({ length: optionMax }, (_, index) => new Option(`Drop-off ${index + 1}`, String(index + 1))));
+
+        this.dropoffSelectionKey = '';
+
+      }
 
       if (dropoffKey !== this.dropoffSelectionKey && document.activeElement !== this.el.jeepDropoffSelect) {
 
         this.dropoffSelectionKey = dropoffKey;
 
-        const values = new Set(dropoffUnits.map((unit) => unit.jeepDropoff ?? 0));
-
-        this.el.jeepDropoffSelect.value = values.size === 1 ? String([...values][0]) : '0';
+        this.el.jeepDropoffSelect.value = onlyValue === 0 ? (maxAvailableDropoff > 0 ? '1' : '0') : String(onlyValue);
 
       }
 
-      const chosen = Number(this.el.jeepDropoffSelect.value) || 0;
+      const hasAssigned = dropoffUnits.some((unit) => unit.jeepDropoff !== undefined);
 
-      this.el.btnJeepDropoff.disabled = !this.el.pausedBadge.hidden;
+      this.el.jeepDropoffSelect.disabled = !this.el.pausedBadge.hidden;
 
-      this.el.btnJeepDropoff.textContent = chosen > 0 ? `Confirm drop-off #${chosen}` : 'Clear drop-off';
-
-      this.el.btnJeepDropoff.title = chosen > 0
-        ? `Confirm drop-off #${chosen} for the selected soldiers. A routed Jeep picks them up only inside its pickup zone and drops them inside drop-off #${chosen}.`
-        : 'Clear the confirmed drop-off number for the selected soldiers.';
+      this.el.jeepDropoffSelect.title = hasAssigned
+        ? 'Choose where the selected soldiers get off a routed Jeep, or No drop-off to stay off the route.'
+        : 'Choose where the selected soldiers get off a routed Jeep.';
 
     }
 
@@ -2413,16 +2427,15 @@ export class Hud {
       else if (selected.path.length > 0) action = selected.role === 'vehicle' ? 'Moving' : selected.crawling || selected.stance === 'prone' ? 'Crawling' : 'Walking';
 
       if (selected.aboardJeepId !== undefined) action = selected.jeepDropoff !== undefined
-        ? `Aboard Jeep Transport · Drop-off #${selected.jeepDropoff}` : 'Aboard Jeep Transport · drop-off unconfirmed';
+        ? `Aboard Jeep Transport · Drop-off ${selected.jeepDropoff}` : 'Aboard Jeep Transport · no drop-off selected';
 
       else if (selected.role === 'jeep_transport') {
         const passengers = selected.jeepPassengers?.length ?? 0;
         const route = selected.jeepRoute;
-        if (route && route.dropoffs.length > 0) {
-          const leg = route.phase === 'dropoff' ? `Driving to drop-off ${route.dropoffIndex + 1}`
-            : passengers > 0 ? 'Loading at pickup zone' : 'Waiting at pickup zone';
-          action = `${leg} · ${passengers}/${CONFIG.jeepTransport.capacity} passengers · route P→${route.dropoffs.map((_, index) => `D${index + 1}`).join('→')}`;
-        } else if (route) action = `Pickup zone set · ${passengers}/${CONFIG.jeepTransport.capacity} passengers · place a drop-off zone`;
+        if (route && route.dropoffs.length >= 2) {
+          const leg = `Looping to drop-off ${route.dropoffIndex + 1}`;
+          action = `${leg} · ${passengers}/${CONFIG.jeepTransport.capacity} passengers · route ${route.dropoffs.map((_, index) => `D${index + 1}`).join('→')}`;
+        } else if (route) action = `Route D1 only · place another drop-off zone to start the loop · ${passengers}/${CONFIG.jeepTransport.capacity} passengers`;
         else action = `${selected.path.length > 0 ? 'Driving' : 'Parked'} · ${passengers}/${CONFIG.jeepTransport.capacity} passengers`;
       }
 
@@ -2461,8 +2474,11 @@ export class Hud {
         ? 'Ambush: opening burst'
         : selected.ambush.prepTicks > 0 ? `Preparing ambush - ${Math.ceil(selected.ambush.prepTicks / CONFIG.tickRate)}s`
           : `Ambush ready - ${Math.round(selected.ambush.range)}px / ${selected.ambush.arcDegrees} degrees - holding fire`;
-      if (selected.aboardJeepId === undefined && selected.role !== 'jeep_transport' && selected.jeepDropoff !== undefined) {
-        action += ` · Drop-off #${selected.jeepDropoff} confirmed`;
+      if (selected.aboardJeepId === undefined && selected.role !== 'jeep_transport') {
+        if (selected.jeepDropoff !== undefined) action += ` · Drop-off ${selected.jeepDropoff}`;
+        else if (state.units.some((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && (unit.jeepRoute?.dropoffs.length ?? 0) > 0)) {
+          action += ' · No drop-off selected';
+        }
       }
       this.el.selAction.textContent = action;
 
@@ -2500,7 +2516,7 @@ export class Hud {
 
         : selected.role === 'jeep_transport'
 
-          ? `Fast open-top transport carrying up to ${CONFIG.jeepTransport.capacity} friendly infantry. Set a route with a pickup zone and up to ${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones; soldiers must stand inside the pickup zone with a confirmed drop-off number to board automatically. Manual Load nearby infantry and Unload passengers still work, and Clear route returns control to you.`
+          ? `Fast open-top transport carrying up to ${CONFIG.jeepTransport.capacity} friendly infantry. Set a route of 2–${CONFIG.jeepTransport.maxDropoffs} numbered zones (D1–D${CONFIG.jeepTransport.maxDropoffs} in placement order). Every zone is both a pickup and drop-off stop. The Jeep loops continuously without stopping; soldiers with a drop-off selected can hop on inside any route zone and unload while passing their numbered zone. Manual Load nearby infantry and Unload passengers still work, and Clear route returns control to you.`
 
         : selected.role === 'gun_truck'
 
@@ -2746,12 +2762,12 @@ export class Hud {
         soldier.bridgePosition?.level === 'under' ? 'Under bridge' : '',
 
         soldier.aboardJeepId !== undefined
-          ? soldier.jeepDropoff !== undefined ? `Aboard Jeep · Drop-off #${soldier.jeepDropoff}` : 'Aboard Jeep · drop-off unconfirmed'
+          ? soldier.jeepDropoff !== undefined ? `Aboard Jeep · Drop-off ${soldier.jeepDropoff}` : 'Aboard Jeep · no drop-off'
           : soldier.role === 'jeep_transport'
             ? soldier.jeepRoute && soldier.jeepRoute.dropoffs.length > 0
-              ? `Route P→${soldier.jeepRoute.dropoffs.map((_, index) => `D${index + 1}`).join('→')} · ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity} passengers`
+              ? `Route ${soldier.jeepRoute.dropoffs.map((_, index) => `D${index + 1}`).join('→')} · ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity} passengers`
               : `Passengers ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity}`
-            : soldier.jeepDropoff !== undefined ? `Drop-off #${soldier.jeepDropoff} confirmed` : '',
+            : soldier.jeepDropoff !== undefined ? `Drop-off ${soldier.jeepDropoff}` : '',
 
         soldier.path.length > 0 && !soldier.pinned && !soldier.terrainCrawling && !isVehicle(getContent(), soldier) && soldier.aboardJeepId === undefined
 

@@ -118,6 +118,7 @@ export class BattleRenderer3D implements RendererPort {
   private readonly markerLayer = document.createElement('div');
   private readonly deploymentMarker = document.createElement('i');
   private readonly friendlyMarkers = new Map<number, HTMLElement>();
+  private readonly routeMarkers = new Map<string, HTMLElement>();
   private readonly markerPoint = new THREE.Vector3();
   private readonly unitViews = new Map<number, THREE.Group>();
   private readonly buildingViews = new Map<number, THREE.Group>();
@@ -2567,7 +2568,7 @@ export class BattleRenderer3D implements RendererPort {
       .map((unit) => [unit.id, unit.roleDuty && [unit.roleDuty.kind, unit.roleDuty.origin, unit.roleDuty.target], unit.scoutReports, Math.floor(state.ticks / CONFIG.tickRate), unit.deployment && [unit.pos, unit.deployment.facing, unit.deployment.ticks === 0], unit.patrol && [unit.patrol.area, unit.patrol.mode], unit.ambush && !unit.ambush.triggered && !unit.crossed
         ? [unit.pos, unit.ambush.facing, unit.ambush.range, unit.ambush.arcDegrees, unit.ambush.prepTicks > 0] : null]),
       state.units.filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && unit.jeepRoute && !unit.dead && unit.crossed !== true)
-        .map((unit) => [unit.id, unit.jeepRoute!.pickup, unit.jeepRoute!.dropoffs, unit.jeepRoute!.phase, unit.jeepRoute!.dropoffIndex])]);
+        .map((unit) => [unit.id, unit.jeepRoute!.dropoffs, unit.jeepRoute!.dropoffIndex])]);
     if (overlayKey !== this.overlayKey) {
       this.overlayKey = overlayKey;
       this.clearGroup(this.overlayGroup, true, false);
@@ -2609,9 +2610,9 @@ export class BattleRenderer3D implements RendererPort {
             mesh.name = 'jeep-route-zone'; this.overlayGroup.add(mesh);
           }
         };
-        drawZone(route.pickup, 0x8dbb7a, 1, route.dropoffs.length > 0 && route.phase === 'pickup');
+        const colors = [0x6fa8dc, 0xe4a052, 0xb58bd6, 0xe28b9c];
         route.dropoffs.forEach((zone, index) => drawZone(zone,
-          index === 0 ? 0x6fa8dc : index === 1 ? 0xe4a052 : 0xb58bd6, index + 1, route.phase === 'dropoff' && route.dropoffIndex === index));
+          colors[index] ?? 0x9bbf8a, index + 1, route.dropoffs.length >= 2 && route.dropoffIndex === index));
       }
       const patrolAreas = new Set<string>();
       for (const unit of state.units) {
@@ -2739,6 +2740,30 @@ export class BattleRenderer3D implements RendererPort {
       marker.remove();
       this.friendlyMarkers.delete(id);
     }
+    const liveRoutes = new Set<string>();
+    for (const unit of state.units) {
+      const route = unit.jeepRoute;
+      if (!route || unit.team !== 'friendly' || unit.role !== 'jeep_transport' || unit.dead || unit.crossed || unit.health <= 0) continue;
+      const placeZoneMarker = (key: string, label: string, className: string, zone: { pos: Vec2 }): void => {
+        liveRoutes.add(key);
+        let marker = this.routeMarkers.get(key);
+        if (!marker) {
+          marker = document.createElement('i');
+          this.markerLayer.append(marker);
+          this.routeMarkers.set(key, marker);
+        }
+        marker.className = `jeep-route-marker ${className}`;
+        marker.textContent = label;
+        this.markerPoint.set(...this.groundWorld(zone.pos.x, zone.pos.y, .3));
+        this.placeMarker(marker);
+      };
+      route.dropoffs.forEach((zone, index) => placeZoneMarker(`${unit.id}:D${index + 1}`, `D${index + 1}`, `dropoff dropoff-${index + 1}`, zone));
+    }
+    for (const [key, marker] of this.routeMarkers) {
+      if (liveRoutes.has(key)) continue;
+      marker.remove();
+      this.routeMarkers.delete(key);
+    }
     const cell = state.scheduler.deploymentCell;
     this.deploymentMarker.hidden = cell === undefined || state.scheduler.phase !== 'prep';
     if (cell !== undefined && !this.deploymentMarker.hidden) {
@@ -2765,6 +2790,7 @@ export class BattleRenderer3D implements RendererPort {
     this.field.remove(this.movementEffects.mesh);
     this.movementEffects.dispose();
     this.markerLayer.remove();
+    this.routeMarkers.clear();
     this.unitBatches.clear();
     this.retainedFxViews.clear();
     this.retainedFxLive.clear();

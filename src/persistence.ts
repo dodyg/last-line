@@ -285,13 +285,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   // v34 adds the per-sector battlefield size; older saves remain small battlefields.
   // v35 adds weather shelters; older saves load with none built.
   // v36 adds friendly Jeep Transport passengers; older saves load with empty seats.
-  // v37 adds Jeep pickup/drop-off route zones and confirmed soldier drop-off numbers.
+  // v37 adds Jeep route zones and soldier drop-off numbers; v38 makes every route zone a numbered pickup/drop-off stop.
   // v29 preserves sapper missions, enemy demolition fuses, and demolished bridges.
   // v28 preserves barbed wire and enemy cutting progress.
   // v27 preserves planted satchel charges and their remaining fuse time.
   // Older vehicles resume with their lights on and old infantry do not gain vehicle lighting.
   // Each older version loads with the features it knew.
-  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37];
+  const supportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38];
   if (typeof obj.schemaVersion !== 'number' || !supportedVersions.includes(obj.schemaVersion)) {
     return { error: `Unsupported save version (found ${String(obj.schemaVersion)}).` };
   }
@@ -686,6 +686,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
         if (team !== 'friendly' || role === 'jeep_transport' || !isInfantry(u as unknown as Unit)
           || !Number.isSafeInteger(u.aboardJeepId) || (u.aboardJeepId as number) < 1) return fail('Corrupt Jeep passenger.');
       }
+      let normalizedJeepRoute: Record<string, unknown> | undefined;
       if (u.jeepRoute !== undefined) {
         if (team !== 'friendly' || role !== 'jeep_transport' || typeof u.jeepRoute !== 'object' || u.jeepRoute === null || Array.isArray(u.jeepRoute)) return fail('Corrupt Jeep route.');
         const route = u.jeepRoute as Record<string, unknown>;
@@ -696,16 +697,24 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
             && boundedNumber(point.x, 0, width) && boundedNumber(point.y, 0, height)
             && boundedNumber(zone.radius, 4, 200);
         };
-        if (!validZone(route.pickup) || !Array.isArray(route.dropoffs)
-          || route.dropoffs.length > CONFIG.jeepTransport.maxDropoffs || !route.dropoffs.every(validZone)) return fail('Corrupt Jeep route.');
-        if (route.phase !== 'pickup' && route.phase !== 'dropoff') return fail('Corrupt Jeep route.');
-        const dropoffIndex = route.dropoffIndex;
-        if (!Number.isInteger(dropoffIndex) || (dropoffIndex as number) < 0
-          || (dropoffIndex as number) >= Math.max(1, route.dropoffs.length)) return fail('Corrupt Jeep route.');
-        if (route.phase === 'dropoff' && (route.dropoffs.length === 0 || (dropoffIndex as number) >= route.dropoffs.length)) return fail('Corrupt Jeep route.');
-        if (!Number.isInteger(route.dwellTicks)
-          || !boundedNumber(route.dwellTicks, 0, Math.round(CONFIG.jeepTransport.routeStopSeconds * CONFIG.tickRate))) return fail('Corrupt Jeep route.');
-        if (route.retryTick !== undefined && (!Number.isSafeInteger(route.retryTick) || (route.retryTick as number) < 0)) return fail('Corrupt Jeep route.');
+        const legacy = (obj.schemaVersion as number) < 38 || route.pickup !== undefined;
+        if (legacy) {
+          if (!validZone(route.pickup) || !Array.isArray(route.dropoffs)
+            || route.dropoffs.length > CONFIG.jeepTransport.maxDropoffs || !route.dropoffs.every(validZone)) return fail('Corrupt Jeep route.');
+          const zones = [...route.dropoffs, route.pickup];
+          if (zones.length > CONFIG.jeepTransport.maxDropoffs) return fail('Corrupt Jeep route.');
+          normalizedJeepRoute = { dropoffs: zones, dropoffIndex: 0, dwellTicks: 0 };
+        } else {
+          if (!Array.isArray(route.dropoffs) || route.dropoffs.length === 0
+            || route.dropoffs.length > CONFIG.jeepTransport.maxDropoffs || !route.dropoffs.every(validZone)) return fail('Corrupt Jeep route.');
+          if (!Number.isInteger(route.dropoffIndex) || (route.dropoffIndex as number) < 0
+            || (route.dropoffIndex as number) >= route.dropoffs.length) return fail('Corrupt Jeep route.');
+          if (!Number.isInteger(route.dwellTicks)
+            || !boundedNumber(route.dwellTicks, 0, Math.round(CONFIG.jeepTransport.routeStopSeconds * CONFIG.tickRate))) return fail('Corrupt Jeep route.');
+          if (route.retryTick !== undefined && (!Number.isSafeInteger(route.retryTick) || (route.retryTick as number) < 0)) return fail('Corrupt Jeep route.');
+          normalizedJeepRoute = { dropoffs: route.dropoffs, dropoffIndex: route.dropoffIndex, dwellTicks: route.dwellTicks,
+            ...(route.retryTick !== undefined ? { retryTick: route.retryTick } : {}) };
+        }
       }
       if (u.jeepDropoff !== undefined) {
         if (team !== 'friendly' || role === 'jeep_transport' || !isInfantry(u as unknown as Unit)
@@ -714,6 +723,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       const jeepPassengers = team === 'friendly' && role === 'jeep_transport' ? (u.jeepPassengers ?? []) : undefined;
       parsed.push({ ...u, ...(legacyPosture ? { stancePreference: u.stance } : {}),
         ...(jeepPassengers !== undefined ? { jeepPassengers } : {}),
+        ...(normalizedJeepRoute !== undefined ? { jeepRoute: normalizedJeepRoute } : {}),
         fireOrder: supportedFireOrder, headlightsOn, smokeGrenades, rockets, mortarBombs, specialistAmmo, mortarTimer, accuracySkill, morale, service, weaponUpgrades: unitWeaponUpgrades } as unknown as Unit);
     }
     return parsed;
@@ -1411,7 +1421,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   }
 
   const snap: SimSnapshot = {
-    schemaVersion: 37,
+    schemaVersion: 38,
     battlefieldSize,
     personnel,
     ...(obj.runMode === 'operation' || obj.runMode === 'campaign' || obj.runMode === 'assault' ? { runMode: obj.runMode } : {}),

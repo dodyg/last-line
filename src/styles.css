@@ -215,6 +215,15 @@ html, body {
   width: 24px; height: 24px; transform: translate(-50%, -50%); border-radius: 50%;
   border: 2px dashed #fff3bd; box-shadow: 0 0 0 2px #39392a; background: #35392066;
 }
+.jeep-route-marker {
+  position: absolute; transform: translate(-50%, -50%); padding: 1px 5px; border-radius: 999px;
+  font-size: .68rem; font-weight: 700; font-style: normal; line-height: 1.25; letter-spacing: .03em;
+  color: #17251c; background: #a7d58a; border: 1px solid #17251c; box-shadow: 0 0 0 1px #17251c33;
+}
+.jeep-route-marker.dropoff-1 { background: #8bc4ef; }
+.jeep-route-marker.dropoff-2 { background: #f0b76b; }
+.jeep-route-marker.dropoff-3 { background: #c6a5e8; }
+.jeep-route-marker.dropoff-4 { background: #e9a2ad; }
 #game canvas { display: block; }
 
 #game canvas.pan-active { cursor: grabbing; }
@@ -964,6 +973,8 @@ button:focus-visible, input:focus-visible {
 .unit-field-actions:has(> .action-button:not([hidden]) ~ .action-button:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .unit-field-actions:has(> #btn-patrol:not([hidden])) #btn-role-ability { grid-column: 1 / -1; }
 .unit-field-actions:not(:has(> .action-button:not([hidden]))) { display: none; }
+#jeep-dropoff-controls { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .35rem; }
+#jeep-dropoff-controls[hidden] { display: none !important; }
 .unit-field-actions .action-button { width: 100%; min-width: 0; white-space: normal; }
 /* Grounded selection cues leave the soldier models unobstructed. */
 #game { position: relative; }

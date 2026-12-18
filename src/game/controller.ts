@@ -1576,7 +1576,7 @@ export class GameController {
     this.setMode({ kind: 'defend', unitIds: selected.filter((unit) => !unit.pinned).map((unit) => unit.id) });
   }
 
-  /** Start or finish placing a Jeep's pickup and numbered drop-off zones. */
+  /** Start or finish placing a Jeep's numbered pickup/drop-off zones. */
   beginJeepRoute(): void {
     if (this.mode.kind === 'jeepRoute') { this.cancelMode(); return; }
     const sim = this.requireSim();
@@ -1587,7 +1587,7 @@ export class GameController {
       return;
     }
     this.setMode({ kind: 'jeepRoute', jeepId: jeeps[0]!.id, reset: true, placed: 0 });
-    this.hud.notice(`Route setup: click the pickup zone, then place drop-off zones 1–${CONFIG.jeepTransport.maxDropoffs}. Right-click or Esc finishes the route.`, 'info');
+    this.hud.notice(`Route setup: click to place D1, then at least D2 to start the loop; up to D${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones. Every zone is a pickup and drop-off stop. Right-click or Esc finishes.`, 'info');
   }
 
   clearJeepRoute(): void {
@@ -1617,14 +1617,14 @@ export class GameController {
     const units = this.selectedUnits().filter((unit) => unit.team === 'friendly' && isInfantry(unit)
       && unit.role !== 'at_gun' && unit.aboardJeepId === undefined);
     if (units.length === 0) {
-      this.hud.notice('Select living infantry to confirm a Jeep drop-off number.', 'warn');
+      this.hud.notice('Select living infantry to choose a Jeep drop-off.', 'warn');
       return;
     }
     const result = sim.command({ type: 'setJeepDropoff', unitIds: units.map((unit) => unit.id), dropoff: dropoff > 0 ? dropoff : null });
     if (result.ok) {
       this.hud.notice(dropoff > 0
-        ? `Drop-off #${dropoff} confirmed for ${units.length} soldier${units.length === 1 ? '' : 's'}.`
-        : 'Drop-off confirmation cleared.', 'info');
+        ? `Drop-off ${dropoff} selected for ${units.length} soldier${units.length === 1 ? '' : 's'}.`
+        : 'Drop-off cleared.', 'info');
       this.saveRun();
     } else if (result.reason) this.hud.notice(result.reason, 'warn');
   }
@@ -1921,15 +1921,15 @@ export class GameController {
       const jeep = sim.state.units.find((unit) => unit.id === mode.jeepId);
       const route = jeep?.jeepRoute;
       if (!route) { this.cancelMode(); return; }
-      if (route.dropoffs.length === 0) {
-        this.setMode({ ...mode, reset: false, placed: 1 });
-        this.hud.notice('Pickup zone placed. Click to place drop-off zone 1.', 'info');
-      } else if (route.dropoffs.length >= CONFIG.jeepTransport.maxDropoffs) {
+      const placed = route.dropoffs.length;
+      if (placed >= CONFIG.jeepTransport.maxDropoffs) {
         this.cancelMode();
-        this.hud.notice(`Jeep route set: pickup zone and ${route.dropoffs.length} numbered drop-off zones.`, 'good');
+        this.hud.notice(`Jeep route set: ${placed} numbered drop-off zones (D1–D${placed}).`, 'good');
       } else {
-        this.setMode({ ...mode, reset: false, placed: 1 + route.dropoffs.length });
-        this.hud.notice(`Drop-off zone ${route.dropoffs.length} placed. Click for drop-off ${route.dropoffs.length + 1}, or right-click/Esc to finish.`, 'info');
+        this.setMode({ ...mode, reset: false, placed });
+        this.hud.notice(placed === 1
+          ? 'Drop-off zone D1 placed. Click to place D2 — at least two zones start the loop.'
+          : `Drop-off zone D${placed} placed. Click for D${placed + 1}, or right-click/Esc to finish.`, 'info');
       }
       this.saveRun();
       return;

@@ -191,7 +191,7 @@ export class Simulation {
     const state: SimState = {
       battlefieldSize: terrain.battlefieldSize ?? 'small',
       season: terrain.season,
-      schemaVersion: 37,
+      schemaVersion: 38,
       personnel: emptyPersonnel(),
       ...(terrain.campaignCountry === undefined ? {} : { campaignCountry: terrain.campaignCountry }),
       seed,
@@ -3588,7 +3588,7 @@ export class Simulation {
     const eligible = near.filter((unit) => !routeActive || this.validJeepDropoff(unit, route!));
     if (eligible.length === 0) {
       if (near.length > 0 && routeActive) {
-        return { ok: false, reason: `Confirm drop-off 1–${route!.dropoffs.length} on the selected infantry before they board an active Jeep route.` };
+        return { ok: false, reason: `Select drop-off 1–${route!.dropoffs.length} for the selected infantry before they board an active Jeep route.` };
       }
       const distance = Math.round(CONFIG.jeepTransport.boardRange);
       return { ok: false, reason: `Bring unpinned infantry within ${distance}px of the Jeep to board.` };
@@ -3610,7 +3610,7 @@ export class Simulation {
     return { ok: true };
   }
 
-  /** Confirm a 1-based drop-off number (or clear it with null/0) for friendly infantry. */
+  /** Select a 1-based drop-off number (or clear it with null/0) for friendly infantry. */
   private commandSetJeepDropoff(unitIds: readonly number[], dropoff: number | null): CommandResult {
     const max = CONFIG.jeepTransport.maxDropoffs;
     if (dropoff !== null && (!Number.isInteger(dropoff) || dropoff < 0 || dropoff > max)) {
@@ -3620,8 +3620,17 @@ export class Simulation {
       unit !== undefined && unit.team === 'friendly' && unit.health > 0 && !unit.dead && unit.crossed !== true
       && unit.aboardJeepId === undefined && isInfantry(unit) && unit.role !== 'at_gun',
     );
-    if (selected.length === 0) return { ok: false, reason: 'Select living infantry to confirm a Jeep drop-off.' };
+    if (selected.length === 0) return { ok: false, reason: 'Select living infantry to choose a Jeep drop-off.' };
     const clear = dropoff === null || dropoff === 0;
+    if (!clear) {
+      const routeLengths = this.state.units
+        .filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && !unit.dead && unit.health > 0 && (unit.jeepRoute?.dropoffs.length ?? 0) > 0)
+        .map((unit) => unit.jeepRoute!.dropoffs.length);
+      if (routeLengths.length > 0 && !routeLengths.some((length) => dropoff! <= length)) {
+        const max = Math.max(...routeLengths);
+        return { ok: false, reason: `No Jeep route has drop-off #${dropoff}. Available drop-offs: 1–${max}.` };
+      }
+    }
     for (const unit of selected) {
       if (clear) delete unit.jeepDropoff;
       else unit.jeepDropoff = dropoff;
@@ -3629,7 +3638,7 @@ export class Simulation {
     return { ok: true };
   }
 
-  /** Whether a zone click can be placed as the pickup or next numbered drop-off. */
+  /** Whether a zone click can be placed as the next numbered route zone. */
   validateJeepRouteZone(transportId: number, pos: Vec2, reset = false): CommandResult {
     const jeep = this.findUnit(transportId);
     if (!jeep || jeep.team !== 'friendly' || jeep.role !== 'jeep_transport' || jeep.dead || jeep.health <= 0) {
@@ -3639,7 +3648,7 @@ export class Simulation {
     if (!this.inBounds(pos, 4)) return { ok: false, reason: 'Place the route zone inside the battlefield.' };
     if (nearestOpenCell(this.state.terrain, pos, 4) === null) return { ok: false, reason: 'Place the route zone on passable ground.' };
     if (!reset && jeep.jeepRoute && jeep.jeepRoute.dropoffs.length >= CONFIG.jeepTransport.maxDropoffs) {
-      return { ok: false, reason: `A Jeep route supports a pickup zone and up to ${CONFIG.jeepTransport.maxDropoffs} drop-off zones.` };
+      return { ok: false, reason: `A Jeep route supports up to ${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones.` };
     }
     return { ok: true };
   }
@@ -3651,17 +3660,16 @@ export class Simulation {
     const center = nearestOpenCell(this.state.terrain, pos, 4)!;
     const zone = { pos: { ...center }, radius: CONFIG.jeepTransport.routeZoneRadius };
     if (reset || !jeep.jeepRoute) {
-      jeep.jeepRoute = { pickup: zone, dropoffs: [], phase: 'pickup', dropoffIndex: 0, dwellTicks: 0 };
+      jeep.jeepRoute = { dropoffs: [zone], dropoffIndex: 0, dwellTicks: 0 };
+      jeep.path = [];
+      jeep.moveGoal = null;
     } else {
       jeep.jeepRoute.dropoffs.push(zone);
+      if (jeep.jeepRoute.dropoffIndex >= jeep.jeepRoute.dropoffs.length) jeep.jeepRoute.dropoffIndex = 0;
     }
     const route = jeep.jeepRoute;
-    route.phase = 'pickup';
-    route.dropoffIndex = 0;
     route.dwellTicks = 0;
     delete route.retryTick;
-    jeep.path = [];
-    jeep.moveGoal = null;
     return { ok: true };
   }
 
@@ -3692,6 +3700,8 @@ export class Simulation {
       delete unit.deployment;
       delete unit.dodgingStrike;
       unit.aboardJeepId = jeep.id;
+      unit.pinned = false;
+      unit.suppression = 0;
       unit.path = [];
       unit.moveGoal = null;
       unit.targetId = null;
@@ -3714,8 +3724,8 @@ export class Simulation {
   }
 
   /** Shared by manual unload, numbered route drop-offs, and emergency bailout. */
-  private dismountJeepPassengers(jeep: Unit, passengers: readonly Unit[], maxRadius = Infinity): void {
-    const slots = this.jeepDropSlots(jeep.pos, passengers.length, maxRadius);
+  private dismountJeepPassengers(jeep: Unit, passengers: readonly Unit[], maxRadius = Infinity, center: Vec2 = jeep.pos): void {
+    const slots = this.jeepDropSlots(center, passengers.length, maxRadius);
     for (let i = 0; i < passengers.length; i++) {
       const passenger = passengers[i]!, slot = slots[i]!;
       delete passenger.aboardJeepId;
@@ -3774,79 +3784,57 @@ export class Simulation {
     return slots.slice(0, count);
   }
 
-  /** Drive an automatic Jeep route: wait and fill at pickup, deliver each confirmed drop-off in order. */
+  /** Drive an automatic Jeep loop, boarding and unloading selected soldiers inside each route zone. */
   private updateJeepRoute(jeep: Unit): void {
     const route = jeep.jeepRoute;
-    if (!route || route.dropoffs.length === 0) return;
+    if (!route || route.dropoffs.length < 2) return;
     if (jeep.pinned) { jeep.path = []; jeep.moveGoal = null; return; }
     if (route.dropoffs.length > CONFIG.jeepTransport.maxDropoffs) route.dropoffs.length = CONFIG.jeepTransport.maxDropoffs;
-    const zoneTarget = (zone: { pos: Vec2; radius: number }): Vec2 => {
-      return nearestOpenCell(this.state.terrain, zone.pos, 4) ?? zone.pos;
-    };
-    if (route.phase === 'pickup') {
-      const pickup = route.pickup;
-      const target = zoneTarget(pickup);
-      if (dist(jeep.pos, target) > 4) {
-        route.dwellTicks = 0;
-        this.routeJeepTo(jeep, target, route);
-        return;
-      }
-      jeep.path = []; jeep.moveGoal = null;
-      const capacity = CONFIG.jeepTransport.capacity;
-      const room = capacity - this.jeepPassengersOf(jeep).length;
-      if (room > 0) {
-        const waiting = this.state.units.filter((unit) =>
-          unit.team === 'friendly' && unit.id !== jeep.id && unit.health > 0 && !unit.dead && unit.crossed !== true
-          && unit.aboardJeepId === undefined && !unit.pinned && !unit.buildingPosition && !unit.buildingOrder
-          && isInfantry(unit) && unit.role !== 'at_gun' && this.validJeepDropoff(unit, route)
-          && dist(unit.pos, pickup.pos) <= pickup.radius,
-        ).sort((a, b) => dist(a.pos, pickup.pos) - dist(b.pos, pickup.pos) || a.id - b.id);
-        if (waiting.length > 0) this.boardJeepUnits(jeep, waiting.slice(0, room));
-      }
-      const deliverable = this.jeepPassengersOf(jeep).filter((unit) => this.validJeepDropoff(unit, route));
-      if (deliverable.length === 0) { route.dwellTicks = 0; return; }
-      if (this.jeepPassengersOf(jeep).length >= capacity) route.dwellTicks = 0;
-      else if (route.dwellTicks <= 0) route.dwellTicks = sec(CONFIG.jeepTransport.routeStopSeconds);
-      if (route.dwellTicks > 0) {
-        route.dwellTicks--;
-        if (route.dwellTicks > 0) return;
-      }
-      const next = Math.min(...deliverable.map((unit) => unit.jeepDropoff!)) - 1;
-      route.phase = 'dropoff';
-      route.dropoffIndex = Math.max(0, Math.min(next, route.dropoffs.length - 1));
-      route.dwellTicks = 0;
-      route.retryTick = 0;
-      this.routeJeepTo(jeep, zoneTarget(route.dropoffs[route.dropoffIndex]!), route);
-      return;
-    }
     if (route.dropoffIndex < 0 || route.dropoffIndex >= route.dropoffs.length) route.dropoffIndex = 0;
-    const index = route.dropoffIndex;
-    const zone = route.dropoffs[index]!;
-    const target = zoneTarget(zone);
-    if (dist(jeep.pos, target) > 4) {
-      this.routeJeepTo(jeep, target, route);
-      return;
+    route.dwellTicks = 0;
+    const capacity = CONFIG.jeepTransport.capacity;
+    const zones = route.dropoffs.map((zone, index) => ({ zone, dropoff: index + 1 }));
+    const unloaded = new Set<number>();
+    // The Jeep drives through every route zone without stopping: unload riders
+    // assigned to any numbered drop-off zone it is currently inside.
+    for (const { zone, dropoff } of zones) {
+      if (dropoff === 0 || dist(jeep.pos, zone.pos) > zone.radius) continue;
+      const assigned = this.jeepPassengersOf(jeep).filter((unit) => unit.jeepDropoff === dropoff);
+      if (assigned.length === 0) continue;
+      for (const passenger of assigned) unloaded.add(passenger.id);
+      this.dismountJeepPassengers(jeep, assigned, zone.radius, zone.pos);
     }
-    jeep.path = []; jeep.moveGoal = null;
-    const assigned = this.jeepPassengersOf(jeep).filter((unit) => unit.jeepDropoff === index + 1);
-    if (assigned.length > 0) this.dismountJeepPassengers(jeep, assigned, zone.radius);
-    const remaining = this.jeepPassengersOf(jeep).filter((unit) => this.validJeepDropoff(unit, route));
-    if (remaining.length > 0) {
-      const next = Math.min(...remaining.map((unit) => unit.jeepDropoff!)) - 1;
-      const nextIndex = Math.max(0, Math.min(next, route.dropoffs.length - 1));
-      if (nextIndex !== index) {
-        route.dropoffIndex = nextIndex;
-        route.dwellTicks = 0;
-        route.retryTick = 0;
-        this.routeJeepTo(jeep, zoneTarget(route.dropoffs[nextIndex]!), route);
-        return;
-      }
+    // Soldiers can hop on while the Jeep passes through any route zone, including
+    // numbered drop-off zones, as long as their selected destination is another stop.
+    for (const { zone, dropoff } of zones) {
+      if (dist(jeep.pos, zone.pos) > zone.radius) continue;
+      const room = capacity - this.jeepPassengersOf(jeep).length;
+      if (room <= 0) break;
+      const waiting = this.state.units.filter((unit) =>
+        unit.team === 'friendly' && unit.id !== jeep.id && unit.health > 0 && !unit.dead && unit.crossed !== true
+        && unit.aboardJeepId === undefined && !unloaded.has(unit.id) && !unit.buildingPosition && !unit.buildingOrder
+        && isInfantry(unit) && unit.role !== 'at_gun' && this.validJeepDropoff(unit, route)
+        && unit.jeepDropoff !== dropoff
+        && dist(unit.pos, zone.pos) <= zone.radius + 2,
+      ).sort((a, b) => dist(a.pos, zone.pos) - dist(b.pos, zone.pos) || a.id - b.id);
+      if (waiting.length > 0) this.boardJeepUnits(jeep, waiting.slice(0, room));
     }
-    route.phase = 'pickup';
-    route.dropoffIndex = 0;
+    // Advance as soon as the Jeep enters its current numbered zone; it turns
+    // toward the next numbered zone without a dwell or stop.
+    const stops = route.dropoffs.length;
+    for (let step = 0; step < stops; step++) {
+      const target = route.dropoffs[route.dropoffIndex] ?? route.dropoffs[0]!;
+      if (dist(jeep.pos, target.pos) > target.radius) break;
+      this.advanceJeepRouteStop(route);
+    }
+    const next = route.dropoffs[route.dropoffIndex] ?? route.dropoffs[0]!;
+    this.routeJeepTo(jeep, next.pos, route);
+  }
+
+  private advanceJeepRouteStop(route: NonNullable<Unit['jeepRoute']>): void {
+    route.dropoffIndex = (route.dropoffIndex + 1) % Math.max(1, route.dropoffs.length);
     route.dwellTicks = 0;
     route.retryTick = 0;
-    this.routeJeepTo(jeep, zoneTarget(route.pickup), route);
   }
 
   private routeJeepTo(jeep: Unit, target: Vec2, route: NonNullable<Unit['jeepRoute']>): void {

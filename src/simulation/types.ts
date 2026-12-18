@@ -85,9 +85,9 @@ export interface Unit {
   jeepPassengers?: number[];
   /** Friendly Jeep Transport carrying this soldier; hidden and out of the order of battle while set. */
   aboardJeepId?: number;
-  /** Automatic pickup and numbered drop-off zones for a Jeep Transport. */
+  /** Automatic numbered pickup/drop-off route zones for a Jeep Transport. */
   jeepRoute?: JeepRoute;
-  /** Confirmed destination: 1-based drop-off number on the Jeep's route. */
+  /** Selected destination: 1-based drop-off number on the Jeep's route. */
   jeepDropoff?: number;
   /** Personal audible enemy shots, during daylight as well as at night. */
   heardGunfire?: HeardGunfire[];
@@ -252,12 +252,9 @@ export interface Unit {
 
 export interface JeepRouteZone { pos: Vec2; radius: number }
 export interface JeepRoute {
-  /** Special pickup zone: waiting soldiers must stand inside it to board. */
-  pickup: JeepRouteZone;
-  /** Numbered drop-off zones; index 0 is drop-off #1. */
+  /** Numbered route zones; index 0 is Drop-off 1. Every zone can pick up and drop off soldiers. */
   dropoffs: JeepRouteZone[];
-  /** Current route leg. The Jeep waits at pickup while empty and cycles through numbered drop-offs. */
-  phase: 'pickup' | 'dropoff';
+  /** Index of the next numbered zone the Jeep is driving toward. */
   dropoffIndex: number;
   dwellTicks: number;
   retryTick?: number;
@@ -1300,9 +1297,9 @@ export interface GameConfig {
     roadSpeedMult: number;
     /** Maximum numbered drop-off zones on one Jeep route. */
     maxDropoffs: number;
-    /** Radius of a pickup or drop-off zone. */
+    /** Radius of a numbered route zone. */
     routeZoneRadius: number;
-    /** How long the Jeep waits at pickup once passengers are aboard. */
+    /** Legacy route dwell bound retained for save validation; the Jeep now loops without stopping. */
     routeStopSeconds: number;
     /** Delay before retrying an unreachable route zone. */
     routeRetrySeconds: number;

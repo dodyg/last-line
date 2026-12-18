@@ -85,7 +85,7 @@ test.describe('Jeep Transport', () => {
     expect(errors).toEqual([]);
   });
 
-  test('sets pickup and numbered drop-off zones, confirms a soldier drop-off, and clears the route after Continue', async ({ page }, testInfo) => {
+  test('sets numbered drop-off zones, selects a soldier drop-off, and clears the route after Continue', async ({ page }, testInfo) => {
     test.setTimeout(120_000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
@@ -101,7 +101,7 @@ test.describe('Jeep Transport', () => {
     const soldier = friendlies[1]!;
     Object.assign(jeep, { role: 'jeep_transport', health: 135, jeepPassengers: [], pos: { x: 480, y: 600 }, prevPos: { x: 480, y: 600 }, path: [], moveGoal: null, pinned: false });
     delete jeep.aboardJeepId;
-    Object.assign(soldier, { role: 'rifleman', health: 100, pos: { x: 460, y: 580 }, prevPos: { x: 460, y: 580 }, path: [], moveGoal: null, pinned: false });
+    Object.assign(soldier, { role: 'rifleman', health: 100, pos: { x: 200, y: 300 }, prevPos: { x: 200, y: 300 }, path: [], moveGoal: null, pinned: false });
     delete soldier.aboardJeepId;
     delete soldier.jeepDropoff;
     staged.units = staged.units.filter((unit) => unit.team !== 'friendly' || unit === jeep || unit === soldier);
@@ -117,11 +117,11 @@ test.describe('Jeep Transport', () => {
     await page.locator('#btn-jeep-route').click();
     expect(await call<string>(page, 'mode')).toBe('jeepRoute');
     await expect(page.locator('#btn-jeep-route')).toHaveText('Finish route setup');
-    await expect(page.locator('#mode-hint')).toContainText('pickup zone');
+    await expect(page.locator('#mode-hint')).toContainText('drop-off zone D1');
 
     await call<void>(page, 'clickUnitAt', 400, 600);
-    await expect.poll(async () => (await getState(page))!.units.find((unit) => unit.role === 'jeep_transport')?.jeepRoute?.pickup.pos.x).toBeDefined();
-    await expect(page.locator('#mode-hint')).toContainText('drop-off zone 1');
+    await expect.poll(async () => (await getState(page))!.units.find((unit) => unit.role === 'jeep_transport')?.jeepRoute?.dropoffs.length).toBe(1);
+    await expect(page.locator('#mode-hint')).toContainText('drop-off zone D2');
     await call<void>(page, 'clickUnitAt', 620, 600);
     await call<void>(page, 'clickUnitAt', 620, 460);
     await expect(page.locator('#btn-jeep-route')).toHaveText('Finish route setup');
@@ -129,16 +129,22 @@ test.describe('Jeep Transport', () => {
     expect(await call<string>(page, 'mode')).toBe('none');
     const routed = (await getState(page))!;
     const routedJeep = routed.units.find((unit) => unit.role === 'jeep_transport')!;
-    expect(routedJeep.jeepRoute?.dropoffs).toHaveLength(2);
+    expect(routedJeep.jeepRoute?.dropoffs).toHaveLength(3);
     await expect(page.locator('#btn-clear-jeep-route')).toBeVisible();
+    await expect(page.locator('.jeep-route-marker.pickup')).toHaveCount(0);
+    await expect(page.locator('.jeep-route-marker.dropoff-1')).toHaveText('D1');
+    await expect(page.locator('.jeep-route-marker.dropoff-2')).toHaveText('D2');
+    await expect(page.locator('.jeep-route-marker.dropoff-3')).toHaveText('D3');
 
-    await call<void>(page, 'clickUnitAt', 460, 580);
+    const currentSoldier = (await getState(page))!.units.find((unit) => unit.role === 'rifleman')!;
+    await call<void>(page, 'clickUnitAt', currentSoldier.pos.x, currentSoldier.pos.y);
     await expect(page.locator('#jeep-dropoff-controls')).toBeVisible();
+    await expect(page.locator('#btn-jeep-dropoff')).toHaveCount(0);
+    const dropoffValues = await page.locator('#jeep-dropoff-select option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
+    expect(dropoffValues).toEqual(['0', '1', '2', '3']);
     await page.locator('#jeep-dropoff-select').selectOption('2');
-    await expect(page.locator('#btn-jeep-dropoff')).toHaveText('Confirm drop-off #2');
-    await page.locator('#btn-jeep-dropoff').click();
     await expect.poll(async () => (await getState(page))!.units.find((unit) => unit.role === 'rifleman')?.jeepDropoff).toBe(2);
-    await expect(page.locator('#sel-action')).toContainText('Drop-off #2 confirmed');
+    await expect(page.locator('#sel-action')).toContainText('Drop-off 2');
     await page.screenshot({ path: testInfo.outputPath('jeep-route.png') });
 
     await call<void>(page, 'save');
@@ -146,8 +152,11 @@ test.describe('Jeep Transport', () => {
     await page.locator('#btn-continue').click();
     await page.locator('#btn-resume').click();
     const restored = (await getState(page))!;
-    expect(restored.units.find((unit) => unit.role === 'jeep_transport')?.jeepRoute?.dropoffs).toHaveLength(2);
+    expect(restored.units.find((unit) => unit.role === 'jeep_transport')?.jeepRoute?.dropoffs).toHaveLength(3);
     expect(restored.units.find((unit) => unit.role === 'rifleman')?.jeepDropoff).toBe(2);
+    await expect(page.locator('.jeep-route-marker.pickup')).toHaveCount(0);
+    await expect(page.locator('.jeep-route-marker.dropoff-1')).toHaveText('D1');
+    await expect(page.locator('.jeep-route-marker.dropoff-3')).toHaveText('D3');
     const movingJeep = restored.units.find((unit) => unit.role === 'jeep_transport')!;
     await call<void>(page, 'clickUnitAt', movingJeep.pos.x, movingJeep.pos.y);
     await expect(page.locator('#btn-clear-jeep-route')).toBeVisible();

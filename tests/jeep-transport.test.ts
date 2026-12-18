@@ -136,28 +136,32 @@ describe('Jeep Transport', () => {
     expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 660, y: 620 } }).ok).toBe(true);
     const manual = sim.spawnFriendly('rifleman', { x: 480, y: 620 });
     expect(sim.command({ type: 'boardTransport', transportId: jeep.id, unitIds: [manual.id] }).ok).toBe(false);
-    expect(sim.command({ type: 'setJeepDropoff', unitIds: [manual.id], dropoff: 1 }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [manual.id], dropoff: 3 }).ok).toBe(false);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [manual.id], dropoff: 2 }).ok).toBe(true);
     expect(sim.command({ type: 'boardTransport', transportId: jeep.id, unitIds: [manual.id] }).ok).toBe(true);
     expect(manual.aboardJeepId).toBe(jeep.id);
   });
 
-  it('automatically picks up confirmed infantry inside the pickup zone and drops each group inside its numbered zone', () => {
+  it('automatically picks up selected infantry inside any route zone and drops each group inside its numbered zone', () => {
     const sim = fixture();
     const radius = CONFIG.jeepTransport.routeZoneRadius;
     const jeep = sim.spawnFriendly('jeep_transport', { x: 300, y: 620 });
     expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 400, y: 620 }, reset: true }).ok).toBe(true);
-    const pickup = jeep.jeepRoute!.pickup;
     expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 620, y: 620 } }).ok).toBe(true);
     expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 620, y: 460 } }).ok).toBe(true);
     const drop1 = jeep.jeepRoute!.dropoffs[0]!;
     const drop2 = jeep.jeepRoute!.dropoffs[1]!;
+    const drop3 = jeep.jeepRoute!.dropoffs[2]!;
 
-    const riderA = sim.spawnFriendly('rifleman', { x: pickup.pos.x - 12, y: pickup.pos.y });
-    const riderB = sim.spawnFriendly('rifleman', { x: pickup.pos.x + 12, y: pickup.pos.y });
-    const riderC = sim.spawnFriendly('rifleman', { x: pickup.pos.x, y: pickup.pos.y - 12 });
-    const unconfirmed = sim.spawnFriendly('rifleman', { x: pickup.pos.x, y: pickup.pos.y + 12 });
-    expect(sim.command({ type: 'setJeepDropoff', unitIds: [riderA.id, riderB.id], dropoff: 1 }).ok).toBe(true);
-    expect(sim.command({ type: 'setJeepDropoff', unitIds: [riderC.id], dropoff: 2 }).ok).toBe(true);
+    const riderA = sim.spawnFriendly('rifleman', { x: drop1.pos.x - 12, y: drop1.pos.y });
+    const riderB = sim.spawnFriendly('rifleman', { x: drop1.pos.x + 12, y: drop1.pos.y });
+    riderB.pinned = true; riderB.suppression = CONFIG.suppression.pinThreshold;
+    const riderC = sim.spawnFriendly('rifleman', { x: drop1.pos.x, y: drop1.pos.y - 12 });
+    const unconfirmed = sim.spawnFriendly('rifleman', { x: drop1.pos.x, y: drop1.pos.y + 12 });
+    const hopOn = sim.spawnFriendly('rifleman', { x: drop2.pos.x + 8, y: drop2.pos.y });
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [riderA.id, riderB.id], dropoff: 2 }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [riderC.id], dropoff: 3 }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [hopOn.id], dropoff: 3 }).ok).toBe(true);
 
     const runUntil = (predicate: () => boolean, maxTicks = 2000): boolean => {
       for (let tick = 0; tick < maxTicks; tick++) {
@@ -175,21 +179,39 @@ describe('Jeep Transport', () => {
 
     expect(runUntil(() => riderA.aboardJeepId === undefined && riderB.aboardJeepId === undefined
       && riderC.aboardJeepId === jeep.id)).toBe(true);
-    expect(Math.hypot(riderA.pos.x - drop1.pos.x, riderA.pos.y - drop1.pos.y)).toBeLessThanOrEqual(radius + 0.001);
-    expect(Math.hypot(riderB.pos.x - drop1.pos.x, riderB.pos.y - drop1.pos.y)).toBeLessThanOrEqual(radius + 0.001);
-    expect(riderA.jeepDropoff).toBe(1);
-    expect(riderB.jeepDropoff).toBe(1);
+    expect(Math.hypot(riderA.pos.x - drop2.pos.x, riderA.pos.y - drop2.pos.y)).toBeLessThanOrEqual(radius + 0.001);
+    expect(Math.hypot(riderB.pos.x - drop2.pos.x, riderB.pos.y - drop2.pos.y)).toBeLessThanOrEqual(radius + 0.001);
+    expect(riderA.jeepDropoff).toBe(2);
+    expect(riderB.jeepDropoff).toBe(2);
+    // A soldier waiting in drop-off zone D2 can hop on and ride to D3.
+    expect(hopOn.aboardJeepId).toBe(jeep.id);
 
-    expect(runUntil(() => riderC.aboardJeepId === undefined)).toBe(true);
-    expect(Math.hypot(riderC.pos.x - drop2.pos.x, riderC.pos.y - drop2.pos.y)).toBeLessThanOrEqual(radius + 0.001);
+    expect(runUntil(() => riderC.aboardJeepId === undefined && hopOn.aboardJeepId === undefined)).toBe(true);
+    expect(Math.hypot(riderC.pos.x - drop3.pos.x, riderC.pos.y - drop3.pos.y)).toBeLessThanOrEqual(radius + 0.001);
+    expect(Math.hypot(hopOn.pos.x - drop3.pos.x, hopOn.pos.y - drop3.pos.y)).toBeLessThanOrEqual(radius + 0.001);
     expect(jeep.jeepPassengers).toEqual([]);
     expect(unconfirmed.aboardJeepId).toBeUndefined();
-    expect(runUntil(() => Math.hypot(jeep.pos.x - pickup.pos.x, jeep.pos.y - pickup.pos.y) <= 6)).toBe(true);
-    expect(jeep.jeepRoute?.phase).toBe('pickup');
+
+    // With an active route the Jeep loops continuously through every zone without stopping.
+    let stationaryRun = 0, maxStationary = 0, visitedDrop1 = false, visitedDrop2 = false, visitedDrop3 = false;
+    let previous = { ...jeep.pos };
+    for (let tick = 0; tick < 400; tick++) {
+      sim.step();
+      const moved = Math.hypot(jeep.pos.x - previous.x, jeep.pos.y - previous.y);
+      if (moved < 0.001) maxStationary = Math.max(maxStationary, ++stationaryRun);
+      else stationaryRun = 0;
+      previous = { ...jeep.pos };
+      if (Math.hypot(jeep.pos.x - drop1.pos.x, jeep.pos.y - drop1.pos.y) <= radius) visitedDrop1 = true;
+      if (Math.hypot(jeep.pos.x - drop2.pos.x, jeep.pos.y - drop2.pos.y) <= radius) visitedDrop2 = true;
+      if (Math.hypot(jeep.pos.x - drop3.pos.x, jeep.pos.y - drop3.pos.y) <= radius) visitedDrop3 = true;
+    }
+    expect(maxStationary).toBeLessThanOrEqual(2);
+    expect(visitedDrop1 && visitedDrop2 && visitedDrop3).toBe(true);
   });
 
-  it('saves, restores, and validates Jeep routes and drop-off confirmations', () => {
+  it('saves, restores, and validates Jeep routes and drop-off selections', () => {
     const sim = fixture();
+    const radius = CONFIG.jeepTransport.routeZoneRadius;
     const jeep = sim.spawnFriendly('jeep_transport', { x: 480, y: 620 });
     const soldier = sim.spawnFriendly('rifleman', { x: 470, y: 610 });
     expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 480, y: 620 }, reset: true }).ok).toBe(true);
@@ -200,14 +222,28 @@ describe('Jeep Transport', () => {
     if (!('snap' in checked)) return;
     const restored = Simulation.fromSnapshot(checked.snap);
     const restoredJeep = restored.state.units.find((unit) => unit.id === jeep.id)!;
-    expect(restoredJeep.jeepRoute?.dropoffs).toHaveLength(1);
+    expect(restoredJeep.jeepRoute?.dropoffs).toHaveLength(2);
     expect(restored.state.units.find((unit) => unit.id === soldier.id)?.jeepDropoff).toBe(1);
 
     const badRoute = structuredClone(sim.snapshot()) as any;
-    badRoute.units.find((unit: any) => unit.id === jeep.id).jeepRoute.phase = 'nowhere';
+    badRoute.units.find((unit: any) => unit.id === jeep.id).jeepRoute.dropoffIndex = 99;
     expect('error' in validateSnapshot(badRoute)).toBe(true);
     const badDropoff = structuredClone(sim.snapshot()) as any;
     badDropoff.units.find((unit: any) => unit.id === soldier.id).jeepDropoff = 99;
     expect('error' in validateSnapshot(badDropoff)).toBe(true);
+
+    // v37 placed a separate pickup zone; loading converts it into a numbered route zone.
+    const legacy = structuredClone(sim.snapshot()) as any;
+    legacy.schemaVersion = 37;
+    const legacyJeep = legacy.units.find((unit: any) => unit.id === jeep.id);
+    const legacyZones = legacyJeep.jeepRoute.dropoffs;
+    legacyJeep.jeepRoute = { pickup: { pos: { x: 200, y: 300 }, radius: radius }, dropoffs: [legacyZones[0]], phase: 'pickup', dropoffIndex: 0, dwellTicks: 0 };
+    const migrated = validateSnapshot(legacy);
+    expect('snap' in migrated).toBe(true);
+    if ('snap' in migrated) {
+      const migratedJeep = migrated.snap.units.find((unit) => unit.id === jeep.id)!;
+      expect(migratedJeep.jeepRoute?.dropoffs).toHaveLength(2);
+      expect(migratedJeep.jeepRoute?.dropoffs[1]?.pos).toEqual({ x: 200, y: 300 });
+    }
   });
 });
