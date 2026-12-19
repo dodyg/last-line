@@ -1092,6 +1092,9 @@ export class GameController {
           this.hud.notice(`Enemy ${unitLabel} broke through! Line integrity -${ev.damage}.`, 'error');
           this.audio.play('breakthrough');
           break;
+        case 'jeepRouteUnreachable':
+          this.hud.notice(`${this.soldierLabel(ev.unitId)}: route stop D${ev.zoneIndex + 1} is unreachable. Clear or reset the route.`, 'warn');
+          break;
         case 'unitDied':
           if (ev.team === 'friendly') {
             this.hud.notice(`${this.soldierLabel(ev.unitId)} lost.`, 'error');

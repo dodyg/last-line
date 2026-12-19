@@ -150,6 +150,7 @@ export class Simulation {
   /** Pause gate owned by the UI; a paused sim steps nothing and takes no commands. */
   paused = false;
   private pendingEvents: SimEvent[] = [];
+  private readonly jeepRouteUnreachable = new Map<number, string>();
   /**
    * Soft ground for the current map: the wadeable river and the mud patches.
    * Terrain itself is regenerated on demand from the seed, so it is not state;
@@ -1077,6 +1078,7 @@ export class Simulation {
     const fallen = s.crossedUnits.filter((unit) => unit.dead || unit.health <= 0);
     for (const unit of fallen) removeComrade(s, unit, true);
     const squad = rotateWounded(s, survivors, unit => this.content.friendly[unit.role as FriendlyRole].health);
+    this.jeepRouteUnreachable.clear();
     for (const unit of survivors) {
       if (unit.role === 'jeep_transport') { unit.jeepPassengers = []; delete unit.jeepRoute; }
       delete unit.aboardJeepId;
@@ -3661,6 +3663,7 @@ export class Simulation {
     const zone = { pos: { ...center }, radius: CONFIG.jeepTransport.routeZoneRadius };
     if (reset || !jeep.jeepRoute) {
       jeep.jeepRoute = { dropoffs: [zone], dropoffIndex: 0, dwellTicks: 0 };
+      this.jeepRouteUnreachable.delete(jeep.id);
       jeep.path = [];
       jeep.moveGoal = null;
     } else {
@@ -3680,6 +3683,7 @@ export class Simulation {
     }
     if (!jeep.jeepRoute) return { ok: false, reason: 'This Jeep has no route.' };
     delete jeep.jeepRoute;
+    this.jeepRouteUnreachable.delete(jeep.id);
     jeep.path = [];
     jeep.moveGoal = null;
     return { ok: true };
@@ -3838,20 +3842,39 @@ export class Simulation {
   }
 
   private routeJeepTo(jeep: Unit, target: Vec2, route: NonNullable<Unit['jeepRoute']>): void {
-    const goal = nearestOpenCell(this.state.terrain, target, 4) ?? target;
-    if (dist(jeep.pos, goal) <= 4) { jeep.path = []; jeep.moveGoal = null; return; }
-    if (jeep.path.length > 0 && jeep.moveGoal && dist(jeep.moveGoal, goal) <= 8) return;
+    const zone = route.dropoffs[route.dropoffIndex] ?? route.dropoffs[0]!;
     if (this.state.ticks < (route.retryTick ?? 0)) return;
+    const nearest = nearestOpenCell(this.state.terrain, target, 4);
+    if (nearest === null || dist(nearest, zone.pos) > zone.radius) {
+      jeep.path = [];
+      jeep.moveGoal = null;
+      this.warnJeepRouteUnreachable(jeep, route, zone.pos);
+      return;
+    }
+    const goal = nearest;
+    const inZone = dist(jeep.pos, zone.pos) <= zone.radius;
+    if (dist(jeep.pos, goal) <= 4 && inZone) { jeep.path = []; jeep.moveGoal = null; return; }
+    if (jeep.path.length > 0 && jeep.moveGoal && dist(jeep.moveGoal, goal) <= 8) return;
     const result = this.findUnitPath(jeep, jeep.pos, goal);
     if (result.reachable) {
       jeep.path = result.waypoints;
       jeep.moveGoal = { ...goal };
       route.retryTick = 0;
+      this.jeepRouteUnreachable.delete(jeep.id);
     } else {
       jeep.path = [];
       jeep.moveGoal = null;
-      route.retryTick = this.state.ticks + sec(CONFIG.jeepTransport.routeRetrySeconds);
+      this.warnJeepRouteUnreachable(jeep, route, zone.pos);
     }
+  }
+
+  /** Warn once per stop/attempt state that a route zone cannot be reached. */
+  private warnJeepRouteUnreachable(jeep: Unit, route: NonNullable<Unit['jeepRoute']>, target: Vec2): void {
+    route.retryTick = this.state.ticks + sec(CONFIG.jeepTransport.routeRetrySeconds);
+    const key = `${route.dropoffIndex}:${Math.round(target.x)},${Math.round(target.y)}`;
+    if (this.jeepRouteUnreachable.get(jeep.id) === key) return;
+    this.jeepRouteUnreachable.set(jeep.id, key);
+    this.emit({ type: 'jeepRouteUnreachable', unitId: jeep.id, zoneIndex: route.dropoffIndex, pos: { ...target } });
   }
 
   private commandPosture(unitIds: readonly number[], stance: Unit['stance'], crawling: boolean): CommandResult {

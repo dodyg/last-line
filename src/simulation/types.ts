@@ -1019,6 +1019,7 @@ export type SimEvent =
   | { type: 'constructionAbandoned'; kind: 'sandbag' | 'trench' | 'shelter' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2; refund: number }
   | { type: 'buildingHit'; buildingId: number; pos: Vec2; damage: number; healthAfter: number }
   | { type: 'buildingDestroyed'; buildingId: number; name: string; kind: BuildingKind; pos: Vec2 }
+  | { type: 'jeepRouteUnreachable'; unitId: number; zoneIndex: number; pos: Vec2 }
   | { type: 'moveOrdered'; unitId: number; pos: Vec2 };
 
 export interface RecruitBuild {

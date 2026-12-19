@@ -246,4 +246,73 @@ describe('Jeep Transport', () => {
       expect(migratedJeep.jeepRoute?.dropoffs[1]?.pos).toEqual({ x: 200, y: 300 });
     }
   });
+
+  it('warns once when a numbered route zone is unreachable instead of silently stopping the loop', () => {
+    const sim = fixture();
+    const jeep = sim.spawnFriendly('jeep_transport', { x: 300, y: 620 });
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 400, y: 620 }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 620, y: 620 } }).ok).toBe(true);
+    const target = jeep.jeepRoute!.dropoffs[1]!;
+    const terrain = sim.state.terrain, cell = terrain.cell;
+    const col = Math.floor(target.pos.x / cell), row = Math.floor(target.pos.y / cell);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const c = col + dx, r = row + dy;
+      if (c < 0 || r < 0 || c >= terrain.cols || r >= terrain.rows) continue;
+      const index = r * terrain.cols + c;
+      terrain.blocked[index] = 1;
+      if (terrain.baseBlocked) terrain.baseBlocked[index] = 1;
+    }
+    const warnings: Array<{ type: string; unitId?: number; zoneIndex?: number }> = [];
+    for (let tick = 0; tick < 300; tick++) {
+      for (const event of sim.step()) {
+        if (event.type === 'jeepRouteUnreachable') warnings.push(event);
+      }
+    }
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ type: 'jeepRouteUnreachable', unitId: jeep.id, zoneIndex: 1 });
+  });
+
+  it('warns when a zone center is blocked and the nearest passable substitute is outside the zone', () => {
+    const sim = fixture();
+    const jeep = sim.spawnFriendly('jeep_transport', { x: 300, y: 620 });
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 400, y: 620 }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 620, y: 620 } }).ok).toBe(true);
+    const target = jeep.jeepRoute!.dropoffs[1]!;
+    const terrain = sim.state.terrain, cell = terrain.cell;
+    for (let row = 0; row < terrain.rows; row++) for (let col = 0; col < terrain.cols; col++) {
+      const point = { x: (col + .5) * cell, y: (row + .5) * cell };
+      if (Math.hypot(point.x - target.pos.x, point.y - target.pos.y) > target.radius + cell * .75) continue;
+      const index = row * terrain.cols + col;
+      terrain.blocked[index] = 1;
+      if (terrain.baseBlocked) terrain.baseBlocked[index] = 1;
+    }
+    const warnings: Array<{ type: string; unitId?: number; zoneIndex?: number }> = [];
+    for (let tick = 0; tick < 300; tick++) {
+      for (const event of sim.step()) if (event.type === 'jeepRouteUnreachable') warnings.push(event);
+    }
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ type: 'jeepRouteUnreachable', unitId: jeep.id, zoneIndex: 1 });
+  });
+
+  it('keeps the route moving when the zone center is blocked but a passable cell remains inside the zone', () => {
+    const sim = fixture();
+    const jeep = sim.spawnFriendly('jeep_transport', { x: 300, y: 620 });
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 400, y: 620 }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: 620, y: 620 } }).ok).toBe(true);
+    const target = jeep.jeepRoute!.dropoffs[1]!;
+    const terrain = sim.state.terrain, cell = terrain.cell;
+    const col = Math.floor(target.pos.x / cell), row = Math.floor(target.pos.y / cell);
+    const centerIndex = row * terrain.cols + col;
+    terrain.blocked[centerIndex] = 1;
+    if (terrain.baseBlocked) terrain.baseBlocked[centerIndex] = 1;
+    let visited = false;
+    const warnings: string[] = [];
+    for (let tick = 0; tick < 300; tick++) {
+      for (const event of sim.step()) if (event.type === 'jeepRouteUnreachable') warnings.push(event.type);
+      if (Math.hypot(jeep.pos.x - target.pos.x, jeep.pos.y - target.pos.y) <= target.radius) visited = true;
+    }
+    expect(visited).toBe(true);
+    expect(warnings).toHaveLength(0);
+  });
 });
