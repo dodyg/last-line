@@ -125,6 +125,16 @@ export function sec(s: number): number {
 const BATTERY_RNG_SALT = 0x2b17;
 const UNIT_SEPARATION = { infantry: 13, vehicle: 46 } as const;
 
+interface SupportJeepPlan {
+  targetId: number;
+  targetPos: Vec2;
+  jeepId: number;
+  pickupIndex: number;
+  dropoff: number;
+  pickupPos: Vec2;
+  dropoffPos: Vec2;
+}
+
 export { mapTerrainSeed } from '../content/campaign-routes';
 
 /**
@@ -151,6 +161,7 @@ export class Simulation {
   paused = false;
   private pendingEvents: SimEvent[] = [];
   private readonly jeepRouteUnreachable = new Map<number, string>();
+  private readonly supportJeepPlans = new Map<number, SupportJeepPlan>();
   /**
    * Soft ground for the current map: the wadeable river and the mud patches.
    * Terrain itself is regenerated on demand from the seed, so it is not state;
@@ -968,6 +979,7 @@ export class Simulation {
       delete unit.buildingOrder;
       delete unit.buildingPosition;
       delete unit.roleDuty; delete unit.scoutReports;
+      this.clearSupportJeepPlan(unit);
       unit.crossed = true;
       unit.path = [];
       unit.moveGoal = null;
@@ -987,6 +999,7 @@ export class Simulation {
     }
     if (leaving.length > 0) {
       for (const unit of leaving) {
+        this.clearSupportJeepPlan(unit);
         if (unit.aboardJeepId !== undefined) {
           const jeep = this.findUnit(unit.aboardJeepId);
           if (jeep?.jeepPassengers) jeep.jeepPassengers = jeep.jeepPassengers.filter((id) => id !== unit.id);
@@ -1078,6 +1091,8 @@ export class Simulation {
     const fallen = s.crossedUnits.filter((unit) => unit.dead || unit.health <= 0);
     for (const unit of fallen) removeComrade(s, unit, true);
     const squad = rotateWounded(s, survivors, unit => this.content.friendly[unit.role as FriendlyRole].health);
+    for (const unit of [...s.units, ...s.crossedUnits, ...(s.personnel?.recovering ?? [])]) this.clearSupportJeepPlan(unit);
+    this.supportJeepPlans.clear();
     this.jeepRouteUnreachable.clear();
     for (const unit of survivors) {
       if (unit.role === 'jeep_transport') { unit.jeepPassengers = []; delete unit.jeepRoute; }
@@ -1690,7 +1705,9 @@ export class Simulation {
   }
 
   private routeSupport(medic: Unit, patient: Unit, range: number): boolean {
+    if (medic.aboardJeepId !== undefined) return false;
     if (this.supportInRange(medic, patient, range)) {
+      this.clearSupportJeepPlan(medic);
       this.cancelGunfireOrder(medic);
       delete medic.patrol;
       delete medic.dodgingStrike;
@@ -1703,7 +1720,167 @@ export class Simulation {
       const building = this.state.buildings.find((b) => b.id === position.buildingId && !b.destroyed);
       return !!building && this.assignBuildingPosition(medic, building, position.level, undefined, true);
     }
+    if (this.trySupportJeepRoute(medic, patient, range)) return true;
+    if (medic.role === 'medic' || medic.role === 'supply_officer') delete medic.jeepDropoff;
     return this.commandMove(medic.id, patient.pos, true).ok;
+  }
+
+  /** Forget a support role's automatic Jeep plan and the drop-off number it chose. */
+  private clearSupportJeepPlan(unit: Unit): void {
+    const plan = this.supportJeepPlans.get(unit.id);
+    if (!plan) return;
+    // Keep the plan until a rider dismounts, so a restored or invalidated target
+    // still clears the automatic drop-off when the Jeep lets them out.
+    if (unit.aboardJeepId !== undefined) return;
+    this.supportJeepPlans.delete(unit.id);
+    if (unit.jeepDropoff === plan.dropoff) delete unit.jeepDropoff;
+  }
+
+  private supportJeepPlanValid(unit: Unit, plan: SupportJeepPlan): boolean {
+    const jeep = this.findUnit(plan.jeepId);
+    if (!jeep || jeep.team !== 'friendly' || jeep.role !== 'jeep_transport' || jeep.dead || jeep.health <= 0
+      || jeep.crossed === true || jeep.pinned || this.jeepRouteUnreachable.has(jeep.id)) return false;
+    const route = jeep.jeepRoute;
+    if (!route || route.dropoffs.length < 2 || plan.pickupIndex < 0 || plan.pickupIndex >= route.dropoffs.length
+      || plan.dropoff < 1 || plan.dropoff > route.dropoffs.length || plan.dropoff - 1 === plan.pickupIndex) return false;
+    if (unit.jeepDropoff !== plan.dropoff) return false;
+    const pickup = route.dropoffs[plan.pickupIndex]!;
+    const dropoff = route.dropoffs[plan.dropoff - 1]!;
+    return dist(pickup.pos, plan.pickupPos) <= 1 && dist(dropoff.pos, plan.dropoffPos) <= 1;
+  }
+
+  /** Route a medic or supply officer to a Jeep pickup when the loop beats walking. */
+  private trySupportJeepRoute(unit: Unit, target: Unit, range: number): boolean {
+    if (unit.role !== 'medic' && unit.role !== 'supply_officer') return false;
+    if (unit.pinned || unit.aboardJeepId !== undefined) return false;
+    const current = this.supportJeepPlans.get(unit.id);
+    if (current && current.targetId === target.id && dist(current.targetPos, target.pos) <= this.state.terrain.cell
+      && this.supportJeepPlanValid(unit, current)) {
+      const jeep = this.findUnit(current.jeepId)!;
+      const pickup = jeep.jeepRoute!.dropoffs[current.pickupIndex]!;
+      if (dist(unit.pos, pickup.pos) <= pickup.radius + 2) {
+        delete unit.patrol;
+        unit.path = []; unit.moveGoal = null; unit.running = false;
+        return true;
+      }
+      if (!unit.path.length || !unit.moveGoal || dist(unit.moveGoal, pickup.pos) > this.state.terrain.cell) {
+        if (!this.commandMove(unit.id, pickup.pos, true).ok) {
+          this.clearSupportJeepPlan(unit);
+          return false;
+        }
+      }
+      return true;
+    }
+    if (current) this.clearSupportJeepPlan(unit);
+    const plan = this.chooseSupportJeepPlan(unit, target, range);
+    if (!plan) return false;
+    const jeep = this.findUnit(plan.jeepId)!;
+    const pickup = jeep.jeepRoute!.dropoffs[plan.pickupIndex]!;
+    unit.jeepDropoff = plan.dropoff;
+    if (dist(unit.pos, pickup.pos) <= pickup.radius + 2) {
+      delete unit.patrol;
+      unit.path = []; unit.moveGoal = null; unit.running = false;
+    } else if (!this.commandMove(unit.id, pickup.pos, true).ok) {
+      if (unit.jeepDropoff === plan.dropoff) delete unit.jeepDropoff;
+      return false;
+    }
+    this.supportJeepPlans.set(unit.id, plan);
+    return true;
+  }
+
+  private supportPathDistance(unit: Unit, from: Vec2, to: Vec2, snap: number): number | null {
+    const dest = nearestOpenCell(this.state.terrain, to, snap);
+    if (!dest) return null;
+    const route = this.findUnitPath(unit, from, dest);
+    if (!route.reachable) return null;
+    let total = 0, previous = from;
+    for (const waypoint of route.waypoints) {
+      total += dist(previous, waypoint);
+      previous = waypoint;
+    }
+    return total;
+  }
+
+  /** Pick the pickup and drop-off pair whose walk, wait, and ride beat walking directly. */
+  private chooseSupportJeepPlan(unit: Unit, target: Unit, range: number): SupportJeepPlan | null {
+    if (unit.pinned || unit.buildingPosition || unit.buildingOrder || unit.bridgePosition || unit.aboardJeepId !== undefined) return null;
+    if (target.dead || target.health <= 0 || target.crossed === true || target.aboardJeepId !== undefined
+      || target.buildingPosition || target.buildingOrder || target.bridgePosition) return null;
+    const targetDest = nearestOpenCell(this.state.terrain, target.pos, 3);
+    if (!targetDest) return null;
+    const walkSpeed = Math.max(.01, this.speedOf({ ...unit, running: false }));
+    const directDistance = this.supportPathDistance(unit, unit.pos, targetDest, 3);
+    const directTime = directDistance === null ? Infinity : Math.max(0, directDistance - range) / walkSpeed;
+    let best: { plan: SupportJeepPlan; time: number } | null = null;
+    for (const jeep of this.state.units) {
+      if (jeep.team !== 'friendly' || jeep.role !== 'jeep_transport' || jeep.dead || jeep.health <= 0
+        || jeep.crossed === true || jeep.pinned || this.jeepRouteUnreachable.has(jeep.id)) continue;
+      if (CONFIG.jeepTransport.capacity - this.jeepPassengersOf(jeep).length <= 0) continue;
+      const route = jeep.jeepRoute;
+      if (!route || route.dropoffs.length < 2) continue;
+      const n = route.dropoffs.length;
+      const legs: number[] = [];
+      let reachable = true;
+      for (let i = 0; i < n; i++) {
+        const leg = this.supportPathDistance(jeep, route.dropoffs[i]!.pos, route.dropoffs[(i + 1) % n]!.pos, 4);
+        if (leg === null) { reachable = false; break; }
+        legs.push(leg);
+      }
+      if (!reachable) continue;
+      const currentIndex = ((route.dropoffIndex % n) + n) % n;
+      const currentLeg = this.supportPathDistance(jeep, jeep.pos, route.dropoffs[currentIndex]!.pos, 4);
+      if (currentLeg === null) continue;
+      const cycle = legs.reduce((sum, leg) => sum + leg, 0);
+      const jeepSpeed = Math.max(.01, this.speedOf(jeep));
+      const cycleTime = cycle / jeepSpeed;
+      const walkFromDrops = route.dropoffs.map((zone) => this.supportPathDistance(unit, zone.pos, targetDest, 3));
+      const distanceFromNow = (index: number): number => {
+        const steps = (index - currentIndex + n) % n;
+        let total = currentLeg;
+        for (let step = 0; step < steps; step++) total += legs[(currentIndex + step) % n]!;
+        return total;
+      };
+      for (let pickupIndex = 0; pickupIndex < n; pickupIndex++) {
+        const pickupZone = route.dropoffs[pickupIndex]!;
+        const walkToPickup = dist(unit.pos, pickupZone.pos) <= pickupZone.radius + 2
+          ? 0 : this.supportPathDistance(unit, unit.pos, pickupZone.pos, 3);
+        if (walkToPickup === null) continue;
+        const walkToPickupTime = walkToPickup / walkSpeed;
+        const firstArrival = distanceFromNow(pickupIndex) / jeepSpeed;
+        let arrivalTime = firstArrival;
+        if (arrivalTime < walkToPickupTime) {
+          if (cycleTime <= 0) continue;
+          arrivalTime += Math.ceil((walkToPickupTime - arrivalTime) / cycleTime) * cycleTime;
+        }
+        for (let dropIndex = 0; dropIndex < n; dropIndex++) {
+          if (dropIndex === pickupIndex) continue;
+          const dropZone = route.dropoffs[dropIndex]!;
+          const walkFromDrop = walkFromDrops[dropIndex] ?? null;
+          if (walkFromDrop === null) continue;
+          let rideDistance = 0;
+          const rideSteps = (dropIndex - pickupIndex + n) % n;
+          for (let step = 0; step < rideSteps; step++) rideDistance += legs[(pickupIndex + step) % n]!;
+          const total = arrivalTime + rideDistance / jeepSpeed + Math.max(0, walkFromDrop - range) / walkSpeed;
+          if (!(total < directTime)) continue;
+          const plan: SupportJeepPlan = {
+            targetId: target.id,
+            targetPos: { ...target.pos },
+            jeepId: jeep.id,
+            pickupIndex,
+            dropoff: dropIndex + 1,
+            pickupPos: { ...pickupZone.pos },
+            dropoffPos: { ...dropZone.pos },
+          };
+          if (!best || total < best.time - 1e-6
+            || (Math.abs(total - best.time) <= 1e-6 && (plan.jeepId < best.plan.jeepId
+              || (plan.jeepId === best.plan.jeepId && (plan.pickupIndex < best.plan.pickupIndex
+                || (plan.pickupIndex === best.plan.pickupIndex && plan.dropoff < best.plan.dropoff)))))) {
+            best = { plan, time: total };
+          }
+        }
+      }
+    }
+    return best?.plan ?? null;
   }
 
   private commandCallMedic(unitId: number): CommandResult {
@@ -1774,6 +1951,7 @@ export class Simulation {
 
   /** A player's replacement order cancels the unit's current support call. */
   private cancelSupportRequest(medic: Unit): void {
+    this.clearSupportJeepPlan(medic);
     if (medic.medicalTargetId !== undefined) {
       const patient = this.findUnit(medic.medicalTargetId);
       if (patient && this.orders.autonomy.eligible(this.orders.autonomy.care, patient)) patient.autoMedicCallAfter = this.state.ticks + sec(CONFIG.automaticSupport.retrySeconds);
@@ -1833,6 +2011,7 @@ export class Simulation {
   }
 
   private releaseSupplyAssignment(officer: Unit): void {
+    this.clearSupportJeepPlan(officer);
     delete officer.supplyTargetId;
     officer.path = []; officer.moveGoal = null; officer.running = false;
   }
@@ -1874,6 +2053,8 @@ export class Simulation {
       if (officer.supplyTargetId === undefined) continue;
       const recipient = this.findUnit(officer.supplyTargetId);
       if (!recipient || !this.supplyTargetNeeded(recipient) || this.supplyStockOf(officer) <= 0 || (!lull && !this.hasSupplyOrder(recipient))) {
+        if (officer.aboardJeepId !== undefined) continue;
+        this.clearSupportJeepPlan(officer);
         delete officer.supplyTargetId; delete officer.buildingOrder;
         officer.path = []; officer.moveGoal = null; officer.running = false;
       }
@@ -1902,7 +2083,8 @@ export class Simulation {
     const recipient = officer.supplyTargetId === undefined ? undefined : this.findUnit(officer.supplyTargetId);
     const range = recipient ? this.supplyRange(recipient) : CONFIG.grenadeSupplies.range;
     const dispatch = supportDispatch(officer.supplyTargetId, officer.pinned, !!recipient && this.supportInRange(officer, recipient, range));
-    if (dispatch.phase === 'idle' || dispatch.phase === 'paused' || !recipient || !this.supplyTargetNeeded(recipient)) return;
+    if (dispatch.phase === 'idle' || !recipient || !this.supplyTargetNeeded(recipient)) { this.clearSupportJeepPlan(officer); return; }
+    if (dispatch.phase === 'paused') return;
     if (this.supplyStockOf(officer) <= 0) { this.releaseSupplyAssignment(officer); return; }
     if (dispatch.phase === 'approaching') {
       if (!officer.path.length || !officer.moveGoal || dist(officer.moveGoal, recipient.pos) > this.state.terrain.cell) {
@@ -1913,6 +2095,7 @@ export class Simulation {
       }
       return;
     }
+    this.clearSupportJeepPlan(officer);
     officer.path = []; officer.moveGoal = null; officer.running = false;
     if (recipient.pendingWeaponId !== undefined) {
       const weaponId = recipient.pendingWeaponId;
@@ -1964,6 +2147,8 @@ export class Simulation {
     const medics = this.state.units.filter((u) => u.team === 'friendly' && u.role === 'medic' && !u.dead && !u.crossed && u.health > 0);
     for (const medic of medics) {
       if (medic.medicalTargetId !== undefined && !this.needsMedic(this.findUnit(medic.medicalTargetId))) {
+        if (medic.aboardJeepId !== undefined) continue;
+        this.clearSupportJeepPlan(medic);
         delete medic.medicalTargetId; delete medic.buildingOrder;
         medic.path = []; medic.moveGoal = null; medic.running = false;
       }
@@ -2498,6 +2683,8 @@ export class Simulation {
     if ([...s.units, ...s.crossedUnits].filter((u) => u.team === 'friendly' && !u.dead && u.health > 0).length <= 1) {
       return { ok: false, reason: 'Keep at least one soldier in the squad.' };
     }
+    this.clearSupportJeepPlan(unit);
+    this.supportJeepPlans.delete(unit.id);
     // Unload a withdrawn Jeep Transport instead of leaving its passengers attached
     // to a missing unit; a withdrawn passenger leaves the Jeep's manifest.
     if (unit.role === 'jeep_transport' && unit.team === 'friendly') {
@@ -3696,6 +3883,12 @@ export class Simulation {
       return { ok: false, reason: 'Select a living friendly Jeep Transport.' };
     }
     if (!jeep.jeepRoute) return { ok: false, reason: 'This Jeep has no route.' };
+    for (const [unitId, plan] of [...this.supportJeepPlans]) {
+      if (plan.jeepId !== jeep.id) continue;
+      const unit = this.findUnit(unitId);
+      if (unit) this.clearSupportJeepPlan(unit);
+      else this.supportJeepPlans.delete(unitId);
+    }
     delete jeep.jeepRoute;
     this.jeepRouteUnreachable.delete(jeep.id);
     jeep.path = [];
@@ -3704,17 +3897,19 @@ export class Simulation {
   }
 
   /** Shared by manual boarding and automatic route pickup. */
-  private boardJeepUnits(jeep: Unit, units: readonly Unit[]): void {
+  private boardJeepUnits(jeep: Unit, units: readonly Unit[], preserveSupport = false): void {
     const passengers = (jeep.jeepPassengers ??= []);
     for (const unit of units) {
-      this.leaveBuilding(unit);
-      this.cancelSupportRequest(unit);
+      this.leaveBuilding(unit, preserveSupport);
+      if (!preserveSupport) this.cancelSupportRequest(unit);
       this.cancelGunfireOrder(unit);
       delete unit.patrol;
       delete unit.bridgePosition;
       delete unit.roleDuty;
-      delete unit.medicalTargetId;
-      delete unit.supplyTargetId;
+      if (!preserveSupport) {
+        delete unit.medicalTargetId;
+        delete unit.supplyTargetId;
+      }
       delete unit.deployment;
       delete unit.dodgingStrike;
       unit.aboardJeepId = jeep.id;
@@ -3746,7 +3941,12 @@ export class Simulation {
     const slots = this.jeepDropSlots(center, passengers.length, maxRadius);
     for (let i = 0; i < passengers.length; i++) {
       const passenger = passengers[i]!, slot = slots[i]!;
+      const plan = this.supportJeepPlans.get(passenger.id);
+      const autoDropoff = plan !== undefined && passenger.jeepDropoff === plan.dropoff;
       delete passenger.aboardJeepId;
+      this.clearSupportJeepPlan(passenger);
+      if ((passenger.role === 'medic' || passenger.role === 'supply_officer')
+        && (autoDropoff || passenger.medicalTargetId !== undefined || passenger.supplyTargetId !== undefined)) delete passenger.jeepDropoff;
       delete passenger.buildingPosition;
       delete passenger.buildingOrder;
       delete passenger.bridgePosition;
@@ -3811,7 +4011,7 @@ export class Simulation {
     if (route.dropoffIndex < 0 || route.dropoffIndex >= route.dropoffs.length) route.dropoffIndex = 0;
     route.dwellTicks = 0;
     const capacity = CONFIG.jeepTransport.capacity;
-    const zones = route.dropoffs.map((zone, index) => ({ zone, dropoff: index + 1 }));
+    const zones = route.dropoffs.map((zone, index) => ({ zone, dropoff: index + 1, index }));
     const unloaded = new Set<number>();
     // The Jeep drives through every route zone without stopping: unload riders
     // assigned to any numbered drop-off zone it is currently inside.
@@ -3824,18 +4024,29 @@ export class Simulation {
     }
     // Soldiers can hop on while the Jeep passes through any route zone, including
     // numbered drop-off zones, as long as their selected destination is another stop.
-    for (const { zone, dropoff } of zones) {
+    for (const { zone, dropoff, index } of zones) {
       if (dist(jeep.pos, zone.pos) > zone.radius) continue;
       const room = capacity - this.jeepPassengersOf(jeep).length;
-      if (room <= 0) break;
-      const waiting = this.state.units.filter((unit) =>
-        unit.team === 'friendly' && unit.id !== jeep.id && unit.health > 0 && !unit.dead && unit.crossed !== true
-        && unit.aboardJeepId === undefined && !unloaded.has(unit.id) && !unit.buildingPosition && !unit.buildingOrder
-        && isInfantry(unit) && unit.role !== 'at_gun' && this.validJeepDropoff(unit, route)
-        && unit.jeepDropoff !== dropoff
-        && dist(unit.pos, zone.pos) <= zone.radius + 2,
-      ).sort((a, b) => dist(a.pos, zone.pos) - dist(b.pos, zone.pos) || a.id - b.id);
-      if (waiting.length > 0) this.boardJeepUnits(jeep, waiting.slice(0, room));
+      if (room > 0) {
+        const waiting = this.state.units.filter((unit) => {
+          if (!(unit.team === 'friendly' && unit.id !== jeep.id && unit.health > 0 && !unit.dead && unit.crossed !== true
+            && unit.aboardJeepId === undefined && !unloaded.has(unit.id) && !unit.buildingPosition && !unit.buildingOrder
+            && isInfantry(unit) && unit.role !== 'at_gun' && this.validJeepDropoff(unit, route)
+            && unit.jeepDropoff !== dropoff && dist(unit.pos, zone.pos) <= zone.radius + 2)) return false;
+          const plan = this.supportJeepPlans.get(unit.id);
+          return !plan || (plan.jeepId === jeep.id && plan.pickupIndex === index && plan.dropoff === unit.jeepDropoff);
+        }).sort((a, b) => dist(a.pos, zone.pos) - dist(b.pos, zone.pos) || a.id - b.id);
+        if (waiting.length > 0) this.boardJeepUnits(jeep, waiting.slice(0, room), true);
+      }
+      // A planned support rider that was ready in this pickup zone but did not
+      // board (full seats, a nearer passenger, or a route that changed) must
+      // reassess against walking instead of waiting for the next loop forever.
+      for (const unit of this.state.units) {
+        if (unit.aboardJeepId !== undefined || unloaded.has(unit.id)) continue;
+        const plan = this.supportJeepPlans.get(unit.id);
+        if (plan && plan.jeepId === jeep.id && plan.pickupIndex === index
+          && dist(unit.pos, zone.pos) <= zone.radius + 2) this.clearSupportJeepPlan(unit);
+      }
     }
     // Advance as soon as the Jeep enters its current numbered zone; it turns
     // toward the next numbered zone without a dwell or stop.
@@ -4881,6 +5092,7 @@ export class Simulation {
         continue;
       }
       if (unit.medicalTargetId !== undefined && !this.needsMedic(this.findUnit(unit.medicalTargetId))) {
+        this.clearSupportJeepPlan(unit);
         delete unit.medicalTargetId;
         delete unit.buildingOrder;
         unit.path = []; unit.moveGoal = null; unit.running = false;
@@ -5945,6 +6157,7 @@ export class Simulation {
     if (unit.medicalTargetId !== undefined) {
       const patient = this.findUnit(unit.medicalTargetId);
       if (!this.needsMedic(patient)) {
+        this.clearSupportJeepPlan(unit);
         delete unit.medicalTargetId;
         unit.path = []; unit.moveGoal = null; unit.running = false;
       } else {
@@ -5959,6 +6172,7 @@ export class Simulation {
           }
           return false;
         }
+        this.clearSupportJeepPlan(unit);
         unit.path = []; unit.moveGoal = null; unit.running = false;
       }
     }
@@ -6365,6 +6579,8 @@ export class Simulation {
 
   private killUnit(unit: Unit, killerId: number | null, escaped = false): void {
     if (unit.dead) return; // exactly once
+    this.clearSupportJeepPlan(unit);
+    this.supportJeepPlans.delete(unit.id);
     if (unit.role === 'jeep_transport' && unit.team === 'friendly') {
       const passengers = (unit.jeepPassengers ?? []).map((id) => this.findUnit(id)).filter((candidate): candidate is Unit =>
         candidate !== undefined && candidate.health > 0 && !candidate.dead && candidate.aboardJeepId === unit.id);

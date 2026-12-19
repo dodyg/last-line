@@ -315,4 +315,203 @@ describe('Jeep Transport', () => {
     expect(visited).toBe(true);
     expect(warnings).toHaveLength(0);
   });
+
+  it('routes an autonomous medic over an active Jeep route when that is faster than walking', () => {
+    const sim = fixture();
+    const left = 180, right = CONFIG.field.width - 180, y = 620;
+    const jeep = sim.spawnFriendly('jeep_transport', { x: left, y });
+    const medic = sim.spawnFriendly('medic', { x: left, y });
+    const patient = sim.spawnFriendly('rifleman', { x: right, y });
+    patient.health = 40;
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: right, y } }).ok).toBe(true);
+    expect(sim.command({ type: 'callMedic', unitId: patient.id }).ok).toBe(true);
+    expect(medic.medicalTargetId).toBe(patient.id);
+    expect(medic.jeepDropoff).toBe(2);
+
+    let rode = false;
+    for (let tick = 0; tick < 900 && patient.health < 100; tick++) {
+      sim.step();
+      if (medic.aboardJeepId === jeep.id) rode = true;
+    }
+    expect(rode).toBe(true);
+    expect(patient.health).toBe(100);
+    expect(medic.aboardJeepId).toBeUndefined();
+    expect(medic.jeepDropoff).toBeUndefined();
+  });
+
+  it('routes an autonomous supply officer over an active Jeep route when that is faster than walking', () => {
+    const sim = fixture();
+    const left = 180, right = CONFIG.field.width - 180, y = 620;
+    const jeep = sim.spawnFriendly('jeep_transport', { x: left, y });
+    const officer = sim.spawnFriendly('supply_officer', { x: left, y });
+    const recipient = sim.spawnFriendly('rifleman', { x: right, y });
+    recipient.grenades = 0;
+    const full = getContent().friendly.rifleman.grenades ?? 0;
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: right, y } }).ok).toBe(true);
+    expect(sim.command({ type: 'callGrenadeSupplies', unitId: recipient.id }).ok).toBe(true);
+    expect(officer.supplyTargetId).toBe(recipient.id);
+    expect(officer.jeepDropoff).toBe(2);
+
+    let rode = false;
+    for (let tick = 0; tick < 1200 && recipient.grenades < full; tick++) {
+      sim.step();
+      if (officer.aboardJeepId === jeep.id) rode = true;
+    }
+    expect(rode).toBe(true);
+    expect(recipient.grenades).toBe(full);
+    expect(officer.supplyTargetId).toBeUndefined();
+    expect(officer.aboardJeepId).toBeUndefined();
+    expect(officer.jeepDropoff).toBeUndefined();
+  });
+
+  it('leaves autonomous support walking when the Jeep route would be slower', () => {
+    const sim = fixture();
+    const left = 180, right = CONFIG.field.width - 180, y = 620;
+    const jeep = sim.spawnFriendly('jeep_transport', { x: right, y });
+    const medic = sim.spawnFriendly('medic', { x: left, y });
+    const patient = sim.spawnFriendly('rifleman', { x: left + 70, y });
+    const officer = sim.spawnFriendly('supply_officer', { x: left, y: y - 24 });
+    const recipient = sim.spawnFriendly('rifleman', { x: left + 70, y: y - 24 });
+    patient.health = 40;
+    recipient.grenades = 0;
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: right, y } }).ok).toBe(true);
+    expect(sim.command({ type: 'callMedic', unitId: patient.id }).ok).toBe(true);
+    expect(sim.command({ type: 'callGrenadeSupplies', unitId: recipient.id }).ok).toBe(true);
+    expect(medic.jeepDropoff).toBeUndefined();
+    expect(officer.jeepDropoff).toBeUndefined();
+    expect(medic.aboardJeepId).toBeUndefined();
+    expect(officer.aboardJeepId).toBeUndefined();
+    for (let tick = 0; tick < 240; tick++) {
+      sim.step();
+      expect(medic.aboardJeepId).toBeUndefined();
+      expect(officer.aboardJeepId).toBeUndefined();
+    }
+    expect(patient.health).toBeGreaterThan(40);
+    expect(recipient.grenades).toBeGreaterThan(0);
+  });
+
+  it('boards an autonomous support rider only on the planned Jeep and pickup zone', () => {
+    const sim = fixture();
+    const left = 180, right = CONFIG.field.width - 260, y = 620;
+    const wrongJeep = sim.spawnFriendly('jeep_transport', { x: left, y });
+    const rightJeep = sim.spawnFriendly('jeep_transport', { x: left, y });
+    const medic = sim.spawnFriendly('medic', { x: left, y });
+    const patient = sim.spawnFriendly('rifleman', { x: right, y });
+    patient.health = 40;
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: wrongJeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: wrongJeep.id, pos: { x: left, y: y - 280 } }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: rightJeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: rightJeep.id, pos: { x: right, y } }).ok).toBe(true);
+    expect(sim.command({ type: 'callMedic', unitId: patient.id }).ok).toBe(true);
+    expect(medic.jeepDropoff).toBe(2);
+    let rode: number | null = null;
+    for (let tick = 0; tick < 1000 && patient.health < 100; tick++) {
+      sim.step();
+      if (medic.aboardJeepId !== undefined) rode ??= medic.aboardJeepId;
+    }
+    expect(rode).toBe(rightJeep.id);
+    expect(patient.health).toBe(100);
+    expect(medic.aboardJeepId).toBeUndefined();
+  });
+
+  it('walks autonomous support instead of waiting forever for a full Jeep', () => {
+    const sim = fixture();
+    const left = 180, right = CONFIG.field.width - 260, y = 620;
+    const jeep = sim.spawnFriendly('jeep_transport', { x: left, y });
+    const passengers = Array.from({ length: 4 }, (_, index) =>
+      sim.spawnFriendly('rifleman', { x: left + (index - 1.5) * 8, y }));
+    expect(sim.command({ type: 'boardTransport', transportId: jeep.id, unitIds: passengers.map((unit) => unit.id) }).ok).toBe(true);
+    expect(jeep.jeepPassengers).toHaveLength(4);
+    const medic = sim.spawnFriendly('medic', { x: left, y });
+    const patient = sim.spawnFriendly('rifleman', { x: right, y });
+    patient.health = 80;
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: right, y } }).ok).toBe(true);
+    expect(sim.command({ type: 'callMedic', unitId: patient.id }).ok).toBe(true);
+    expect(medic.jeepDropoff).toBeUndefined();
+    let boarded = false;
+    for (let tick = 0; tick < 1000 && patient.health < 100; tick++) {
+      sim.step();
+      if (medic.aboardJeepId === jeep.id) boarded = true;
+    }
+    expect(boarded).toBe(false);
+    expect(patient.health).toBe(100);
+  });
+
+  it('clears a restored automatic drop-off after the Jeep ride and treatment', () => {
+    const sim = fixture();
+    const left = 180, right = CONFIG.field.width - 260, y = 620;
+    const jeep = sim.spawnFriendly('jeep_transport', { x: left, y });
+    const medic = sim.spawnFriendly('medic', { x: left, y });
+    const patient = sim.spawnFriendly('rifleman', { x: right, y });
+    patient.health = 80;
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: right, y } }).ok).toBe(true);
+    expect(sim.command({ type: 'callMedic', unitId: patient.id }).ok).toBe(true);
+    for (let tick = 0; tick < 100 && medic.aboardJeepId !== jeep.id; tick++) sim.step();
+    expect(medic.aboardJeepId).toBe(jeep.id);
+    const checked = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
+    expect('snap' in checked).toBe(true);
+    if (!('snap' in checked)) return;
+    const restored = Simulation.fromSnapshot(checked.snap);
+    const restoredMedic = restored.state.units.find((unit) => unit.id === medic.id)!;
+    const restoredPatient = restored.state.units.find((unit) => unit.id === patient.id)!;
+    expect(restoredMedic.jeepDropoff).toBe(2);
+    for (let tick = 0; tick < 1000 && restoredPatient.health < 100; tick++) restored.step();
+    expect(restoredPatient.health).toBe(100);
+    expect(restoredMedic.aboardJeepId).toBeUndefined();
+    expect(restoredMedic.jeepDropoff).toBeUndefined();
+  });
+
+  it('preserves manually selected drop-offs when idle support roles dismount', () => {
+    const sim = fixture();
+    const left = 180, right = CONFIG.field.width - 260, y = 620;
+    const jeep = sim.spawnFriendly('jeep_transport', { x: left, y });
+    const medic = sim.spawnFriendly('medic', { x: left, y });
+    const officer = sim.spawnFriendly('supply_officer', { x: left, y });
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: right, y } }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [medic.id, officer.id], dropoff: 2 }).ok).toBe(true);
+    let medicRode = false, officerRode = false;
+    for (let tick = 0; tick < 700; tick++) {
+      sim.step();
+      if (medic.aboardJeepId === jeep.id) medicRode = true;
+      if (officer.aboardJeepId === jeep.id) officerRode = true;
+      if (medicRode && officerRode && medic.aboardJeepId === undefined && officer.aboardJeepId === undefined) break;
+    }
+    expect(medicRode).toBe(true);
+    expect(officerRode).toBe(true);
+    expect(medic.aboardJeepId).toBeUndefined();
+    expect(officer.aboardJeepId).toBeUndefined();
+    expect(medic.jeepDropoff).toBe(2);
+    expect(officer.jeepDropoff).toBe(2);
+  });
+
+  it('reassesses autonomous support when another passenger takes the last seat', () => {
+    const sim = fixture();
+    const left = 180, right = CONFIG.field.width - 260, y = 620;
+    const jeep = sim.spawnFriendly('jeep_transport', { x: left, y });
+    const seated = Array.from({ length: 3 }, (_, index) =>
+      sim.spawnFriendly('rifleman', { x: left + (index - 1) * 8, y }));
+    expect(sim.command({ type: 'boardTransport', transportId: jeep.id, unitIds: seated.map((unit) => unit.id) }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: left, y }, reset: true }).ok).toBe(true);
+    expect(sim.command({ type: 'setJeepRouteZone', transportId: jeep.id, pos: { x: right, y } }).ok).toBe(true);
+    const rival = sim.spawnFriendly('rifleman', { x: left, y });
+    const medic = sim.spawnFriendly('medic', { x: left + 10, y });
+    const patient = sim.spawnFriendly('rifleman', { x: right, y });
+    patient.health = 80;
+    expect(sim.command({ type: 'callMedic', unitId: patient.id }).ok).toBe(true);
+    expect(medic.jeepDropoff).toBe(2);
+    expect(sim.command({ type: 'setJeepDropoff', unitIds: [rival.id], dropoff: 2 }).ok).toBe(true);
+    let boarded = false;
+    for (let tick = 0; tick < 1000 && patient.health < 100; tick++) {
+      sim.step();
+      if (medic.aboardJeepId === jeep.id) boarded = true;
+    }
+    expect(boarded).toBe(false);
+    expect(patient.health).toBe(100);
+  });
 });
