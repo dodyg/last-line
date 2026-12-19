@@ -2930,7 +2930,13 @@ export class Hud {
 
     window.addEventListener('resize', () => this.closeSoldierMenu());
 
-    document.addEventListener('scroll', () => this.closeSoldierMenu(), true);
+    document.addEventListener('scroll', (event) => {
+
+      if (this.contextMenu.contains(event.target as Node)) return;
+
+      this.closeSoldierMenu();
+
+    }, true);
 
     this.el.selDetails.addEventListener('contextmenu', (event) => {
 
@@ -2961,6 +2967,8 @@ export class Hud {
     this.contextAnchor?.setAttribute('aria-expanded', 'true');
 
     this.contextMenu.hidden = false;
+
+    this.contextMenu.scrollTop = 0;
 
     this.updateSoldierMenu();
 

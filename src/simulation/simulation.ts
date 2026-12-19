@@ -2498,6 +2498,19 @@ export class Simulation {
     if ([...s.units, ...s.crossedUnits].filter((u) => u.team === 'friendly' && !u.dead && u.health > 0).length <= 1) {
       return { ok: false, reason: 'Keep at least one soldier in the squad.' };
     }
+    // Unload a withdrawn Jeep Transport instead of leaving its passengers attached
+    // to a missing unit; a withdrawn passenger leaves the Jeep's manifest.
+    if (unit.role === 'jeep_transport' && unit.team === 'friendly') {
+      const passengers = this.jeepPassengersOf(unit);
+      if (passengers.length > 0) this.dismountJeepPassengers(unit, passengers);
+      unit.jeepPassengers = [];
+      delete unit.jeepRoute;
+    }
+    if (unit.aboardJeepId !== undefined) {
+      const jeep = this.findUnit(unit.aboardJeepId);
+      if (jeep?.jeepPassengers) jeep.jeepPassengers = jeep.jeepPassengers.filter((id) => id !== unit.id);
+      delete unit.aboardJeepId;
+    }
     // Preserve requests made by other soldiers when their medic or supplier leaves.
     for (const other of s.units) {
       if (other.targetId === unitId) other.targetId = null;
@@ -2509,6 +2522,7 @@ export class Simulation {
     }
     s.medicalQueue = s.medicalQueue?.filter((id) => id !== unitId);
     s.grenadeSupplyQueue = s.grenadeSupplyQueue?.filter((id) => id !== unitId);
+    s.comfortSupplyQueue = s.comfortSupplyQueue?.filter((id) => id !== unitId);
     removeComrade(s, unit, false);
     s.units = s.units.filter((u) => u.id !== unitId);
     return { ok: true };
