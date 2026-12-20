@@ -2537,9 +2537,12 @@ export class GameController {
 
   saveRun(): void {
     if (this.sim === null || this.sim.state.phase !== 'running') return;
-    if (saveSnapshot(this.storage, this.sim.snapshot())) {
-      this.lastSaveTick = this.sim.state.ticks;
-    }
+    const ticks = this.sim.state.ticks;
+    // The memory fallback still records the snapshot when persistent storage
+    // rejects it. Advance the autosave clock either way so a failed write is
+    // retried at the normal cadence instead of on every frame.
+    saveSnapshot(this.storage, this.sim.snapshot());
+    this.lastSaveTick = ticks;
     if (this.storage.consumeMemoryNotice()) {
       this.hud.notice('Storage unavailable - progress kept in memory for this session only.', 'warn');
     }

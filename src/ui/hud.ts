@@ -590,7 +590,11 @@ export class Hud {
 
   private dropoffOptionCount = -1;
 
-  private specializationRole = '';
+  private specializationOptionKey = '';
+  private readonly constructionRows = new Map<number, { row: HTMLDivElement; label: Text; button: HTMLButtonElement | null }>();
+  private constructionOrder = '';
+  private updateState: SimState | null = null;
+  private updateSignature = '';
   private readonly serviceFile: ServiceFile;
   private readonly roleAbilityButton: HTMLButtonElement;
 
@@ -894,6 +898,12 @@ export class Hud {
     this.el.selMineQueue.addEventListener('click', (event) => {
       const button = (event.target as Element).closest<HTMLButtonElement>('button[data-mine-site]');
       if (button) this.cb.onCancelMine(Number(button.dataset.mineSite));
+    });
+    this.el.constructionStatus.addEventListener('click', (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest<HTMLButtonElement>('button[data-cancel-mine]');
+      if (button) this.cb.onCancelMine(Number(button.dataset.cancelMine));
     });
     this.el.btnMineAp.addEventListener('click', () => this.cb.onMine('ap'));
 
@@ -1494,6 +1504,90 @@ export class Hud {
     });
   }
 
+  /** Reconcile construction rows by id so their Cancel buttons survive frame updates. */
+  private updateConstructionStatus(state: SimState): void {
+    const panel = this.el.constructionStatus;
+    const sites = state.constructionSites;
+    if (sites.length === 0) {
+      if (!panel.hidden) panel.hidden = true;
+      if (this.constructionRows.size > 0) {
+        for (const view of this.constructionRows.values()) view.row.remove();
+        this.constructionRows.clear();
+        this.constructionOrder = '';
+      }
+      return;
+    }
+    if (panel.hidden) panel.hidden = false;
+    const order = sites.map((site) => site.id).join(',');
+    if (order !== this.constructionOrder) {
+      this.constructionOrder = order;
+      const live = new Set(sites.map((site) => site.id));
+      for (const [id, view] of this.constructionRows) {
+        if (live.has(id)) continue;
+        view.row.remove();
+        this.constructionRows.delete(id);
+      }
+      for (const site of sites) {
+        let view = this.constructionRows.get(site.id);
+        if (view === undefined) {
+          const row = document.createElement('div');
+          const label = document.createTextNode('');
+          row.append(label);
+          let button: HTMLButtonElement | null = null;
+          if (site.kind === 'mine') {
+            button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Cancel';
+            button.dataset.cancelMine = String(site.id);
+            row.append(button);
+          }
+          view = { row, label, button };
+          this.constructionRows.set(site.id, view);
+        }
+        panel.append(view.row);
+      }
+    }
+    const units = new Map(state.units.map((unit) => [unit.id, unit]));
+    const firstMineByBuilder = new Map<number, number>();
+    for (const site of sites) {
+      if (site.kind !== 'mine' || firstMineByBuilder.has(site.builderId)) continue;
+      firstMineByBuilder.set(site.builderId, site.id);
+    }
+    for (const site of sites) {
+      const view = this.constructionRows.get(site.id);
+      if (view === undefined) continue;
+      if (site.kind === 'mine') {
+        const builder = units.get(site.builderId);
+        const active = builder !== undefined && builder.health > 0 && !builder.dead && !builder.crossed ? builder : null;
+        const phase = firstMineByBuilder.get(site.builderId) !== site.id ? 'queued'
+          : !active || active.pinned ? 'paused'
+            : Math.hypot(active.pos.x - site.pos.x, active.pos.y - site.pos.y) > CONFIG.construction.engineerRange ? 'travelling'
+              : `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s remaining`;
+        const text = `${site.mineKind === 'at' ? 'AT' : 'AP'} mine (${Math.round(site.pos.x)}, ${Math.round(site.pos.y)}) · ${active ? nameOf(state, active.id) : 'Awaiting engineer'}: ${phase} `;
+        if (view.label.nodeValue !== text) view.label.nodeValue = text;
+        if (view.button !== null) {
+          const aria = `Cancel ${site.mineKind === 'at' ? 'AT' : 'AP'} mine order at ${Math.round(site.pos.x)}, ${Math.round(site.pos.y)}`;
+          if (view.button.getAttribute('aria-label') !== aria) view.button.setAttribute('aria-label', aria);
+        }
+      } else {
+        const builder = units.get(site.builderId);
+        const working = builder !== undefined && builder.team === 'friendly' && builder.role === 'engineer' && builder.health > 0 && !builder.pinned
+          && Math.hypot(builder.pos.x - site.pos.x, builder.pos.y - site.pos.y) <= CONFIG.construction.engineerRange;
+        const label = site.kind === 'barbedWire' ? 'Barbed wire' : site.kind === 'sandbag' ? 'Sandbag' : site.kind === 'shelter' ? 'Shelter' : site.kind === 'trench' ? 'Trench' : site.kind === 'bunker' ? 'Bunker' : site.kind === 'mortarPit' ? 'Mortar pit' : site.kind === 'bridge' ? 'Bridge' : 'Mine';
+        const remaining = `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s`;
+        const text = `${label}: ${working ? `${remaining} remaining` : `paused · engineer must be unpinned and within ${CONFIG.construction.engineerRange}px`}`;
+        if (view.label.nodeValue !== text) view.label.nodeValue = text;
+      }
+    }
+  }
+
+  private setSpecializationOptions(key: string, choices: readonly { value: string; label: string }[]): void {
+    const signature = `${key}|${choices.map((choice) => `${choice.value}:${choice.label}`).join('|')}`;
+    if (signature === this.specializationOptionKey) return;
+    this.specializationOptionKey = signature;
+    this.el.specializationSelect.replaceChildren(...choices.map(({ value, label }) => new Option(label, value)));
+  }
+
   setModeUI(mode: UIMode): void {
     this.el.btnAmbush.classList.toggle('active', mode.kind === 'ambush');
 
@@ -1629,13 +1723,24 @@ export class Hud {
    */
 
   update(state: SimState, selection: readonly Unit[], mode: UIMode): void {
+    const selectionKey = selection.map((unit) => unit.id).sort((a, b) => a - b).join(',');
+    const signature = [
+      state.ticks, state.phase, state.points, state.integrity, state.score, state.mapNumber, state.mapsCleared,
+      state.scheduler.phase, state.scheduler.waveIndex, state.sectorCaptured, state.sectorSupplyPending, state.routePending,
+      state.units.length, state.constructionSites.length,
+      this.foodSuppliesPending, this.flareRequestPending, this.artilleryRequestPending, this.airSupportRequestPending,
+      this.el.pausedBadge.hidden, selectionKey, JSON.stringify(mode),
+    ].join('|');
+    // A render frame is not a state change: skip the whole DOM refresh when the
+    // simulation tick, selection, mode and pending prompts are unchanged.
+    if (this.updateState === state && signature === this.updateSignature) return;
+    this.updateState = state;
+    this.updateSignature = signature;
     this.battlePace.update(state, !this.el.pausedBadge.hidden);
     if (this.pinnedSeed !== state.baseTerrainSeed) { this.pinnedIds.clear(); this.pinnedSeed = state.baseTerrainSeed; }
     const pinned = state.units.filter((unit) => unit.team === 'friendly' && unit.pinned && !unit.dead && unit.health > 0);
     for (const soldier of pinned) if (!this.pinnedIds.has(soldier.id)) this.notice(`${nameOf(state, soldier.id)} pinned! Move support into position.`, 'warn');
     this.pinnedIds = new Set(pinned.map((unit) => unit.id));
-
-    const selectionKey = selection.map((unit) => unit.id).sort((a, b) => a - b).join(',');
 
     if (selectionKey !== this.selectionKey) {
 
@@ -1758,44 +1863,7 @@ export class Hud {
 
     this.el.btnMineAt.disabled = !hasMineEngineer || (state.points < CONFIG.mineKinds.at.cost && !isMineMode(mode, 'at'));
 
-    if (state.constructionSites.length === 0) {
-
-      this.el.constructionStatus.hidden = true;
-
-    } else {
-
-      const status = state.constructionSites.map((site) => {
-
-        const builder = state.units.find((unit) => unit.id === site.builderId && unit.team === 'friendly' && unit.role === 'engineer' && unit.health > 0 && !unit.pinned);
-
-        const working = builder !== undefined && Math.hypot(builder.pos.x - site.pos.x, builder.pos.y - site.pos.y) <= CONFIG.construction.engineerRange;
-
-        const label = site.kind === 'barbedWire' ? 'Barbed wire' : site.kind === 'sandbag' ? 'Sandbag' : site.kind === 'shelter' ? 'Shelter' : site.kind === 'trench' ? 'Trench' : site.kind === 'bunker' ? 'Bunker' : site.kind === 'mortarPit' ? 'Mortar pit' : site.kind === 'bridge' ? 'Bridge' : 'Mine';
-
-        const remaining = `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s`;
-
-        return `${label}: ${working ? `${remaining} remaining` : `paused · engineer must be unpinned and within ${CONFIG.construction.engineerRange}px`}`;
-
-      });
-
-      this.el.constructionStatus.hidden = false;
-
-      this.el.constructionStatus.replaceChildren();
-      state.constructionSites.forEach((site, index) => {
-        const row = document.createElement('div');
-        if (site.kind === 'mine') {
-          const first = state.constructionSites.find((item) => item.kind === 'mine' && item.builderId === site.builderId);
-          const builder = state.units.find((unit) => unit.id === site.builderId && unit.health > 0 && !unit.dead && !unit.crossed);
-          const phase = first?.id !== site.id ? 'queued' : !builder || builder.pinned ? 'paused' : Math.hypot(builder.pos.x - site.pos.x, builder.pos.y - site.pos.y) > CONFIG.construction.engineerRange ? 'travelling' : `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s remaining`;
-          row.append(`${site.mineKind === 'at' ? 'AT' : 'AP'} mine (${Math.round(site.pos.x)}, ${Math.round(site.pos.y)}) · ${builder ? nameOf(state, builder.id) : 'Awaiting engineer'}: ${phase} `);
-          const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Cancel';
-          button.setAttribute('aria-label', `Cancel ${site.mineKind === 'at' ? 'AT' : 'AP'} mine order at ${Math.round(site.pos.x)}, ${Math.round(site.pos.y)}`);
-          button.addEventListener('click', () => this.cb.onCancelMine(site.id)); row.append(button);
-        } else row.textContent = status[index] ?? '';
-        this.el.constructionStatus.append(row);
-      });
-
-    }
+    this.updateConstructionStatus(state);
 
     const artilleryReady = state.artilleryCooldown <= 0 && state.points >= CONFIG.costs.artillery;
 
@@ -2246,7 +2314,7 @@ export class Hud {
 
         const value = primary.specialization as Specialization;
 
-        this.el.specializationSelect.replaceChildren(new Option(SPECIALIZATION_LABELS[value] ?? value, value));
+        this.setSpecializationOptions(`fixed:${primary.id}:${primary.role}:${value}`, [{ value, label: SPECIALIZATION_LABELS[value] ?? value }]);
 
         this.el.specializationSelect.disabled = true;
 
@@ -2258,13 +2326,7 @@ export class Hud {
 
         const choices = SPECIALIZATION_CHOICES[primary.role as FriendlyRole] ?? [];
 
-        if (this.specializationRole !== `${primary.id}:${primary.role}`) {
-
-          this.specializationRole = `${primary.id}:${primary.role}`;
-
-          this.el.specializationSelect.replaceChildren(...choices.map(({ value, label }) => new Option(label, value)));
-
-        }
+        this.setSpecializationOptions(`choices:${primary.id}:${primary.role}`, choices);
 
         this.el.specializationSelect.disabled = false;
 

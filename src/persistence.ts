@@ -95,6 +95,8 @@ export type StorageStatus = 'ok' | 'memory';
 /** Wrap storage access; falls back to memory when localStorage is unavailable or full. */
 export class Storage {
   private memory = new Map<string, string>();
+  /** Keys whose latest value lives only in memory after a failed write. */
+  private readonly fallbackKeys = new Set<string>();
   private memoryNoticePending = false;
   private memoryNoticeShown = false;
   status: StorageStatus = 'ok';
@@ -118,10 +120,10 @@ export class Storage {
       this.status = 'memory';
       return this.memory.get(key) ?? null;
     }
+    if (this.fallbackKeys.has(key)) return this.memory.get(key) ?? null;
     try {
-      return window.localStorage.getItem(key);
+      return window.localStorage.getItem(key) ?? this.memory.get(key) ?? null;
     } catch {
-      this.usable = false;
       this.status = 'memory';
       return this.memory.get(key) ?? null;
     }
@@ -129,18 +131,21 @@ export class Storage {
 
   set(key: string, value: string): boolean {
     if (this.usable === null) this.usable = this.available();
-    this.memory.set(key, value); // always keep the memory copy as fallback
+    this.memory.set(key, value); // fallback for a later storage failure
     if (!this.usable) {
+      this.fallbackKeys.add(key);
       this.status = 'memory';
       this.warnOnce();
       return false;
     }
     try {
       window.localStorage.setItem(key, value);
+      this.fallbackKeys.delete(key);
       return true;
     } catch {
-      // Quota exceeded or blocked: continue in memory.
-      this.usable = false;
+      // Quota exceeded or blocked for this key: keep a per-key memory fallback.
+      // One oversized save must not disable preferences or best records.
+      this.fallbackKeys.add(key);
       this.status = 'memory';
       this.warnOnce();
       return false;
@@ -149,12 +154,12 @@ export class Storage {
 
   remove(key: string): void {
     this.memory.delete(key);
+    this.fallbackKeys.delete(key);
     if (this.usable === null) this.usable = this.available();
     if (!this.usable) return;
     try {
       window.localStorage.removeItem(key);
     } catch {
-      this.usable = false;
       this.status = 'memory';
     }
   }
