@@ -122,6 +122,7 @@ export class BattleRenderer3D implements RendererPort {
   private readonly markerPoint = new THREE.Vector3();
   private readonly unitViews = new Map<number, THREE.Group>();
   private readonly buildingViews = new Map<number, THREE.Group>();
+  private readonly buildingFade = new WeakMap<THREE.Group, boolean>();
   private readonly unitHitTargets: THREE.Object3D[] = [];
   private readonly sharedGeometries: THREE.BufferGeometry[] = [];
   private readonly geometryCache = new Map<string, THREE.BufferGeometry>();
@@ -306,6 +307,16 @@ export class BattleRenderer3D implements RendererPort {
     const material = new THREE.MeshBasicMaterial({ color, opacity, transparent: opacity < 1, side: THREE.DoubleSide, depthWrite: opacity >= 1 });
     this.sharedMaterials.push(material);
     this.basicMaterialCache.set(key, material);
+    return material;
+  }
+
+  private headlightLamp(on: boolean): THREE.MeshStandardMaterial {
+    const key = `headlight-lamp:${on}`;
+    const cached = this.materialCache.get(key);
+    if (cached) return cached;
+    const material = new THREE.MeshStandardMaterial({ color: 0xffe1a1, emissive: on ? 0xffc962 : 0x000000, emissiveIntensity: on ? 1.6 : 0 });
+    this.sharedMaterials.push(material);
+    this.materialCache.set(key, material);
     return material;
   }
 
@@ -1279,10 +1290,15 @@ export class BattleRenderer3D implements RendererPort {
         }
       }
       const lampZ = unit.role === 'vehicle' ? -.47 : unit.role === 'jeep_transport' ? -.46 : unit.role === 'troop_transport' ? -.75 : -.55;
+      const lamps: THREE.Mesh[] = [];
       for (const side of [-1, 1]) {
-        const light = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.045, 6, 4)), new THREE.MeshStandardMaterial({ color: 0xffe1a1, emissive: unit.headlightsOn === false ? 0x000000 : 0xffc962, emissiveIntensity: unit.headlightsOn === false ? 0 : 1.6 }));
-        light.position.set(side * .26, .29, lampZ); root.add(light);
+        const light = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.045, 6, 4)), this.headlightLamp(unit.headlightsOn !== false));
+        light.position.set(side * .26, .29, lampZ);
+        light.userData.headlightLamp = true;
+        lamps.push(light);
+        root.add(light);
       }
+      root.userData.headlightLamps = lamps;
       if (!this.headlightBeamMaterial) {
         this.headlightBeamMaterial = headlightMaterial();
         this.sharedMaterials.push(this.headlightBeamMaterial);
@@ -1482,7 +1498,11 @@ export class BattleRenderer3D implements RendererPort {
       }
       root.add(mount);
     }
-    if (unit.pinned) { const marker = new THREE.Mesh(this.modelGeometry(new THREE.ConeGeometry(.08, .13, 4)), this.material(0xe5c852)); marker.position.set(0, .88 * crouch, 0); root.add(marker); }
+    const pinnedMarker = new THREE.Mesh(this.modelGeometry(new THREE.ConeGeometry(.08, .13, 4)), this.material(0xe5c852));
+    pinnedMarker.position.set(0, .88 * crouch, 0);
+    pinnedMarker.visible = unit.pinned;
+    pinnedMarker.userData.pinnedMarker = true;
+    root.add(pinnedMarker);
     const proxy = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.33, 6, 5)), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
     proxy.visible = false; // Raycaster still intersects hidden input proxies.
     proxy.position.y = isVehicle ? .26 : .38; proxy.userData.unitId = unit.id; proxy.userData.team = unit.team; root.add(proxy);
@@ -1499,9 +1519,6 @@ export class BattleRenderer3D implements RendererPort {
     health.visible = false;
     health.userData.healthIndicator = true;
     root.add(health);
-    if (unit.suppression > 20 || unit.morale < 40) {
-      const warn = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.055, 6, 4)), this.material(unit.pinned ? 0xe4c343 : 0xd58e45)); warn.position.set(.18, .99, 0); root.add(warn);
-    }
   }
 
   private updateUnits(state: SimState, alpha: number, selection: readonly number[], dt: number): void {
@@ -1543,13 +1560,38 @@ export class BattleRenderer3D implements RendererPort {
       live.add(unit.id);
       let root = this.unitViews.get(unit.id);
       if (!root) { root = this.makeUnit(unit); this.unitViews.set(unit.id, root); this.unitMarker(unit, root); this.unitGroup.add(root); }
-      if (root.userData.weaponId !== equippedWeaponId(unit, getContent()) || root.userData.stance !== (unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing') || root.userData.pinned !== unit.pinned || root.userData.headlightsOn !== (unit.headlightsOn !== false) || root.userData.backupRifle !== usesBackupRifle(unit, getContent())) {
+      if (root.userData.weaponId !== equippedWeaponId(unit, getContent()) || root.userData.stance !== (unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing') || root.userData.backupRifle !== usesBackupRifle(unit, getContent())) {
         const facing = root.userData.facing;
         const previousMotion = this.motion.get(root);
         this.unitGroup.remove(root); this.clearGroup(root, true, false);
         root = this.makeUnit(unit); this.unitViews.set(unit.id, root); this.unitMarker(unit, root); this.unitGroup.add(root);
         this.motion.set(root, new UnitMotion(root, previousMotion));
         root.userData.facing = facing;
+      }
+      if (root.userData.pinned !== unit.pinned) {
+        root.userData.pinned = unit.pinned;
+        const marker = root.children.find((child) => child.userData.pinnedMarker);
+        if (marker) marker.visible = unit.pinned;
+      }
+      const headlightsOn = unit.headlightsOn !== false;
+      if (root.userData.headlightsOn !== headlightsOn) {
+        root.userData.headlightsOn = headlightsOn;
+        const lamps = root.userData.headlightLamps as THREE.Mesh[] | undefined;
+        if (lamps) for (const lamp of lamps) lamp.material = this.headlightLamp(headlightsOn);
+      }
+      const warning = unit.suppression > 20 || unit.morale < 40;
+      let warn = root.userData.warningMarker as THREE.Mesh | undefined;
+      if (warning && warn === undefined) {
+        warn = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.055, 6, 4)), this.material(unit.pinned ? 0xe4c343 : 0xd58e45));
+        warn.position.set(.18, .99, 0);
+        warn.userData.warningMarker = true;
+        root.add(warn);
+        root.userData.warningMarker = warn;
+      }
+      if (warn !== undefined) {
+        warn.visible = warning;
+        const warnMaterial = this.material(unit.pinned ? 0xe4c343 : 0xd58e45);
+        if (warn.material !== warnMaterial) warn.material = warnMaterial;
       }
       const visual = this.visualPosition(unit, state, alpha, infantry);
       const interpX = unit.prevPos.x + (unit.pos.x - unit.prevPos.x) * alpha;
@@ -2026,7 +2068,8 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   private updateTacticalVisibility(state: SimState, selection: readonly number[]): void {
-    const soldiers = state.units.filter((unit) => selection.includes(unit.id) && !unit.dead && unit.health > 0 && !unit.crossed).slice(0, MAX_SQUAD_CAP);
+    const selectedIds = new Set(selection);
+    const soldiers = state.units.filter((unit) => selectedIds.has(unit.id) && !unit.dead && unit.health > 0 && !unit.crossed).slice(0, MAX_SQUAD_CAP);
     this.tacticalCount.value = this.prefs.fadeObstructions ? soldiers.length : 0;
     soldiers.forEach((unit, index) => this.tacticalPoints[index]!.set(...this.groundWorld(unit.pos.x, unit.pos.y)));
     for (const building of state.buildings) {
@@ -2035,6 +2078,8 @@ export class BattleRenderer3D implements RendererPort {
       const fade = this.prefs.fadeObstructions && soldiers.some((unit) =>
         unit.pos.x >= building.pos.x - 18 && unit.pos.x <= building.pos.x + building.cols * state.terrain.cell + 18
         && unit.pos.y >= building.pos.y - 24 && unit.pos.y <= building.pos.y + building.rows * state.terrain.cell + 8);
+      if (this.buildingFade.get(root) === fade) continue;
+      this.buildingFade.set(root, fade);
       root.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         const original = (object.userData.unfadedMaterial ?? object.material) as THREE.Material;

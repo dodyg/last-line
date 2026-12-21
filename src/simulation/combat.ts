@@ -6,7 +6,6 @@ import { threatOf } from '../content/validate';
 import type { Bunker, EnemyArchetype, FireOrder, FriendlyRole, GameConfig, Sandbag, SmokeCloud, Team, Terrain, Trench, TrenchRoleBonus, Unit, Vec2, WeaponStats } from './types';
 import { hasLineOfSight, TERRAIN_KIND } from './terrain';
 import { unitEyeHeight } from './buildings';
-import { elevationLineOfSight } from './elevation';
 
 /**
  * Combat math: hit probability, directional cover, suppression, and damage
@@ -184,15 +183,20 @@ export function targetIsValid(
   const rangeMultiplier = typeof visibilityRangeMult === 'function' ? visibilityRangeMult(target) : visibilityRangeMult;
   if (d > weapon.range * rangeMultiplier) return false;
   // Small arms may not strike through solid rock; splash weapons can arc over.
-  const ownBuildings = [shooter.buildingPosition?.buildingId, target.buildingPosition?.buildingId].filter((id): id is number => id !== undefined);
-  if (weapon.kind === 'hitscan' && !elevationLineOfSight(terrain, shooter.pos, target.pos, unitEyeHeight(terrain, shooter), unitEyeHeight(terrain, target))) return false;
-  if (weapon.kind === 'hitscan' && !hasLineOfSight(terrain, shooter.pos, target.pos, unitEyeHeight(terrain, shooter), unitEyeHeight(terrain, target), ownBuildings)) {
-    // Except: a covered defender may still be engaged point-blank over cover.
-    if (weapon === _content.weapons.flamethrower || !hasDirectionalCover(sandbags, target.pos, shooter.pos, config, trenches, terrain) || d > config.cover.radius * 2.5) {
-      return false;
+  if (weapon.kind === 'hitscan') {
+    const ownBuildings = [shooter.buildingPosition?.buildingId, target.buildingPosition?.buildingId].filter((id): id is number => id !== undefined);
+    const fromEye = unitEyeHeight(terrain, shooter);
+    const toEye = unitEyeHeight(terrain, target);
+    // hasLineOfSight already checks elevation before its terrain sample; do not
+    // repeat the elevation sweep for every candidate.
+    if (!hasLineOfSight(terrain, shooter.pos, target.pos, fromEye, toEye, ownBuildings)) {
+      // Except: a covered defender may still be engaged point-blank over cover.
+      if (weapon === _content.weapons.flamethrower || !hasDirectionalCover(sandbags, target.pos, shooter.pos, config, trenches, terrain) || d > config.cover.radius * 2.5) {
+        return false;
+      }
     }
+    if (smokes.some((cloud) => pointSegmentDistance(cloud.pos, shooter.pos, target.pos) <= cloud.radius)) return false;
   }
-  if (weapon.kind === 'hitscan' && smokes.some((cloud) => pointSegmentDistance(cloud.pos, shooter.pos, target.pos) <= cloud.radius)) return false;
   return true;
 }
 

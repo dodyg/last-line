@@ -737,6 +737,7 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   const readUnitsResult = readUnits(unitsRaw);
   if ('error' in readUnitsResult) return readUnitsResult;
   const units = readUnitsResult;
+  const unitsById = new Map(units.map((unit) => [unit.id, unit]));
   const medicalQueue = obj.medicalQueue === undefined ? units.flatMap((u) => u.medicalTargetId === undefined ? [] : [u.medicalTargetId]) : obj.medicalQueue;
   const grenadeSupplyQueue = obj.grenadeSupplyQueue === undefined ? [] : obj.grenadeSupplyQueue;
   if (!Array.isArray(grenadeSupplyQueue) || grenadeSupplyQueue.length > MAX_SQUAD_CAP || new Set(grenadeSupplyQueue).size !== grenadeSupplyQueue.length
@@ -753,8 +754,11 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   for (const raw of projectilesRaw) {
     if (typeof raw !== 'object' || raw === null) return fail('Corrupt projectile.');
     const p = raw as Record<string, unknown>;
-    if (!boundedNumber(p.id, 1, Number.MAX_SAFE_INTEGER)) return fail('Corrupt projectile id.');
-    if (p.team !== 'friendly' && p.team !== 'enemy') return fail('Corrupt projectile team.');
+    if (!Number.isSafeInteger(p.id) || !boundedNumber(p.id, 1, Number.MAX_SAFE_INTEGER)) return fail('Corrupt projectile id.');
+    const team = p.team;
+    if (team !== 'friendly' && team !== 'enemy') return fail('Corrupt projectile team.');
+    let pos: { x: number; y: number } | null = null;
+    let target: { x: number; y: number } | null = null;
     for (const key of ['pos', 'target']) {
       const pt = p[key];
       if (typeof pt !== 'object' || pt === null) return fail('Corrupt projectile position.');
@@ -762,12 +766,25 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       if (!boundedNumber(pp.x, -100, width + 100) || !boundedNumber(pp.y, -100, height + 100)) {
         return fail('Projectile out of bounds.');
       }
+      const point = { x: pp.x as number, y: pp.y as number };
+      if (key === 'pos') pos = point; else target = point;
     }
-    if (!boundedNumber(p.speed, 0, 1e4) || !boundedNumber(p.damage, 0, 1e6) || !boundedNumber(p.splashRadius, 0, 1e4)) {
+    if (pos === null || target === null) return fail('Corrupt projectile position.');
+    if (!boundedNumber(p.speed, 0, 1e4) || !boundedNumber(p.damage, 0, 1e6) || !boundedNumber(p.splashRadius, 0, 1e4)
+      || !boundedNumber(p.armorMult, 0, 100) || !boundedNumber(p.suppressionAmount, 0, 1e4)
+      || !boundedNumber(p.suppressionRadius, 0, 1e4) || typeof p.arc !== 'boolean') {
       return fail('Corrupt projectile stats.');
     }
-    if (p.sourceId !== null && typeof p.sourceId !== 'number') return fail('Corrupt projectile source.');
-    projectiles.push(p as unknown as SimSnapshot['projectiles'][number]);
+    const sourceId = p.sourceId;
+    if (sourceId !== null && (!Number.isSafeInteger(sourceId) || !boundedNumber(sourceId, 1, Number.MAX_SAFE_INTEGER))) {
+      return fail('Corrupt projectile source.');
+    }
+    projectiles.push({
+      id: p.id as number, team, sourceId: sourceId as number | null, pos, target,
+      speed: p.speed as number, damage: p.damage as number, splashRadius: p.splashRadius as number,
+      armorMult: p.armorMult as number, suppressionAmount: p.suppressionAmount as number,
+      suppressionRadius: p.suppressionRadius as number, arc: p.arc,
+    });
   }
 
   const impactsRaw = obj.groundImpacts ?? [];
@@ -917,10 +934,10 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
       || (team.target === null && team.plantTicks !== 0)
       || !boundedNumber(team.nextPlanTick, 0, ticks + CONFIG.tickRate * 2) || !Number.isSafeInteger(team.nextPlanTick)
       || (team.chargeId !== null && !positiveId(team.chargeId))) return fail('Corrupt sapper team.');
-    const sapper = units.find((unit) => unit.id === team.sapperId);
+    const sapper = unitsById.get(team.sapperId);
     if (sapper && (sapper.team !== 'enemy' || sapper.role !== 'sapper')) return fail('Corrupt sapper leader.');
     for (const id of team.escortIds) {
-      const escort = units.find((unit) => unit.id === id);
+      const escort = unitsById.get(id);
       if (escort && (escort.team !== 'enemy' || escort.role !== 'rifle')) return fail('Corrupt sapper escort.');
       memberIds.add(id as number);
     }
@@ -994,7 +1011,13 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (k.source !== undefined && k.source !== 'friendly' && k.source !== 'enemy') return fail('Corrupt strike source.');
     if (k.delivery !== undefined && k.delivery !== 'artillery' && k.delivery !== 'airSupport' && k.delivery !== 'mortar') return fail('Corrupt strike delivery.');
     if (k.sourceId !== undefined && (!boundedNumber(k.sourceId, 1, Number.MAX_SAFE_INTEGER) || !Number.isInteger(k.sourceId))) return fail('Corrupt strike source unit.');
-    strikes.push(k as unknown as SimSnapshot['strikes'][number]);
+    strikes.push({
+      id: k.id as number, pos: { x: pp.x as number, y: pp.y as number }, landTick: k.landTick as number,
+      radius: k.radius as number, damage: k.damage as number, suppressionAmount: k.suppressionAmount as number,
+      ...(k.source === undefined ? {} : { source: k.source }),
+      ...(k.delivery === undefined ? {} : { delivery: k.delivery }),
+      ...(k.sourceId === undefined ? {} : { sourceId: k.sourceId as number }),
+    });
   }
 
   const sandbagsRaw = obj.sandbags;
@@ -1135,7 +1158,15 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (!boundedNumber(site.totalTicks, 1, 1e6) || !boundedNumber(site.ticksRemaining, 0, site.totalTicks as number)) {
       return fail('Corrupt construction timer.');
     }
-    constructionSites.push(site as unknown as SimSnapshot['constructionSites'][number]);
+    constructionSites.push({
+      id: site.id as number, kind: site.kind as SimSnapshot['constructionSites'][number]['kind'],
+      pos: { x: p.x as number, y: p.y as number }, builderId: site.builderId as number,
+      ticksRemaining: site.ticksRemaining as number, totalTicks: site.totalTicks as number,
+      ...(site.mineKind === undefined ? {} : { mineKind: site.mineKind as SimSnapshot['constructionSites'][number]['mineKind'] }),
+      ...(site.bridgeAxis === undefined ? {} : { bridgeAxis: site.bridgeAxis as 'horizontal' | 'vertical' }),
+      ...(site.bridgeHalfWidth === undefined ? {} : { bridgeHalfWidth: site.bridgeHalfWidth as number }),
+      ...(site.bridgeHalfLength === undefined ? {} : { bridgeHalfLength: site.bridgeHalfLength as number }),
+    });
   }
 
   const builtBridgesRaw = obj.builtBridges ?? [];
@@ -1192,7 +1223,15 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     if (b.balcony !== undefined && typeof b.balcony !== 'boolean') return fail('Corrupt balcony.');
     // A standing building cannot have zero health; a ruin cannot have any.
     if (b.destroyed === (b.health !== 0)) return fail('Building state contradicts its health.');
-    buildings.push(b as unknown as SimSnapshot['buildings'][number]);
+    buildings.push({
+      id: b.id as number, kind: b.kind as BuildingKind, pos: { x: bp.x as number, y: bp.y as number },
+      cols: b.cols as number, rows: b.rows as number, name: b.name, health: b.health as number,
+      maxHealth: b.maxHealth as number, destroyed: b.destroyed,
+      ...(b.floors === undefined ? {} : { floors: b.floors as number }),
+      ...(b.roofStyle === undefined ? {} : { roofStyle: b.roofStyle as 'flat' | 'pitched' }),
+      ...(b.rooftopAccess === undefined ? {} : { rooftopAccess: b.rooftopAccess as boolean }),
+      ...(b.balcony === undefined ? {} : { balcony: b.balcony as boolean }),
+    });
   }
 
   if (!boundedNumber(obj.points, 0, 1e6)) return fail('Corrupt points.');
@@ -1252,8 +1291,10 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   const crossedUnits = readUnits(crossedRaw);
   if ('error' in crossedUnits) return { error: `Crossed soldiers: ${crossedUnits.error}` };
   const mapUnits = new Map(units.map((unit) => [unit.id, unit]));
+  const crossedUnitIds = new Set(crossedUnits.map((unit) => unit.id));
+  const buildingsById = new Map(buildings.map((building) => [building.id, building]));
   for (const unit of [...units, ...crossedUnits]) {
-    const isCrossed = crossedUnits.includes(unit);
+    const isCrossed = crossedUnitIds.has(unit.id);
     if (unit.aboardJeepId !== undefined) {
       const jeep = mapUnits.get(unit.aboardJeepId);
       if (isCrossed || !jeep || jeep.team !== 'friendly' || jeep.role !== 'jeep_transport' || !isInfantry(unit)
@@ -1322,9 +1363,9 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     for (const key of ['buildingPosition', 'buildingOrder'] as const) {
       const position = unit[key];
       if (position === undefined) continue;
-      if (typeof position !== 'object' || position === null || crossedUnits.includes(unit) || unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport') return fail('Corrupt building occupant.');
-      const building = buildings.find((b) => b.id === position.buildingId && !b.destroyed);
-      if (!building || !buildingLevels(building).includes(position.level)) return fail('Unavailable building position.');
+      if (typeof position !== 'object' || position === null || crossedUnitIds.has(unit.id) || unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport') return fail('Corrupt building occupant.');
+      const building = buildingsById.get(position.buildingId);
+      if (!building || building.destroyed || !buildingLevels(building).includes(position.level)) return fail('Unavailable building position.');
       if (!Number.isInteger(position.slot) || position.slot < 0 || position.slot >= positionCapacity(position.level)) return fail('Corrupt firing slot.');
       if (key === 'buildingOrder' && (!boundedNumber(unit.buildingOrder!.climbTicks, 0, 1e6) || !Number.isInteger(unit.buildingOrder!.climbTicks))) return fail('Corrupt stair movement.');
       const slot = `${position.buildingId}:${position.level}:${position.slot}`;
@@ -1516,17 +1557,26 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
   return { snap };
 }
 
+let cachedLoad: { text: string; result: { snap: SimSnapshot } | { error: string } } | null = null;
+
 /** Read and validate the autosave; returns a descriptive error when unusable. */
 export function loadSnapshot(storage: Storage): { snap: SimSnapshot } | { error: string } | null {
   const text = storage.get(KEYS.save);
   if (text === null) return null; // no save present
+  // Title availability and Continue read the same save back to back; keep the
+  // validated result keyed by the raw text so a large snapshot is parsed once.
+  if (cachedLoad?.text === text) return cachedLoad.result;
   let raw: unknown;
   try {
     raw = JSON.parse(text) as unknown;
   } catch {
-    return { error: 'Save is not valid JSON.' };
+    const result = { error: 'Save is not valid JSON.' };
+    cachedLoad = { text, result };
+    return result;
   }
-  return validateSnapshot(raw);
+  const result = validateSnapshot(raw);
+  cachedLoad = { text, result };
+  return result;
 }
 
 export function saveSnapshot(storage: Storage, snap: SimSnapshot): boolean {

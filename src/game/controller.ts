@@ -170,6 +170,9 @@ export class GameController {
   selectionIds: number[] = [];
   mode: UIMode = { kind: 'none' };
   pointerPos: { x: number; y: number } = { x: 0, y: 0 };
+  private previewState: SimState | null = null;
+  private previewKey = '';
+  private previewValue: PreviewInfo | null = null;
   private terrainInspectMode = false;
 
   /** Left-drag rubber band, in world coordinates, while one is in progress. */
@@ -2401,7 +2404,18 @@ export class GameController {
   private currentPreview(): PreviewInfo | null {
     const sim = this.sim;
     if (sim === null || sim.paused || this.mode.kind === 'none') return null;
+    const state = sim.state;
     const pos = this.pointerPos;
+    const key = `${pos.x}|${pos.y}|${state.ticks}|${state.seed}|${state.points}|${state.units.length}|${state.constructionSites.length}|${this.selectionIds.join(',')}|${sim.orders.revision}|${JSON.stringify(this.mode)}`;
+    if (this.previewState === state && this.previewKey === key) return this.previewValue;
+    const preview = this.computePreview(sim, pos);
+    this.previewState = state;
+    this.previewKey = key;
+    this.previewValue = preview;
+    return preview;
+  }
+
+  private computePreview(sim: Simulation, pos: { x: number; y: number }): PreviewInfo | null {
     if (this.mode.kind === 'move') return null;
     if (this.mode.kind === 'jeepRoute') {
       const mode = this.mode;
@@ -2438,46 +2452,19 @@ export class GameController {
       const reason = 'error' in prepared ? prepared.error : sim.state.points < prepared.cost ? `Costs ${prepared.cost} points` : check.reason;
       return { kind: 'recruit', role: this.mode.role, pos, cost: 'cost' in prepared ? prepared.cost : undefined, valid: check.ok && reason === '', reason };
     }
-    if (this.mode.kind === 'barbedWire') {
-      const check = sim.validatePlacement('barbedWire', pos);
+    const kind = this.mode.kind;
+    if (kind === 'barbedWire' || kind === 'sandbag' || kind === 'shelter' || kind === 'trench'
+      || kind === 'bunker' || kind === 'bridge' || kind === 'mortarPit' || kind === 'mine') {
+      const mineKind = this.mode.kind === 'mine' ? this.mode.mineKind : undefined;
+      const check = sim.validatePlacement(kind, pos, undefined, mineKind);
       const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'barbedWire', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'sandbag') {
-      const check = sim.validatePlacement('sandbag', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'sandbag', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'shelter') {
-      const check = sim.validatePlacement('shelter', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'shelter', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'trench') {
-      const check = sim.validatePlacement('trench', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'trench', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'bunker') {
-      const check = sim.validatePlacement('bunker', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'bunker', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'bridge') {
-      const check = sim.validatePlacement('bridge', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      const shape = sim.bridgeShapeAt(pos);
-      return { kind: 'bridge', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange, bridgeAxis: shape?.axis, bridgeHalfWidth: shape?.halfWidth, bridgeHalfLength: shape?.halfLength };
-    }
-    if (this.mode.kind === 'mortarPit') {
-      const check = sim.validatePlacement('mortarPit', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'mortarPit', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'mine') {
-      const check = sim.validatePlacement('mine', pos, undefined, this.mode.mineKind);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'mine', mineKind: this.mode.mineKind, pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
+      if (kind === 'bridge') {
+        const shape = sim.bridgeShapeAt(pos);
+        return { kind, pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos,
+          engineerRange: CONFIG.construction.engineerRange, bridgeAxis: shape?.axis, bridgeHalfWidth: shape?.halfWidth, bridgeHalfLength: shape?.halfLength };
+      }
+      return { kind, ...(kind === 'mine' ? { mineKind } : {}), pos, valid: check.ok, reason: check.reason,
+        engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
     }
     if (this.mode.kind === 'artillery') {
       const check = sim.validatePlacement('artillery', pos);

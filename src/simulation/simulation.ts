@@ -4,7 +4,7 @@ import { flankMember, forecastPlan, planEntry, planQueue, planSpacing, squadMate
 import { pointSegmentDistance } from './combat';
 import { steady, updatePsychology } from './psychology';
 import { FieldOrders, layout, type Formation } from './tactics';
-import { sapperMission, resetSapperMission, assignSapperMission, plantSapperCharge, supportDispatch, supportRequest, assignSupport, clearSupport, buildingOrderPhase, transportPhase, finishTransportUnload, smokeAssaultPhase, deploySmokeAssault } from './workflow-states';
+import { sapperMission, resetSapperMission, assignSapperMission, plantSapperCharge, supportDispatch, assignSupport, clearSupport, buildingOrderPhase, transportPhase, finishTransportUnload, smokeAssaultPhase, deploySmokeAssault } from './workflow-states';
 import { inRubble, weatherGroundEffects } from './environment';
 import { roleAbility, updateRoleAbilities } from './role-abilities';
 import { applyComfort, canRequestComfort, comfortItemFor, needsComfort, needsPoncho } from './comfort';
@@ -926,6 +926,7 @@ export class Simulation {
     const bridge = unitBridge(this.state.terrain, unit);
     const groundZones = bridge && unit.bridgePosition?.level === 'under'
       ? { ...this.zones, bridges: [] } : this.zones;
+    const vehicle = isVehicle(this.content, unit);
     let effects = terrainEffectsAt(groundZones, this.state.seed, unit.pos);
     // Terrain resolution gives water and bridges priority over ordinary roads.
     if (unit.role === 'gun_truck' && effects === CONFIG.terrain.effects.road) {
@@ -937,8 +938,8 @@ export class Simulation {
     if (unit.role === 'troop_transport' && effects === CONFIG.terrain.effects.road) {
       effects = { ...effects, speedMult: CONFIG.troopTransport.roadSpeedMult };
     }
-    effects = weatherGroundEffects(effects, this.state.weather, isVehicle(this.content, unit), inRubble(this.state.buildings, unit.pos, this.state.terrain.cell));
-    if (!isVehicle(this.content, unit) && !bridge && this.state.barbedWire.some((wire) => wireContains(wire, unit.pos))) {
+    effects = weatherGroundEffects(effects, this.state.weather, vehicle, inRubble(this.state.buildings, unit.pos, this.state.terrain.cell));
+    if (!vehicle && !bridge && this.state.barbedWire.some((wire) => wireContains(wire, unit.pos))) {
       effects = { ...effects, speedMult: effects.speedMult * CONFIG.barbedWire.speedMult };
     }
     return this.isInFoliage(unit.pos)
@@ -1347,12 +1348,13 @@ export class Simulation {
     if (this.isCrossing || (!s.endless && s.scheduler.waveIndex + 1 < tuning.startWave)) return;
     const assigned = new Set(plans.flatMap((plan) => plan.unitIds));
     const infantry = s.units.filter((unit) => this.smokeAssaultEligible(unit));
+    let friendlies: Unit[] | null = null;
     for (const leader of infantry) {
       if (leader.role !== 'assault' || (leader.smokeGrenades ?? 0) <= 0 || assigned.has(leader.id)) continue;
       const squad = infantry.filter((unit) => !assigned.has(unit.id) && dist(unit.pos, leader.pos) <= tuning.squadRadius);
       if (squad.length < tuning.minSquadSize) continue;
       const sightWeapon = this.content.weapons.enemy_rifle!;
-      const target = this.livingFriendlies().filter((unit) => unit.pos.y > leader.pos.y
+      const target = (friendlies ??= this.livingFriendlies()).filter((unit) => unit.pos.y > leader.pos.y
         && dist(unit.pos, leader.pos) >= tuning.minTargetRange && dist(unit.pos, leader.pos) <= tuning.maxTargetRange
         && (unit.specialization !== 'camouflage' || dist(unit.pos, leader.pos) <= sightWeapon.range * CONFIG.specialization.camouflageRangeMult
           || nightContactFor(s, leader, unit) !== undefined)
@@ -2064,8 +2066,9 @@ export class Simulation {
   }
 
   private dispatchSupplies(officers: Unit[], queue: number[]): void {
+    const assigned = new Set(officers.map((u) => u.supplyTargetId));
     for (const id of queue) {
-      if (supportRequest(id, officers.map((u) => u.supplyTargetId)).phase === 'assigned') continue;
+      if (assigned.has(id)) continue;
       const recipient = this.findUnit(id)!;
       // Routing replaces the officer's path, so wait for existing orders to finish.
       const available = officers.filter((u) => u.id !== id && !u.pinned && u.supplyTargetId === undefined
@@ -2075,6 +2078,7 @@ export class Simulation {
       const dispatched = available.find((u) => this.routeSupport(u, recipient, this.supplyRange(recipient)));
       if (!dispatched) break;
       assignSupport(dispatched, 'supply', id);
+      assigned.add(id);
     }
   }
 
@@ -2155,8 +2159,9 @@ export class Simulation {
     }
     if (this.orders.autonomy.urgentFirst) this.state.medicalQueue.sort((a,b) =>
       this.findUnit(a)!.health - this.findUnit(b)!.health);
+    const assigned = new Set(medics.map((u) => u.medicalTargetId));
     for (const id of this.state.medicalQueue) {
-      if (supportRequest(id, medics.map((u) => u.medicalTargetId)).phase === 'assigned') continue;
+      if (assigned.has(id)) continue;
       const patient = this.findUnit(id)!;
       const available = medics.filter((u) => u.id !== id && !u.pinned && u.medicalTargetId === undefined)
         .sort((a, b) => dist(a.pos, patient.pos) - dist(b.pos, patient.pos) || a.id - b.id);
@@ -2164,6 +2169,7 @@ export class Simulation {
       // Keep the oldest waiting call first even if a path is temporarily blocked.
       if (!dispatched) break;
       assignSupport(dispatched, 'medical', id);
+      assigned.add(id);
     }
   }
 
@@ -4945,8 +4951,8 @@ export class Simulation {
     for (const unit of s.units) {
       if (unit.team !== 'enemy' || unit.dead || unit.health <= 0 || !isVehicle(this.content, unit)) continue;
       const radius = unitRadius(this.content, unit);
-      for (const bag of [...s.sandbags]) if (dist(unit.pos, bag.pos) <= radius + 8) this.damageFortification('sandbag', bag.id, crush);
-      for (const trench of [...s.trenches]) {
+      for (const bag of s.sandbags) if (dist(unit.pos, bag.pos) <= radius + 8) this.damageFortification('sandbag', bag.id, crush);
+      for (const trench of s.trenches) {
         const dx = Math.max(0, Math.abs(unit.pos.x - trench.pos.x) - CONFIG.trench.halfLength);
         const dy = Math.max(0, Math.abs(unit.pos.y - trench.pos.y) - CONFIG.trench.coverDepth);
         if (Math.hypot(dx, dy) <= radius) this.damageFortification('trench', trench.id, crush);
@@ -5006,9 +5012,10 @@ export class Simulation {
 
   private updateUnits(): void {
     const s = this.state;
+    let friendlies: Unit[] | null = null;
     for (const target of s.units) {
       if (!['infiltrator', 'sharpshooter'].includes(target.role) || target.health <= 0) continue;
-      if ((target.revealedUntil ?? 0) > s.ticks || this.scoutObserves(target) || this.livingFriendlies().some((observer) =>
+      if ((target.revealedUntil ?? 0) > s.ticks || this.scoutObserves(target) || (friendlies ??= this.livingFriendlies()).some((observer) =>
         targetIsValid(this.content, s.terrain, s.sandbags, observer, target,
           this.weaponOf(observer) ?? this.content.weapons.rifle!, CONFIG, s.trenches, s.smokes,
           (candidate) => this.visibilityMultiplierFor(observer, candidate)))) target.detectedUntil = s.ticks + sec(1);
@@ -5331,15 +5338,20 @@ export class Simulation {
     const d = dist(unit.pos, wp);
     // Navigation checks the full route. Posture and movement speed depend on
     // this step, not a steep face still several metres ahead at the waypoint.
-    const stride = d > 0 ? Math.min(1, this.speedOf(unit) / CONFIG.tickRate / d) : 1;
+    let speed: number | undefined;
+    const stride = d > 0 ? Math.min(1, (speed = this.speedOf(unit)) / CONFIG.tickRate / d) : 1;
     const next = { x: unit.pos.x + (wp.x - unit.pos.x) * stride, y: unit.pos.y + (wp.y - unit.pos.y) * stride };
     const bridgeStep = bridgeTraversal(terrain, unit.pos, next, unit.bridgePosition, vehicle ? 'vehicle' : 'infantry');
     if (!bridgeStep.allowed) { unit.path = []; unit.running = false; return false; }
     const traversal = elevationTraversal(terrain, unit.pos, next, vehicle ? 'vehicle' : 'infantry');
     if (!traversal.allowed) { unit.path = []; unit.running = false; return false; }
+    const crawlingBefore = unit.terrainCrawling;
+    const runningBefore = unit.running;
     unit.terrainCrawling ||= bridgeStep.position?.level !== 'deck' && traversal.requiresCrawl;
     if (unit.terrainCrawling) unit.running = false;
-    const speedPerTick = this.speedOf(unit) / CONFIG.tickRate * traversal.speedMult;
+    const finalSpeed = speed === undefined || unit.terrainCrawling !== crawlingBefore || unit.running !== runningBefore
+      ? this.speedOf(unit) : speed;
+    const speedPerTick = finalSpeed / CONFIG.tickRate * traversal.speedMult;
     const destination = d <= speedPerTick ? { x: wp.x, y: wp.y }
       : { x: unit.pos.x + ((wp.x - unit.pos.x) / d) * speedPerTick, y: unit.pos.y + ((wp.y - unit.pos.y) / d) * speedPerTick };
     const finalBridge = bridgeTraversal(terrain, unit.pos, destination, unit.bridgePosition, vehicle ? 'vehicle' : 'infantry');

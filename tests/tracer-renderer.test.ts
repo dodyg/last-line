@@ -166,6 +166,36 @@ describe('battlefield detail', () => {
     } finally { renderer.destroy(); }
   });
 
+  it('updates pinned and headlight state without rebuilding the unit model', () => {
+    const sim = new Simulation(99);
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      const frame = () => renderer.frame(sim.state, 1, null, [], 0);
+      const rifleman = sim.state.units.find((unit) => unit.role === 'rifleman')!;
+      frame();
+      const views = (renderer as unknown as { unitViews: Map<number, THREE.Group> }).unitViews;
+      const root = views.get(rifleman.id)!;
+      const marker = root.children.find((child) => child.userData.pinnedMarker)!;
+      expect(marker.visible).toBe(false);
+      rifleman.pinned = true;
+      frame();
+      expect(views.get(rifleman.id)).toBe(root);
+      expect(marker.visible).toBe(true);
+
+      const jeep = sim.spawnFriendly('jeep_transport', { x: 480, y: 600 });
+      jeep.headlightsOn = true;
+      frame();
+      const jeepRoot = views.get(jeep.id)!;
+      const lamps = jeepRoot.userData.headlightLamps as THREE.Mesh[];
+      const litMaterial = lamps[0]!.material;
+      jeep.headlightsOn = false;
+      frame();
+      expect(views.get(jeep.id)).toBe(jeepRoot);
+      expect(lamps[0]!.material).not.toBe(litMaterial);
+      expect((lamps[0]!.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(0);
+    } finally { renderer.destroy(); }
+  });
+
   it('keeps the helmet over the prone head and clears the model when zooming', () => {
     const canvas = document.createElement('canvas'), host = document.createElement('div');
     host.append(canvas);

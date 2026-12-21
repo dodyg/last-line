@@ -67,6 +67,7 @@ export class AudioSys {
   private medicCallGeneration = 0;
   private medicCallNextStart = 0;
   private medicCallSources = new Set<AudioBufferSourceNode>();
+  private noiseBuffers: { white: AudioBuffer; lowpass: AudioBuffer } | null = null;
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -426,6 +427,7 @@ export class AudioSys {
       panner.pan.value = team === 'friendly' ? -0.18 : 0.18;
       source.connect(filter).connect(gain).connect(panner).connect(master);
       source.addEventListener('ended', () => {
+        source.disconnect(); filter.disconnect(); gain.disconnect(); panner.disconnect();
         if (this.currentRecordedSource === source) this.currentRecordedSource = null;
       }, { once: true });
       this.currentRecordedSource = source;
@@ -510,13 +512,8 @@ export class AudioSys {
     if (ctx === null || master === null || this.prefs.muted || this.effectiveVolume() <= 0) return;
     this.endRadioStatic();
     try {
-      const frameCount = Math.floor(ctx.sampleRate * 0.3);
-      const buffer = ctx.createBuffer(1, frameCount, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < frameCount; i++) data[i] = (Math.random() * 2 - 1) * (remoteChannel ? 0.58 : 0.45);
-
       const source = ctx.createBufferSource();
-      source.buffer = buffer;
+      source.buffer = this.noiseBuffer(false);
       source.loop = true;
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
@@ -525,7 +522,7 @@ export class AudioSys {
       const level = ctx.createGain();
       const now = ctx.currentTime;
       level.gain.setValueAtTime(0.0001, now);
-      level.gain.exponentialRampToValueAtTime(remoteChannel ? 0.027 : 0.012, now + 0.05);
+      level.gain.exponentialRampToValueAtTime((remoteChannel ? 0.027 : 0.012) * (remoteChannel ? 0.58 : 0.45), now + 0.05);
       const flutter = ctx.createOscillator();
       flutter.type = 'sine';
       flutter.frequency.value = 7.2 + Math.random() * 2.2;
@@ -536,7 +533,11 @@ export class AudioSys {
 
       flutter.connect(flutterAmount).connect(level.gain);
       source.connect(filter).connect(level).connect(panner).connect(master);
-      source.start(now);
+      source.onended = () => {
+        source.disconnect(); filter.disconnect(); level.disconnect(); panner.disconnect();
+        flutter.disconnect(); flutterAmount.disconnect();
+      };
+      source.start(now, Math.random());
       flutter.start(now);
       this.stopRadioBed = () => {
         const stopAt = ctx.currentTime + 0.2;
@@ -673,30 +674,47 @@ export class AudioSys {
     }
   }
 
+  /** One second of reusable white and low-passed noise per audio context. */
+  private noiseBuffer(lowpass: boolean): AudioBuffer {
+    const ctx = this.ctx!;
+    if (this.noiseBuffers === null) {
+      const frames = Math.max(1, Math.floor(ctx.sampleRate));
+      const white = ctx.createBuffer(1, frames, ctx.sampleRate);
+      const dark = ctx.createBuffer(1, frames, ctx.sampleRate);
+      const whiteData = white.getChannelData(0);
+      const darkData = dark.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < frames; i++) {
+        const sample = Math.random() * 2 - 1;
+        whiteData[i] = sample;
+        last = last * 0.82 + sample * 0.18;
+        darkData[i] = last;
+      }
+      this.noiseBuffers = { white, lowpass: dark };
+    }
+    return lowpass ? this.noiseBuffers.lowpass : this.noiseBuffers.white;
+  }
+
   private noise(duration: number, gain: number, filterFreq: number, pan: number, lowpass = false, delay = 0, bus = this.effectsBus): void {
     const ctx = this.ctx;
     const master = bus;
     if (ctx === null || master === null) return;
-    const frames = Math.floor(ctx.sampleRate * duration);
-    const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < frames; i++) {
-      const white = Math.random() * 2 - 1;
-      last = lowpass ? last * 0.82 + white * 0.18 : white;
-      data[i] = last * (1 - i / frames);
-    }
     const src = ctx.createBufferSource();
+    const buffer = this.noiseBuffer(lowpass);
     src.buffer = buffer;
     const filter = ctx.createBiquadFilter();
     filter.type = lowpass ? 'lowpass' : 'highpass';
     filter.frequency.value = filterFreq;
     const g = ctx.createGain();
-    g.gain.value = gain;
+    const start = ctx.currentTime + delay;
+    g.gain.setValueAtTime(gain, start);
+    g.gain.linearRampToValueAtTime(0, start + duration);
     const panner = ctx.createStereoPanner();
     panner.pan.value = Math.max(-1, Math.min(1, pan));
+    src.onended = () => { src.disconnect(); filter.disconnect(); g.disconnect(); panner.disconnect(); };
     src.connect(filter).connect(g).connect(panner).connect(master);
-    src.start(ctx.currentTime + delay);
+    const offset = Math.random() * Math.max(0, buffer.duration - duration);
+    src.start(start, offset, duration);
   }
 
   /** Layered, slightly varied field report: muzzle crack, body and a soft reflection. */
@@ -729,6 +747,7 @@ export class AudioSys {
     envelope.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.09);
     const panner = ctx.createStereoPanner();
     panner.pan.value = pan;
+    osc.onended = () => { osc.disconnect(); envelope.disconnect(); panner.disconnect(); };
     osc.connect(envelope).connect(panner).connect(master);
     osc.start(t0);
     osc.stop(t0 + 0.1);
@@ -746,6 +765,7 @@ export class AudioSys {
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(gain, t0 + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    osc.onended = () => { osc.disconnect(); g.disconnect(); };
     osc.connect(g).connect(master);
     osc.start(t0);
     osc.stop(t0 + duration + 0.05);
@@ -762,6 +782,7 @@ export class AudioSys {
     const g = ctx.createGain();
     g.gain.setValueAtTime(gain, ctx.currentTime);
     g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.4);
+    osc.onended = () => { osc.disconnect(); g.disconnect(); };
     osc.connect(g).connect(master);
     osc.start();
     osc.stop(ctx.currentTime + 0.45);
@@ -823,12 +844,9 @@ export class AudioSys {
 
     // Filtered broadband air gives the engine a passing rush without the sharp,
     // static-like edge of the old sawtooth layer.
-    const frames = Math.max(1, Math.floor(ctx.sampleRate * (end - start)));
-    const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
-    const samples = buffer.getChannelData(0);
-    for (let i = 0; i < frames; i++) samples[i] = Math.random() * 2 - 1;
     const air = ctx.createBufferSource();
-    air.buffer = buffer;
+    air.buffer = this.noiseBuffer(false);
+    air.loop = true;
     const airFilter = ctx.createBiquadFilter();
     airFilter.type = 'bandpass';
     airFilter.Q.value = 0.42;
@@ -846,11 +864,15 @@ export class AudioSys {
     propeller.connect(propellerGain).connect(engineFilter);
     engineFilter.connect(engineEnvelope).connect(panner).connect(master);
     air.connect(airFilter).connect(airEnvelope).connect(panner);
+    engine.onended = () => {
+      for (const node of [engine, engineHarmonic, propeller, bladePulse, air, engineFilter, engineEnvelope,
+        harmonicGain, propellerGain, pulseDepth, airFilter, airEnvelope, panner]) node.disconnect();
+    };
     engine.start(start);
     engineHarmonic.start(start);
     propeller.start(start);
     bladePulse.start(start);
-    air.start(start);
+    air.start(start, Math.random());
     engine.stop(end + 0.05);
     engineHarmonic.stop(end + 0.05);
     propeller.stop(end + 0.05);
