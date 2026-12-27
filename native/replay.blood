@@ -78,7 +78,7 @@ priv fn check_trace(initial: StartState, trace: str, count: u64) -> str fails { 
                 else { return "tick $tick unsupported enemy" }
             }
             if event.type == "waveCleared" {
-                if clear_wave(mut d, losses, false) != event.reward { return "tick $tick wave reward" }
+                if clear_wave(mut d, losses, d.cleared + 2 == 15) != event.reward { return "tick $tick wave reward" }
                 losses = 0
             }
             if event.type == "wavePhase" && event.phase == "prep" && event.prepTicksLeft != d.prep_ticks {
