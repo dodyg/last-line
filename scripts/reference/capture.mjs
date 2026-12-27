@@ -86,10 +86,11 @@ try {
     const wave12Positions = [];
     const wave13Positions = [];
     const wave14Positions = [];
+    const wave15Positions = [];
     let wave12BoostTick = 0;
     const wave2Ticks = [1942,2000,2100,2200,2300,2400,2500,2600,2700,2800,2900,3000,3050,3100,3150,3200,3300,3400,3500,4000,4500,5000,6000,7000,8000,9000,9213];
     const lines = [];
-    const stopWave = id === 'first-sector-wave2' ? 2 : id === 'first-sector-wave3' ? 3 : id === 'first-sector-wave4' ? 4 : id === 'first-sector-wave5' ? 5 : id === 'first-sector-wave6' ? 6 : id === 'first-sector-wave7' ? 7 : id === 'first-sector-wave8' ? 8 : id === 'first-sector-wave9' ? 9 : id === 'first-sector-wave10' ? 10 : id === 'first-sector-wave11' ? 11 : id === 'first-sector-wave12' ? 12 : id === 'first-sector-wave13' ? 13 : id === 'first-sector-wave14' ? 14 : 1;
+    const stopWave = id === 'first-sector-wave2' ? 2 : id === 'first-sector-wave3' ? 3 : id === 'first-sector-wave4' ? 4 : id === 'first-sector-wave5' ? 5 : id === 'first-sector-wave6' ? 6 : id === 'first-sector-wave7' ? 7 : id === 'first-sector-wave8' ? 8 : id === 'first-sector-wave9' ? 9 : id === 'first-sector-wave10' ? 10 : id === 'first-sector-wave11' ? 11 : id === 'first-sector-wave12' ? 12 : id === 'first-sector-wave13' ? 13 : id === 'first-sector-wave14' ? 14 : id === 'first-sector-wave15' ? 15 : 1;
     let calledSecond = false;
     let calledThird = false;
     let calledFourth = false;
@@ -103,6 +104,7 @@ try {
     let calledTwelfth = false;
     let calledThirteenth = false;
     let calledFourteenth = false;
+    let calledFifteenth = false;
     const phase = () => s.phase + '/' + s.scheduler.phase;
     for (let tick = 1; tick <= limit; tick++) {
       const before = phase();
@@ -116,72 +118,76 @@ try {
         const unit = s.units.find(u => u.team === 'friendly');
         const pos = { x: unit.pos.x, y: unit.pos.y - 24 };
         const moved = issue({ type: 'move', unitId: unit.id, pos });
-        if (id === 'first-sector' || id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') {
+        if (id === 'first-sector' || id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') {
           assert(moved);
           assert(issue({ type: 'recruit', role: 'rifleman', pos: { x: 340, y: 610 } }));
         }
         if (mode === 'campaign') assert(issue({ type: 'callWave' }));
       }
-      if ((id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledSecond && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 1) {
+      if ((id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledSecond && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 1) {
         assert(issue({ type: 'callWave' }));
         calledSecond = true;
       }
-      if ((id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledThird && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 2) {
+      if ((id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledThird && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 2) {
         assert(issue({ type: 'callWave' }));
         calledThird = true;
       }
-      if ((id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledFourth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 3) {
+      if ((id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledFourth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 3) {
         assert(issue({ type: 'callWave' }));
         calledFourth = true;
       }
-      if ((id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledFifth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 4) {
-        if (id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') api.setIntegrity(100);
+      if ((id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledFifth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 4) {
+        if (id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') api.setIntegrity(100);
         assert(issue({ type: 'callWave' }));
         calledFifth = true;
       }
-      if ((id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledSixth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 5) {
+      if ((id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledSixth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 5) {
         assert(issue({ type: 'callWave' }));
         calledSixth = true;
       }
-      if ((id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledSeventh && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 6) {
+      if ((id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledSeventh && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 6) {
         assert(issue({ type: 'callWave' }));
         calledSeventh = true;
       }
-      if ((id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledEighth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 7) {
+      if ((id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledEighth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 7) {
         assert(issue({ type: 'callWave' }));
         calledEighth = true;
       }
-      if ((id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledNinth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 8) {
+      if ((id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledNinth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 8) {
         assert(issue({ type: 'callWave' }));
         calledNinth = true;
       }
-      if ((id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledTenth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 9) {
+      if ((id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledTenth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 9) {
         assert(issue({ type: 'callWave' }));
         calledTenth = true;
       }
-      if ((id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledEleventh && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 10) {
+      if ((id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledEleventh && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 10) {
         assert(issue({ type: 'callWave' }));
         calledEleventh = true;
       }
-      if ((id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledTwelfth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 11) {
+      if ((id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledTwelfth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 11) {
         api.setIntegrity(100);
         wave12BoostTick = tick;
         assert(issue({ type: 'callWave' }));
         calledTwelfth = true;
       }
-      if ((id === 'first-sector-wave13' || id === 'first-sector-wave14') && !calledThirteenth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 12) {
+      if ((id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledThirteenth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 12) {
         assert(issue({ type: 'callWave' }));
         calledThirteenth = true;
       }
-      if (id === 'first-sector-wave14' && !calledFourteenth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 13) {
+      if ((id === 'first-sector-wave14' || id === 'first-sector-wave15') && !calledFourteenth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 13) {
         assert(issue({ type: 'callWave' }));
         calledFourteenth = true;
+      }
+      if (id === 'first-sector-wave15' && !calledFifteenth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 14) {
+        assert(issue({ type: 'callWave' }));
+        calledFifteenth = true;
       }
       events = [];
       api.step(1);
       assert.equal(s.ticks, tick);
-      if ((id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && tick === 15582) events.push({ type: 'fixtureIntegrity', value: 100 });
-      if ((id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14') && tick === wave12BoostTick) events.push({ type: 'fixtureIntegrity', value: 100 });
+      if ((id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8' || id === 'first-sector-wave9' || id === 'first-sector-wave10' || id === 'first-sector-wave11' || id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && tick === 15582) events.push({ type: 'fixtureIntegrity', value: 100 });
+      if ((id === 'first-sector-wave12' || id === 'first-sector-wave13' || id === 'first-sector-wave14' || id === 'first-sector-wave15') && tick === wave12BoostTick) events.push({ type: 'fixtureIntegrity', value: 100 });
       if (id === "first-sector" && [400, 600, 800, 1000, 1030, 1056, 1105].includes(tick)) {
         for (const u of s.units.filter(u => u.team === "enemy")) {
           approach.push({tick, id: u.id, x: u.pos.x, y: u.pos.y});
@@ -191,6 +197,7 @@ try {
         for (const u of s.units) wave2Positions.push({tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y});
       }
       const end = tick === limit || s.phase !== 'running' ||
+        (mode === 'campaign' && before !== phase() && s.scheduler.phase === 'advance') ||
         (mode === 'campaign' && before !== phase() && s.scheduler.phase === 'prep' && s.scheduler.waveIndex >= stopWave);
       if (id === 'first-sector-wave3' && tick > 9213 && (tick % 100 === 0 || end)) {
         for (const u of s.units) wave3Positions.push({ tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y });
@@ -228,6 +235,9 @@ try {
       if (id === 'first-sector-wave14' && s.scheduler.waveIndex >= 13 && (tick % 100 === 0 || end)) {
         for (const u of s.units) wave14Positions.push({ tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y });
       }
+      if (id === 'first-sector-wave15' && s.scheduler.waveIndex >= 14 && (tick % 100 === 0 || end)) {
+        for (const u of s.units) wave15Positions.push({ tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y });
+      }
       lines.push(JSON.stringify({
         tick, commands, events, rng: s.rng.s, battery: s.enemyArtilleryRng.s,
         phase: phase(), wave: s.scheduler.waveIndex, points: s.points,
@@ -250,6 +260,8 @@ try {
     if (id === 'first-sector-wave12') assert.equal(s.scheduler.waveIndex, 12);
     if (id === 'first-sector-wave13') assert.equal(s.scheduler.waveIndex, 13);
     if (id === 'first-sector-wave14') assert.equal(s.scheduler.waveIndex, 14);
+    if (id === 'first-sector-wave15') assert.equal(s.scheduler.waveIndex, 14);
+    if (id === 'first-sector-wave15') assert.equal(s.scheduler.phase, 'advance');
     if (id === 'breach') assert.equal(s.phase, 'defeat');
     if (approach.length) emit('first-sector.approach.json', approach);
     if (wave2Positions.length) emit('first-sector-wave2.approach.json', wave2Positions);
@@ -265,6 +277,7 @@ try {
     if (wave12Positions.length) emit('first-sector-wave12.approach.json', wave12Positions);
     if (wave13Positions.length) emit('first-sector-wave13.approach.json', wave13Positions);
     if (wave14Positions.length) emit('first-sector-wave14.approach.json', wave14Positions);
+    if (wave15Positions.length) emit('first-sector-wave15.approach.json', wave15Positions);
     emit(id + '.jsonl', lines.join('\n') + '\n');
     emit(id + '.saves.json', snapshots);
     return { id, seed, country, mode, size, ticks: s.ticks, outcome: phase() };
@@ -285,6 +298,7 @@ try {
     capture('first-sector-wave12', 11, 'france', 'campaign', 'small', 120000),
     capture('first-sector-wave13', 11, 'france', 'campaign', 'small', 150000),
     capture('first-sector-wave14', 11, 'france', 'campaign', 'small', 180000),
+    capture('first-sector-wave15', 11, 'france', 'campaign', 'small', 200000),
     capture('breach', 11, 'france', 'campaign', 'small', 5),
   ];
   for (const file of readdirSync('tests/balance-seeds').sort()) {

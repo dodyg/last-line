@@ -135,7 +135,7 @@ priv fn approach(grid: Grid, entry: Point, attackers: Vec<Soldier>, style: u64, 
             }
         }
     }
-    let grouped = plan == 2
+    let grouped = plan == 2 || plan == 6
     for i in 0..19 {
         let x = 36.0 + i.to_f64() * 48.0
         let .Some(goal) = snap(grid, Point { x, y: 672.0 }, 5) else { continue }

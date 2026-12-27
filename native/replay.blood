@@ -78,7 +78,9 @@ priv fn check_trace(initial: StartState, trace: str, count: u64) -> str fails { 
                 else { return "tick $tick unsupported enemy" }
             }
             if event.type == "waveCleared" {
+                let final_wave = d.cleared + 1 == 15
                 if clear_wave(mut d, losses, d.cleared + 2 == 15) != event.reward { return "tick $tick wave reward" }
+                if final_wave { d.score += d.integrity * 20 }
                 losses = 0
             }
             if event.type == "wavePhase" && event.phase == "prep" && event.prepTicksLeft != d.prep_ticks {
@@ -88,7 +90,7 @@ priv fn check_trace(initial: StartState, trace: str, count: u64) -> str fails { 
         if row.points != d.points { return "tick $tick points expected ${row.points} got ${d.points}" }
         if row.integrity != d.integrity { return "tick $tick integrity" }
         if row.score != d.score { return "tick $tick score expected ${row.score} got ${d.score}" }
-        if row.wave != d.cleared { return "tick $tick wave" }
+        if row.wave != d.cleared && !(row.phase.ends_with("/advance") && row.wave + 1 == d.cleared) { return "tick $tick wave" }
         if row.phase.starts_with("defeat/") != (d.integrity == 0) { return "tick $tick defeat" }
     }
     if tick != count { return "expected $count ticks, got $tick" }
