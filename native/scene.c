@@ -198,6 +198,14 @@ static bool upload_parts(SDL_GPUCommandBuffer *cmd, const float *data, Uint32 si
     return true;
 }
 
+static float focus[4];
+void ll_focus(float x, float y, float z) {
+    focus[0]=x;
+    focus[1]=y;
+    focus[2]=z;
+    focus[3]=1;
+}
+
 bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt, const float *data, size_t length, const float *sky, size_t opaque) {
     if (opaque > length || opaque % PART_FLOATS) return false;
     if (length % PART_FLOATS || length > SDL_MAX_UINT32 / sizeof(float)) return false;
@@ -221,7 +229,11 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt
         if (camera) {
             view[2] = zoom;
             SDL_BindGPUFragmentSamplers(pass, 0, &shadows, 1);
-            SDL_PushGPUFragmentUniformData(cmd, 0, sky, 8 * sizeof(float));
+            float light[12];
+            SDL_memcpy(light,sky,8*sizeof(float));
+            SDL_memcpy(light+8,focus,sizeof focus);
+            focus[3]=0;
+            SDL_PushGPUFragmentUniformData(cmd, 0, light, sizeof light);
         }
         SDL_PushGPUVertexUniformData(cmd, 0, view, sizeof view);
         SDL_GPUBufferBinding binding = { .buffer = vertices };

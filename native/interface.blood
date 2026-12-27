@@ -1,0 +1,122 @@
+namespace lastline
+
+// Positive keys share the keyboard command path. Negative labels are gold headings.
+priv fn card(y: i32, h: i32, title: str) needs { Desktop } {
+    Desktop.panel(132, y, 696, h, 0x14241f)
+    Desktop.panel(132, y, 696, 4, 0xe1b56b)
+    Desktop.label(156, y + 20, 648, 36, -1, title)
+}
+
+priv fn draw_menu(country: u8, mode: u8) needs { Desktop } {
+    Desktop.panel(0, 0, 960, 800, 0x20342d)
+    for i in 0..24 {
+        Desktop.panel(0, i.to_i32() * 34, 960, 1, 0x293e35)
+        Desktop.panel(i.to_i32() * 42, 0, 1, 800, 0x293e35)
+    }
+    card(104, 592, "L A S T   L I N E")
+    Desktop.label(164, 175, 632, 23, 0, "SELECT A THEATRE    /    ${country + 1} OF 11")
+    Desktop.label(176, 216, 74, 46, 91, "[")
+    Desktop.label(254, 207, 452, 58, 0, campaign_country_name(country))
+    Desktop.label(710, 216, 74, 46, 93, "]")
+    Desktop.label(154, 278, 652, 24, -1, campaign_story_title(country))
+    Desktop.label(154, 321, 652, 22, 0, campaign_country_description(country))
+    for i in 0..3 {
+        let x = 174 + i.to_i32() * 208
+        if mode.to_u64() == i { Desktop.panel(x - 3, 387, 202, 63, 0xe1b56b) }
+        let name = if i == 0 { "1   Campaign" } else if i == 1 { "2   Operation" } else { "3   Assault" }
+        Desktop.label(x, 390, 196, 57, 49 + i.to_i32(), name)
+    }
+    let objective = if mode == 0 { "Defend 100 sectors and lead your survivors north." }
+        else if mode == 1 { "Hold three objectives and extract your squad." }
+        else { "Clear three strongpoints and secure the ground." }
+    Desktop.label(156, 474, 648, 25, 0, objective)
+    Desktop.label(302, 545, 356, 51, 13, "Enter    /    Deploy")
+    Desktop.label(380, 621, 200, 30, 27, "Esc    Quit")
+}
+
+priv fn draw_panel(page: i32, sector: Sector, selected: [u64], prefs: Preferences) needs { Desktop } {
+    if page == 0 { return }
+    if page == 110 {
+        card(210, 260, "Start a new run?")
+        Desktop.label(158, 299, 644, 26, 0, "Your current save will be cleared.")
+        Desktop.label(202, 382, 260, 44, 13, "Enter   Clear save")
+        Desktop.label(498, 382, 260, 44, 27, "Esc   Keep playing")
+        return
+    }
+    let title = if page == 9 { "Squad roster" } else if page == 111 { "Display and camera" } else { "Field manual" }
+    let count = sector.initial.units.len()
+    let rows = std.num.min(14, (count + 1) / 2).to_i32()
+    let top = if page == 9 { 61 + (14 - rows) * 16 } else { 61 }
+    card(top, 722 - top * 2, title)
+    if page == 9 {
+        for i in 0..sector.initial.units.len() {
+            let u = sector.initial.units[i]
+            let x = 154 + (i % 2).to_i32() * 332
+            let y = top + 68 + (i / 2).to_i32() * 33
+            let state = if u.health <= 0.0 { "Lost" } else if u.pinned { "Pinned" } else if u.running { "Running" }
+                else if !u.route.is_empty() { "Moving" } else { "Ready" }
+            let mark = if selected_id(selected, u.id) { "*" } else { "" }
+            let hp = std.num.max(0.0, u.health).to_u64()
+            Desktop.label(x, y, 320, 30, 2000 + i.to_i32(), "$mark Rifleman ${u.id}    $hp HP    $state")
+        }
+    } else if page == 111 {
+        let weather = if prefs.weatherEffects { "On" } else { "Off" }
+        let fade = if prefs.fadeObstructions { "On" } else { "Off" }
+        let edge = if prefs.edgeScrolling { "On" } else { "Off" }
+        Desktop.label(232, 159, 496, 46, 119, "W    Weather motion    $weather")
+        Desktop.label(232, 223, 496, 46, 97, "A    Fade obstructions    $fade")
+        Desktop.label(232, 287, 496, 46, 103, "G    Edge scrolling    $edge")
+        Desktop.label(232, 351, 496, 46, 115, "S    Pan speed    ${(prefs.panSpeed * 100.0).to_u64()}%")
+        Desktop.label(232, 415, 496, 46, 122, "Z    Zoom sensitivity    ${(prefs.zoomSensitivity * 100.0).to_u64()}%")
+    } else {
+        let lines: Vec<str> = [
+            "Click to select   /   Shift-click to add   /   Tab for roster",
+            "Right-click to move   /   Double right-click to run",
+            "Shift-right-click queues a waypoint   /   T toggles range",
+            "P stages or commits orders   /   Esc discards staged orders",
+            "R recruits at the pointer below the gold line   /   C calls a wave",
+            "Arrows or Ctrl-drag to pan   /   Wheel or +/- to zoom",
+            "X focuses selection   /   0 resets camera   /   V switches view",
+            "Space pauses   /   F changes speed   /   O opens settings",
+            "F5 saves   /   F9 loads   /   N starts over   /   Esc exits"
+        ]
+        for i in 0..lines.len() { Desktop.label(154, 150 + i.to_i32() * 46, 652, 27, 0, lines[i]) }
+    }
+    Desktop.label(361, 661 - top, 238, 40, 27, "Esc    Back")
+}
+
+priv fn command_strip(map_number: u64, d: Defense, sector: Sector, mode: str, progress: str,
+    squad: u64, phase: str, speed: str, active: bool, prompt: str, note: str) needs { Desktop } {
+    Desktop.panel(0, 720, 960, 80, 0x14241f)
+    Desktop.panel(0, 720, 960, 2, 0xd4ad6d)
+    Desktop.label(6, 727, 214, 23, -1, "${campaign_country_name(d.campaign.country)}   $mode   $progress")
+    Desktop.label(224, 727, 229, 23, 0, "$phase    $speed")
+    Desktop.label(458, 727, 269, 23, 0, "${d.points} pts     Line ${d.integrity}     Score ${d.score}")
+    let wave = if active { d.cleared + 1 } else { d.cleared }
+    let counter = if d.campaign.endless { "Endless" } else { "Wave $wave/${wave_goal(d, sector)}" }
+    Desktop.label(734, 727, 218, 23, -1, "Map $map_number    $counter")
+    let cost = recruit_cost(4, sector.initial.units.len())
+    Desktop.label(6, 757, 113, 36, 9, "Squad $squad")
+    Desktop.label(124, 757, 164, 36, 1200, "Recruit  $cost pts")
+    Desktop.label(293, 757, 104, 36, 99, "C   Call")
+    Desktop.label(402, 757, 108, 36, 112, if speed == "PLANNING" { "Commit" } else { "P   Plan" })
+    Desktop.label(515, 757, 105, 36, 32, if speed == "PAUSED" { "Resume" } else { "Pause" })
+    Desktop.label(625, 757, 92, 36, 118, "View")
+    Desktop.label(722, 757, 113, 36, 111, "Settings")
+    Desktop.label(840, 757, 114, 36, 104, "H   Help")
+    if !prompt.is_empty() {
+        Desktop.panel(90, 8, 780, 34, 0x14241f)
+        Desktop.label(94, 13, 772, 24, -1, prompt)
+    }
+    if !note.is_empty() {
+        Desktop.panel(180, 678, 600, 32, 0x14241f)
+        Desktop.label(184, 682, 592, 23, 0, note)
+    }
+    if d.integrity == 0 || d.campaign.victory {
+        card(238, 224, phase)
+        Desktop.label(152, 313, 656, 29, 0, "Score  ${d.score}      Sectors cleared  ${d.campaign.maps_cleared}")
+        Desktop.label(210, 381, 258, 42, 110, "N    New run")
+        if d.campaign.victory { Desktop.label(492, 381, 258, 42, 101, "E    Endless") }
+        else { Desktop.label(492, 381, 258, 42, 27, "Esc    Exit") }
+    }
+}

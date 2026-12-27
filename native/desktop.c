@@ -28,9 +28,27 @@ static bool shift_click;
 static bool field_test;
 static bool gate_test;
 static TTF_Font *hud_font;
-static SDL_Texture *hud;
+typedef struct {
+    SDL_FRect bounds;
+    int key;
+    char text[512];
+    SDL_Texture *texture;
+} Label;
+static Label labels[96];
+static int label_count;
+static void clear_labels(void) {
+    for (int i=0; i<SDL_arraysize(labels); ++i) SDL_DestroyTexture(labels[i].texture);
+    memset(labels,0,sizeof labels);
+    label_count = 0;
+}
+
+static int button_at(float x, float y) {
+    SDL_FPoint point = {x,y};
+    for (int i=label_count-1; i>=0; --i)
+        if (labels[i].key > 0 && SDL_PointInRectFloat(&point,&labels[i].bounds)) return labels[i].key;
+    return 0;
+}
 static int frame;
-static SDL_Texture *help;
 static char hud_text[512];
 
 static int report(const char *stage) {
@@ -55,18 +73,13 @@ static bool make_title(void) {
     SDL_DestroyTexture(title);
     title = SDL_CreateTextureFromSurface(renderer, text);
     SDL_DestroySurface(text);
-    SDL_DestroyTexture(help);
-    SDL_Surface *hint = TTF_RenderText_Blended(hud_font,
-        "V view   W weather FX   Click select   Shift add   Right-click move   R recruit   C call   P plan   Space pause   F speed   N restart   F5 save   F9 load",0,
-        (SDL_Color){195,211,186,255});
-    if (!hint) return false;
-    help = SDL_CreateTextureFromSurface(renderer,hint);
-    SDL_DestroySurface(hint);
-    return title && help;
+    clear_labels();
+    return title != NULL;
 }
 
 int ll_open(void) {
     field_test = GetEnvironmentVariableA("LASTLINE_FIELD_TEST", NULL, 0) != 0;
+    if (field_test) frame = -2;
     gate_test = GetEnvironmentVariableA("LASTLINE_GATE_TEST", NULL, 0) != 0;
     smoke = GetEnvironmentVariableA("LASTLINE_SMOKE", NULL, 0) != 0;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) || !TTF_Init() || !MIX_Init())
@@ -119,7 +132,7 @@ int ll_frame(void) {
             return -1;
         }
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
-            action = (int)e.key.key;
+            action = e.key.key == SDLK_F5 ? 1001 : e.key.key == SDLK_F9 ? 1002 : (int)e.key.key;
             break;
         }
         if (e.type == SDL_EVENT_MOUSE_WHEEL) {
@@ -143,7 +156,11 @@ int ll_frame(void) {
             pointer_x = e.button.x;
             pointer_y = e.button.y;
             action = e.button.button == SDL_BUTTON_RIGHT ? 2 : 1;
-            if (!smoke) break;
+            if (!smoke) {
+                int key = button_at(pointer_x,pointer_y);
+                if (key) action = action == 1 ? key : -1;
+                break;
+            }
             if (!MIX_PlayAudio(mixer, clips[clicks % 2])) {
                 report("playback");
                 return -1;
@@ -158,6 +175,11 @@ int ll_frame(void) {
     if (field_test) {
 
         ++frame;
+        if (frame == -1) action = 0;
+        if (frame == 0) {
+            if (!strstr(hud_text,"SELECT A THEATRE")) return -1;
+            action = button_at(465,568);
+        }
         if (frame == 1) { action=1; pointer_x=330; pointer_y=600; }
         if (frame == 2) { action=2; pointer_x=330; pointer_y=576; }
         if (frame == 3) { action=114; pointer_x=340; pointer_y=610; }
@@ -191,13 +213,47 @@ int ll_frame(void) {
             action=118;
         }
         if (frame == 20) {
-            return gpu_drawn ? 0 : -1;
+            if (!gpu_drawn) return -1;
+            action = button_at(55,775);
         }
+        if (frame == 21) {
+            if (!strstr(hud_text,"Squad roster")) return -1;
+            action = 0;
+            for (int i=0; i<label_count; ++i) {
+                if (labels[i].key == 2000)
+                    action = button_at(labels[i].bounds.x+10,labels[i].bounds.y+10);
+            }
+        }
+        if (frame == 22) {
+            if (!strstr(hud_text,"Squad 1")) return -1;
+            action = button_at(776,775);
+        }
+        if (frame == 23) {
+            if (!strstr(hud_text,"Display and camera")) return -1;
+            action = button_at(440,245);
+        }
+        if (frame == 24) {
+            if (!strstr(hud_text,"obstructions    Off")) return -1;
+            action = 27;
+        }
+        if (frame == 25) action = button_at(897,775);
+        if (frame == 26) {
+            if (!strstr(hud_text,"Field manual")) return -1;
+            action = 27;
+        }
+        if (frame == 27) action = 110;
+        if (frame == 28) {
+            if (!strstr(hud_text,"Start a new run?")) return -1;
+            action = 27;
+        }
+        if (frame == 29) return gpu_drawn ? 0 : -1;
     }
     if (smoke && SDL_GetTicks()-start >= 1100) {
         printf("renderer=%s clicks=%d\n",SDL_GetRendererName(renderer),clicks);
         return clicks == 2 ? 0 : -1;
     }
+    label_count = 0;
+    hud_text[0] = 0;
     gpu_drawn = false;
     SDL_SetRenderDrawColor(renderer,31,43,39,255);
     SDL_RenderClear(renderer);
@@ -235,6 +291,9 @@ bool ll_capture_scene(int index) {
 }
 
 void ll_present(void) {
+    if (field_test && frame == -1) capture_frame("new-run.png");
+    if (field_test && frame == 20 && !capture_frame("roster.png")) gpu_drawn = false;
+    if (field_test && frame == 22 && !capture_frame("settings.png")) gpu_drawn = false;
     if (field_test && frame == 8) {
         printf("3D scene=%d\n", (int)gpu_drawn);
         if (!capture_frame("deployment.png")) gpu_drawn = false;
@@ -247,8 +306,7 @@ void ll_close(void) {
     if (mixer) MIX_DestroyMixer(mixer);
     MIX_Quit();
     SDL_DestroyTexture(title);
-    SDL_DestroyTexture(help);
-    SDL_DestroyTexture(hud);
+    clear_labels();
     if (hud_font) TTF_CloseFont(hud_font);
     scene_close();
     SDL_DestroyRenderer(renderer);
@@ -312,23 +370,43 @@ void ll_rect(float x, float y, float w, float h, unsigned rgb) {
     SDL_RenderFillRect(renderer,&r);
 }
 
-void ll_hud(const unsigned char *bytes, size_t len) {
-    if (len >= sizeof hud_text) return;
-    if (strlen(hud_text) != len || memcmp(bytes,hud_text,len)) {
-        SDL_Surface *s = TTF_RenderText_Blended(hud_font,(const char *)bytes,len,
-                                               (SDL_Color){246,231,193,255});
-        if (!s) return;
-        SDL_DestroyTexture(hud);
-        hud = SDL_CreateTextureFromSurface(renderer,s);
-        SDL_DestroySurface(s);
-        memcpy(hud_text,bytes,len);
-        hud_text[len]=0;
+void ll_panel(int x, int y, int w, int h, unsigned rgb) {
+    SDL_FRect r = {(float)x,(float)y,(float)w,(float)h};
+    SDL_SetRenderDrawColor(renderer,rgb >> 16,(rgb >> 8) & 255,rgb & 255,255);
+    SDL_RenderFillRect(renderer,&r);
+}
+
+// Retain one glyph texture per layout slot until its text changes.
+void ll_label(int x, int y, int w, int h, int key, const unsigned char *bytes, size_t len) {
+    if (!len || len >= sizeof labels[0].text || label_count >= SDL_arraysize(labels)) return;
+    Label *item = &labels[label_count++];
+    item->bounds = (SDL_FRect){(float)x,(float)y,(float)w,(float)h};
+    item->key = key;
+    SDL_FPoint mouse = {pointer_x,pointer_y};
+    bool hot = key > 0 && SDL_PointInRectFloat(&mouse,&item->bounds);
+    if (key > 0) {
+        ll_panel(x,y,w,h,hot ? 0xe7bc76 : 0x324840);
+        ll_panel(x,y+h-2,w,2,hot ? 0xffdf9c : 0x537062);
     }
-    if (!hud) return;
-    SDL_FRect r = {18,728, SDL_min(924.0f, 22.0f*hud->w/hud->h),22};
-    SDL_RenderTexture(renderer,hud,NULL,&r);
-    SDL_FRect controls = {18,760, SDL_min(924.0f, 17.0f*help->w/help->h),17};
-    SDL_RenderTexture(renderer,help,NULL,&controls);
+    if (!item->texture || strlen(item->text)!=len || memcmp(item->text,bytes,len)) {
+        SDL_Surface *surface = TTF_RenderText_Blended(hud_font,(const char *)bytes,len,
+            (SDL_Color){255,255,255,255});
+        if (!surface) return;
+        SDL_DestroyTexture(item->texture);
+        item->texture = SDL_CreateTextureFromSurface(renderer,surface);
+        SDL_DestroySurface(surface);
+        if (!item->texture) return;
+        memcpy(item->text,bytes,len);
+        item->text[len]=0;
+    }
+    if (field_test) SDL_strlcat(hud_text,item->text,sizeof hud_text);
+    SDL_Texture *tex = item->texture;
+    if (hot) SDL_SetTextureColorMod(tex,20,34,31);
+    else if (key < 0) SDL_SetTextureColorMod(tex,241,198,124);
+    else SDL_SetTextureColorMod(tex,235,240,221);
+    float scale = SDL_min((float)(w-10)/tex->w,(float)(key>0 ? h-9 : h)/tex->h);
+    SDL_FRect r = {x+(w-scale*tex->w)/2,y+(h-scale*tex->h)/2,scale*tex->w,scale*tex->h};
+    SDL_RenderTexture(renderer,tex,NULL,&r);
 }
 
 size_t ll_load_sector(int number, unsigned char *dest, size_t capacity) {

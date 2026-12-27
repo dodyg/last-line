@@ -1,7 +1,7 @@
 // Orthographic view. Compensate for foreshortening on the ground plane so
 // the same map coordinates, zoom and pan work in both tactical views.
 cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; };
-cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; };
+cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; };
 Texture2D<float> shadowMap : register(t0, space2);
 SamplerComparisonState shadowFilter : register(s0, space2);
 
@@ -25,12 +25,14 @@ struct Fragment {
     float4 clip : SV_Position;
     float3 world : TEXCOORD0;
     nointerpolation uint pigment : TEXCOORD1;
+    float mud : TEXCOORD2;
 };
 
 Fragment vertex(float4 data : TEXCOORD0) {
     Fragment f;
     f.world = data.xyz;
-    f.pigment = (uint)data.w;
+    f.pigment = (uint)abs(data.w);
+    f.mud = data.w < 0 ? 1 : 0;
     if (camera.z == 0) {
         float3 uv = lightSpace(f.world, orbit.xy, map.zw);
         f.clip = float4(uv.xy * float2(2,-2) + float2(-1,1), uv.z, 1);
@@ -60,7 +62,9 @@ Fragment part(float4 origin : TEXCOORD0, float4 axes : TEXCOORD1,
     float2 yz = float2(local.y * axes.w - local.z * axes.z, dot(local.yz, axes.zw));
     float2 right = float2(-axes.y, axes.x);
     float3 offset = float3(right * local.x + axes.xy * yz.x, yz.y);
-    return vertex(float4(origin.xyz + offset, origin.w));
+    Fragment f = vertex(float4(origin.xyz + offset, origin.w));
+    f.pigment |= 0x1000000;
+    return f;
 }
 
 float noise(float2 p) {
@@ -120,26 +124,41 @@ float4 fragment(Fragment f) : SV_Target {
     float3 light = ambient * (1 - .19 * shade - cloud * .23)
         + key * direct * (.24 + .26 * sun) * (1 - shade);
     light *= 1 + .10 * grain + .038 * moss;
-    uint rgb = f.pigment;
+    uint rgb = f.pigment & 0xffffff;
     float3 albedo = float3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.0;
     if (rgb == 0xbaac93 || rgb == 0x99886b)
         light *= paving(f.world.xy, float2(5, 3));
-    if (rgb == 0xa6543c || rgb == 0xc07751 || rgb == 0x777777)
+    if (rgb == 0x68747b || rgb == 0x505962 || rgb == 0xa6543c || rgb == 0xc07751 || rgb == 0x777777)
         light *= paving(f.world.xy, float2(4, 4));
-    if (rgb == 0x819354) {
+    if (rgb == 0x819354 || rgb == 0xceaa6c || rgb == 0xcad4cb || rgb == 0xa09458 || rgb == 0xb4a55b) {
         float2 p = f.world.xy;
         float patch = sin(p.x * .025 + 1.8 * cos(.07 * p.y)) * cos(.054 * p.y + sin(.08 * p.x));
         albedo += float3(.068, .044, -.018) * patch;
         light += .08 * (noise(floor(p / 3.0)) - .5);
     }
+    // Cut a stippled sight window through opaque scenery above the selected unit.
+    if (f.pigment == rgb && focus.w > 0 && f.world.z > focus.z + 3) {
+        float2 delta = f.world.xy - focus.xy;
+        delta.y -= (f.world.z - focus.z) * (10.8 / 38);
+        float fade = 1 - smoothstep(10, 21, length(delta));
+        clip(noise(floor(f.clip.xy)) - fade * .88);
+    }
+    if (rgb == 0x507e87 || rgb == 0x79a7aa) {
+        float ripple = sin(f.world.y * .9 + 3 * moss + t * 1.8);
+        albedo += float3(.12,.17,.15) * smoothstep(.81,1,ripple) * (.5 + .5 * grain);
+    }
+    if (rgb == 0xb8ab57 || rgb == 0xa79562)
+        albedo *= .94 + .09 * sin(f.world.x * 1.2 + f.world.y * .24);
+    float mud = smoothstep(.14,.86,f.mud + .12 * moss + .19 * grain);
+    albedo = lerp(albedo,float3(.5,.4,.29),mud);
     float3 color = albedo * light;
     if (rgb == 0x394245 || rgb == 0xffdc92) {
         float glow = rgb == 0x394245 ? (1 - day) * .86 : .9;
         color = lerp(color, float3(1,.76,.38), glow);
     }
-    if (rgb == 0xbaac93 || rgb == 0x99886b || rgb == 0x806749) {
+    if (rgb == 0xbaac93 || rgb == 0x99886b || mud > 0) {
         float puddles = smoothstep(.25,.75, moss + .3 * grain);
-        color = lerp(color, color * .68 + float3(.14,.21,.28) * puddles, rain);
+        color = lerp(color, color * .68 + float3(.14,.21,.28) * puddles, rain * (mud > 0 ? mud : 1));
     }
     float mist = .5 + .25 * sin(f.world.x * .018 + t * .32 + sin(f.world.y * .025)) +
         .25 * cos(f.world.y * .034 - t * .17 + f.world.x * .01);

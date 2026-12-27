@@ -83,6 +83,27 @@ priv fn route(grid: Grid, origin: Point, goal: Point) -> Vec<Point> {
     route_mode(grid, origin, goal, false, 0)
 }
 
+// Movement consumes the last element first. Keep active orders intact if
+// the requested extension has no walkable path.
+priv fn queue_waypoint(mut path: Vec<Point>, grid: Grid, goal: Point) -> bool {
+    if path.is_empty() { return false }
+    let extension = route(grid, path[0], goal)
+    if extension.is_empty() { return false }
+    for waypoint in path { extension.push(waypoint) }
+    path = move extension
+    true
+}
+
+test "queued destinations preserve the active leg and reject unreachable extensions" {
+    let grid = Grid { cols: 4, rows: 1, cell: 24, kinds: [0, 0, 0, 0], blocked: [0, 0, 0, 0] }
+    let path = route(grid, center(0, grid), center(1, grid))
+    assert queue_waypoint(mut path, grid, center(2, grid))
+    assert path[0].x == 60.0 && path[path.len() - 1].x == 36.0
+    grid.blocked[3] = 1
+    assert !queue_waypoint(mut path, grid, center(3, grid))
+    assert path[0].x == 60.0
+}
+
 test "diagonal movement cannot clip a solid corner" {
     let grid = Grid { cols: 2, rows: 2, cell: 24, kinds: [], blocked: [0, 1, 1, 0] }
     assert route(grid, center(0, grid), center(3, grid)).is_empty()

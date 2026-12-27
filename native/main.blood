@@ -16,7 +16,9 @@ priv extern service Desktop {
     fn drag_y() -> f64 = "ll_drag_y"
     fn ms() -> f64 = "ll_ms"
     fn rect(x: f32, y: f32, width: f32, height: f32, color: u32) = "ll_rect"
-    fn hud(label: [u8]) = "ll_hud"
+    fn panel(x: i32, y: i32, w: i32, h: i32, color: u32) = "ll_panel"
+    fn label(x: i32, y: i32, w: i32, h: i32, key: i32, text: [u8]) = "ll_label"
+    fn focus(x: f32, y: f32, z: f32) = "ll_focus"
     fn load_sector(number: i32, mut bytes: [u8]) -> u64 = "ll_load_sector"
     fn commit_file(from: [u8], to: [u8]) -> i32 = "ll_commit_file"
     fn remove_file(path: [u8]) -> i32 = "ll_remove_file"
@@ -40,7 +42,6 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Ov
     let smoking = false
     provide { std.sys.Host } {
         smoking = std.sys.Env.var("LASTLINE_SMOKE").is_some()
-        let field_test = std.sys.Env.var("LASTLINE_FIELD_TEST").is_some()
         let args = std.os.args()
         if args.len() == 2 && (args[0] == "--simulate" || args[0] == "--benchmark" || args[0] == "--simulate-two" || args[0] == "--simulate-three" || args[0] == "--simulate-four" || args[0] == "--simulate-five" || args[0] == "--simulate-six" || args[0] == "--simulate-seven" || args[0] == "--simulate-eight" || args[0] == "--simulate-nine" || args[0] == "--simulate-ten" || args[0] == "--simulate-eleven" || args[0] == "--simulate-twelve" || args[0] == "--simulate-thirteen" || args[0] == "--simulate-fourteen" || args[0] == "--simulate-fifteen") {
             let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
@@ -114,7 +115,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Ov
                 return unit_preview(mut sector)
             }
             if !smoking {
-                if std.sys.Env.var("LASTLINE_GATE_TEST").is_some() { return play("", true, false)? }
+                if std.sys.Env.var("LASTLINE_GATE_TEST").is_some() { return play("", true)? }
                 let save_path = "lastline-save.json"
                 if std.sys.Env.var("LASTLINE_SAVE") is .Some(path) {
                     save_path = path
@@ -133,7 +134,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Ov
                     }
                 }
                 loop {
-                    let result = play(save_path, false, !field_test)?
+                    let result = play(save_path, false)?
                     if result != 2 { return result }
                 }
             }

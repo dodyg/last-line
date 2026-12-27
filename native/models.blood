@@ -92,6 +92,19 @@ priv fn infantry(mut data: Vec<f32>, pose: Pose, unit: Soldier, m: Motion, enemy
     part(mut data, pose, 0.0, head, shoulder + 3.5, 9.4, 10.0, 1.5, 0x303932, 1.0, 0.0)
     part(mut data, pose, 0.0, head, shoulder + 5.3, 9.2, 9.6, 3.6, helmet, 0.52, 0.0)
     part(mut data, pose, 0.0, head, shoulder + 7.1, 1.4, 4.0, 0.3, if enemy { 0xeb8171 } else { 0xb7d99d }, -1.0, 0.0)
+    // Rolled blanket, webbing and specialist equipment follow the torso.
+    part(mut data, pose, 0.0, -5.0, shoulder + 2.0, 9.0, 3.0, 3.0, 0x938564, 0.9, 0.0)
+    for i in 0..2 {
+        let side: f64 = if i == 0 { -1.0 } else { 1.0 }
+        part(mut data, pose, side * 2.7, 3.2, shoulder - 2.7, 2.6, 1.7, 3.2, webbing, -1.0, 0.0)
+    }
+    if unit.role == 1 {
+        part(mut data, pose, 4.0, reach + 7.0, shoulder - 1.0, 4.2, 5.0, 4.0, 0x343a30, -1.0, 0.0)
+    } else if unit.role == 3 {
+        part(mut data, pose, -4.0, -4.0, shoulder, 4.0, 5.0, 7.0, 0xa88252, -1.0, 0.0)
+    } else if unit.role == 7 {
+        part(mut data, pose, -4.0, -5.0, shoulder + 1.0, 3.2, 3.2, 13.0, 0x454535, 1.0, -0.28)
+    }
     let recoil: f64 = if unit.flash > 0 { 1.4 } else { 0.0 }
     let muzzle = reach + rifle_length(unit.role) - recoil
     part(mut data, pose, 4.1, 5.0 + reach - recoil, shoulder, 2.6, 11.0, 2.5, 0x71452b, -1.0, 0.0)
@@ -102,8 +115,9 @@ priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Mot
     let tank = unit.role == 8
     let transport = unit.role == 5
     let length: f64 = if transport { 48.0 } else { 34.0 }
+    let damaged = unit.health < enemy_health(unit.role) * 0.5
     let bounce = if m.moving { std.f64.sin(m.travel * 0.7) * 0.38 } else { 0.0 }
-    part(mut data, hull, 0.0, 0.0, 7.0 + bounce, 20.0, length, 9.0, 0x696e55, -1.0, 0.0)
+    part(mut data, hull, 0.0, 0.0, 7.0 + bounce, 20.0, length, 9.0, if damaged { 0x494334 } else { 0x696e55 }, -1.0, 0.0)
     for i in 0..2 {
         let side: f64 = if i == 0 { -1.0 } else { 1.0 }
         if tank {
@@ -121,9 +135,11 @@ priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Mot
             }
             part(mut data, hull, side * 9.0, -7.0, 13.0, 1.6, length - 14.0, 6.0, 0x918365, -1.0, 0.0)
         }
-        part(mut data, hull, side * 7.0, length / 2.0, 9.0, 3.5, 1.5, 3.0, 0xffdc92, -1.0, 0.0)
+        part(mut data, hull, side * 7.0, -length / 2.0, 9.0, 2.5, 1.4, 2.0, 0xa73824, -1.0, 0.0)
+        part(mut data, hull, side * 7.0, length / 2.0, 9.0, 3.5, 1.5, 3.0, if damaged && i == 0 { 0x25281f } else { 0xffdc92 }, -1.0, 0.0)
     }
     if tank {
+        part(mut data, hull, 7.0, -6.0, 20.0, 0.7, 0.7, 19.0, 0x252a24, -1.0, -0.15)
         // Rear engine deck, paired exhausts and a hull-mounted machine gun.
         part(mut data, hull, 0.0, -12.0, 12.2, 15.0, 7.0, 1.0, 0x404637, -1.0, 0.0)
         for i in 0..5 {
@@ -143,6 +159,12 @@ priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Mot
         part(mut data, hull, 0.0, length / 2.0 - 1.5, 16.0 + bounce, 1.0, 2.6, 4.3, 0x353e36, -1.0, 0.0)
         part(mut data, hull, 0.0, length / 2.0 - 9.0, 19.4 + bounce, 12.0, 7.0, 0.5, 0x909372, -1.0, 0.0)
         part(mut data, hull, 0.0, -length / 2.0 + 1.0, 13.0, 18.0, 2.0, 6.0, 0x918365, -1.0, 0.0)
+    }
+    if damaged {
+        for j in 0..4 {
+            part(mut data, hull, 7.0 - j.to_f64() * 3.0, -length / 2.0 + 3.0, 13.5,
+                4.0, 5.0, 1.1, if j == 1 { 0x934326 } else { 0x2a251f }, 0.9, 0.0)
+        }
     }
     if transport {
         for j in 0..std.num.min(unit.transport_passengers, 6) {
