@@ -9,6 +9,7 @@ priv struct Defense {
     prep_ticks: u64 = 900
     clean_streak: u64 = 0
     clean_candidate: bool = false
+    campaign: Campaign = Campaign {}
 }
 
 priv fn recruit_cost(base: u64, existing: u64) -> u64 {
@@ -31,12 +32,14 @@ priv fn breakthrough(mut defense: Defense, damage: u64) {
 
 priv fn clear_wave(mut defense: Defense, losses: u64, before_final: bool) -> u64 {
     defense.cleared += 1
+    // Endless difficulty and rewards count every endless wave cleared across maps.
+    let wave = if defense.campaign.endless { defense.campaign.endless_cleared } else { defense.cleared }
     defense.clean_streak = if defense.clean_candidate && losses == 0 { defense.clean_streak + 1 } else { 0 }
-    let reward = 11 + defense.cleared / 2 + std.num.min(3, defense.clean_streak)
+    let reward = 11 + wave / 2 + std.num.min(3, defense.clean_streak)
     defense.points += reward
     defense.score += 15
     defense.clean_candidate = false
-    let seconds: u64 = if before_final { 90 } else if defense.cleared % 5 == 0 { 75 } else if losses >= 2 { 60 } else { 45 }
+    let seconds: u64 = if before_final { 90 } else if wave % 5 == 0 { 75 } else if losses >= 2 { 60 } else { 45 }
     defense.prep_ticks = seconds * 30
     reward
 }

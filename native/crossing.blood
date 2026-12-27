@@ -1,9 +1,10 @@
 namespace lastline
 
-// The northern exit is open on the held first sector. Marchers leave the
-// combat roster immediately, but pinned soldiers must recover before arrival.
-priv fn cross_north(mut b: Battle, mut sector: Sector, next: Battlefield, mut d: Defense) {
-    if b.map_number != 1 || !captured(d, sector) { return }
+// The northern exit is open when the sector is captured, and at any time during
+// endless play. Marchers leave the combat roster immediately, but pinned
+// soldiers must recover before arrival.
+priv fn cross_north(mut b: Battle, mut sector: Sector, mut d: Defense) {
+    if !captured(d, sector) && !d.campaign.endless { return }
     let departing = for unit in sector.initial.units {
         if unit.health > 0.0 && unit.pos.y <= 56.0 { break true }
     } else { false }
@@ -35,46 +36,138 @@ priv fn cross_north(mut b: Battle, mut sector: Sector, next: Battlefield, mut d:
         }
     }
     if waiting || !sector.initial.units.is_empty() { return }
-    enter_second(mut b, mut sector, next, mut d)
+    enter_next(mut b, mut sector, mut d)
 }
 
-priv fn enter_second(mut b: Battle, mut sector: Sector, next: Battlefield, mut d: Defense) {
+priv fn arrival_soldier(unit: Soldier, pos: Point) -> Soldier {
+    Soldier { id: unit.id, pos, lane: pos.x, health: unit.health,
+        xp: unit.xp, training: unit.training, stamina: unit.stamina,
+        morale: std.num.max(82.0, unit.morale), cooldown: 15 }
+}
+
+priv fn arrival_point(grid: Grid, slot: u64) -> Point {
+    let target = Point { x: width(grid) / 2.0 + (slot % 5).to_f64() * 46.0 - 92.0,
+        y: height(grid) - 180.0 - (slot / 5).to_f64() * 22.0 }
+    snap(grid, target, 4) ?? target
+}
+
+priv fn next_sector_seed(b: Battle, d: Defense, credited: bool) -> u32 {
+    let c = d.campaign
+    if credited && c.run_mode == 0 && !c.endless && c.route_chosen {
+        let choices = campaign_route_choices(c.country, c.base_seed, b.map_number + 1, c.maps_cleared + 1)
+        for route in choices {
+            if route.seed == c.next_route_seed { return route.seed }
+        }
+    }
+    campaign_map_terrain_seed(c.base_seed, b.map_number + 1)
+}
+
+// Rotate the squad for the next sector: healthy marchers deploy, critical
+// survivors go to recovery unless nobody else can hold the line, and patients
+// return at full health when the sector was secured.
+priv fn install_next(mut b: Battle, mut sector: Sector, mut d: Defense, next_seed: u32, grid: Grid) {
+    let credited = captured(d, sector)
+    let survivors: Vec<Soldier> = []
+    for unit in b.crossed {
+        if unit.health > 0.0 { survivors.push(unit.clone()) }
+    }
+    let ready: Vec<Soldier> = []
+    let wounded: Vec<Soldier> = []
+    for unit in survivors {
+        if unit.health > 25.0 { ready.push(unit.clone()) } else { wounded.push(unit.clone()) }
+    }
+    let released: Vec<Soldier> = []
+    if credited {
+        for patient in b.recovering {
+            let healed = patient.clone()
+            healed.health = 100.0
+            released.push(move healed)
+        }
+    }
+    let carried: Vec<Soldier> = []
+    if ready.is_empty() && released.is_empty() && !wounded.is_empty() {
+        let best: u64 = 0
+        for i in 1..wounded.len() {
+            let candidate = wounded[i]
+            let current = wounded[best]
+            if candidate.health > current.health ||
+                (candidate.health == current.health && candidate.id < current.id) { best = i }
+        }
+        ready.push(wounded[best].clone())
+        for i in 0..wounded.len() { if i != best { carried.push(wounded[i].clone()) } }
+    } else {
+        for unit in wounded { carried.push(unit.clone()) }
+    }
+    if !credited {
+        for patient in b.recovering { carried.push(patient.clone()) }
+    }
+
+    let c = d.campaign
+    let goal = campaign_goal(c)
+    let endless = c.endless
+    if credited { d.campaign.maps_cleared += 1 }
     let night_start = sector.grid.day_night_start
-    sector.grid = next.grid.clone()
+    sector.grid = grid.clone()
     sector.grid.arrival_tick = b.tick
     sector.grid.day_night_start = night_start
-    sector.initial.seed = next.seed
+    sector.initial.seed = next_seed
     for site in mut sector.grid.buildings {
         site.id = sector.initial.nextEntityId
         sector.initial.nextEntityId += 1
     }
     init_trees(mut sector.grid)
-    // Keep one rifleman in the field even when every survivor is critical.
-    let best: u64 = 0
-    for i in 1..b.crossed.len() {
-        let candidate = b.crossed[i]
-        let current = b.crossed[best]
-        if candidate.health > current.health || (candidate.health == current.health && candidate.id < current.id) {
-            best = i
-        }
+
+    sector.initial.units = []
+    for unit in ready {
+        let pos = arrival_point(sector.grid, sector.initial.units.len())
+        let arrival = arrival_soldier(unit, pos)
+        sector.initial.units.push(move arrival)
     }
-    let ready: u64 = 0
-    for unit in b.crossed { if unit.health > 25.0 { ready += 1 } }
+    for unit in released {
+        let pos = arrival_point(sector.grid, sector.initial.units.len())
+        let arrival = arrival_soldier(unit, pos)
+        sector.initial.units.push(move arrival)
+    }
     let recovering: Vec<Soldier> = []
-    for i in 0..b.crossed.len() {
-        let unit = b.crossed[i]
-        let patient = unit.health <= 25.0 && i != best
-        let slot = if patient { std.num.max(1, ready) + recovering.len() } else { sector.initial.units.len() }
-        let target = Point { x: width(sector.grid) / 2.0 + (slot % 5).to_f64() * 46.0 - 92.0,
-            y: height(sector.grid) - 180.0 - (slot / 5).to_f64() * 22.0 }
-        let pos = snap(sector.grid, target, 4) ?? target
-        let arrival = Soldier { id: unit.id, pos, lane: pos.x, health: unit.health,
-            xp: unit.xp, training: unit.training, stamina: unit.stamina,
-            morale: std.num.max(82.0, unit.morale), cooldown: 15 }
-        if patient { recovering.push(move arrival) } else { sector.initial.units.push(move arrival) }
+    let recovery_slot = std.num.max(1, sector.initial.units.len())
+    for i in 0..carried.len() {
+        let unit = carried[i]
+        let pos = arrival_point(sector.grid, recovery_slot + i)
+        let patient = unit.clone()
+        patient.pos = pos
+        patient.lane = pos.x
+        recovering.push(move patient)
     }
-    b = Battle { map_number: 2, map_width: width(sector.grid), tick: b.tick, rng: b.rng, recovering: move recovering }
-    d = Defense { points: d.points, integrity: d.integrity, score: d.score, clean_streak: d.clean_streak }
+
+    d.campaign.sector_supply_pending = credited && d.campaign.maps_cleared < goal
+    d.campaign.route_chosen = false
+    d.campaign.next_route_seed = 0
+    d.campaign.objective_done = false
+    d.campaign.capture_ticks = 0
+    d.campaign.target_x = 0.0
+    d.campaign.target_y = 0.0
+    d.campaign.target_bridge = false
+    d.campaign.victory = credited && !endless && d.campaign.maps_cleared >= goal
+    if d.campaign.run_mode == 1 { campaign_set_target(mut d, sector) }
+    b = Battle { map_number: b.map_number + 1, map_width: width(sector.grid), tick: b.tick,
+        rng: b.rng, recovering: move recovering }
+    d = Defense { points: d.points, integrity: d.integrity, score: d.score,
+        clean_streak: d.clean_streak, prep_ticks: arrival_prep_ticks(), campaign: d.campaign }
+}
+
+// The whole squad is across: generate the next sector and keep the campaign
+// going. Captured sectors credit progress, offer supply and routes, and win the
+// campaign at its goal. An abandoned sector in endless play starts a fresh map
+// without crediting progress.
+priv fn enter_next(mut b: Battle, mut sector: Sector, mut d: Defense) {
+    let credited = captured(d, sector)
+    let next_seed = next_sector_seed(b, d, credited)
+    let c = d.campaign
+    let cleared = c.maps_cleared + if credited { 1 } else { 0 }
+    let season = campaign_season(c.country, cleared, campaign_goal(c))
+    let country = campaign_country_code(c.country)
+    let grid = generate_terrain_grid(next_seed, true, country, gen_sector_size(country, next_seed), season)
+    install_next(mut b, mut sector, mut d, next_seed, grid)
 }
 
 // Exercise the exported maps through a partial crossing and a saved march.
@@ -86,15 +179,17 @@ priv fn crossing_check(mut sector: Sector, next: Battlefield) -> u8 needs { std.
     for i in 0..3 { sector.initial.units[i].pos.y = 56.0 }
     sector.initial.units[0].xp = 3
     sector.initial.units[0].health = 60.0
-    cross_north(mut b, mut sector, next, mut d)
+    cross_north(mut b, mut sector, mut d)
     if b.crossed.len() != 3 || sector.initial.units.len() != 1 { return 2 }
     let pending = Snapshot { battle: move b, defense: d, sector: sector.clone() }
     let .Some(saved) = decode_snapshot(std.json.encode(pending)) else { return 3 }
     saved.sector.initial.units[0].pos.y = 36.0
-    cross_north(mut saved.battle, mut saved.sector, next, mut saved.defense)
+    cross_north(mut saved.battle, mut saved.sector, mut saved.defense)
     if saved.battle.map_number != 2 || !saved.battle.crossed.is_empty() || saved.battle.tick != 47840 ||
         saved.defense.cleared != 0 || saved.defense.prep_ticks != 900 || saved.defense.score != 505 ||
         saved.defense.integrity != 6 || saved.defense.points != 286 || saved.sector.initial.units.len() != 4 { return 4 }
+    if saved.sector.initial.seed != next.seed || saved.defense.campaign.maps_cleared != 1 { return 11 }
+    if !saved.defense.campaign.sector_supply_pending || saved.defense.campaign.victory { return 12 }
     let xs: Vec<f64> = [636.0, 684.0, 732.0, 756.0]
     for i in 0..4 {
         let unit = saved.sector.initial.units[i]
@@ -106,15 +201,34 @@ priv fn crossing_check(mut sector: Sector, next: Battlefield) -> u8 needs { std.
     for _ in 0..200 { step(mut arrived.battle, mut arrived.defense, mut arrived.sector) }
     if arrived.battle.attackers.is_empty() || arrived.battle.attackers[0].route.is_empty() { return 9 }
     if arrived.battle.attackers[0].route[0].y < 904.0 { return 10 }
+    let warm = arrived.sector.grid.clone()
+    if warm.rainIntensity != 0.65 { return 13 }
+    update_weather(mut warm, arrived.defense, arrived.sector.grid.arrival_tick + 9000)
+    if warm.rainIntensity != 1.0 { return 14 }
+    // Campaign route selection: a chosen route seeds the next sector.
+    let choices = campaign_route_choices(0, 11, 4, 3)
+    if choices.len() != 3 { return 15 }
+    let route_sector = arrived.sector.clone()
+    for i in 0..route_sector.initial.units.len() {
+        route_sector.initial.units[i].pos.y = 36.0
+    }
+    let chosen = Defense { cleared: route_sector.waves.len(), score: 1, integrity: 10, points: 22, prep_ticks: 0,
+        campaign: Campaign { maps_cleared: 2, route_chosen: true, next_route_seed: choices[1].seed } }
+    let b2 = Battle { rng: 11, tick: 60000, map_number: 3 }
+    cross_north(mut b2, mut route_sector, mut chosen)
+    if chosen.campaign.maps_cleared != 3 || route_sector.initial.seed != choices[1].seed { return 16 }
+    let route_size = gen_sector_size("france", choices[1].seed)
+    let route_cols: u64 = if route_size == "large" { 80 } else if route_size == "medium" { 60 } else { 40 }
+    if route_sector.grid.cols != route_cols { return 17 }
     std.sys.Stdio.write_out("Verified second-sector formation, persistence and combat entry\n")?
     0
 }
 
-test "pinned marchers recover at the exit and the fittest critical survivor leads" {
-    let grid = Grid { cols: 40, rows: 30, cell: 24,
+test "pinned marchers wait at the exit and wounded soldiers rotate into recovery" {
+    let old_grid = Grid { cols: 40, rows: 30, cell: 24,
         kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
     let pos = Point { x: 300.0, y: 56.0 }
-    let sector = Sector { grid: move grid,
+    let sector = Sector { grid: old_grid,
         initial: Deployment { points: 22, integrity: 20, nextEntityId: 5, seed: 11, units: [
             Soldier { id: 1, pos, health: 0.0 },
             Soldier { id: 2, pos, health: 10.0, pinned: true, suppression: 5.3 },
@@ -122,23 +236,60 @@ test "pinned marchers recover at the exit and the fittest critical survivor lead
             Soldier { id: 4, pos, health: 25.0 }
         ] },
         waves: [Wave { label: "Last", composition: [], spawnIntervalSeconds: 2.0 }] }
-    let next = Battlefield { seed: 1013904237, grid: Grid { cols: 60, rows: 40, cell: 24,
-        kinds: Vec.filled<u64>(2400, 0), blocked: Vec.filled<u64>(2400, 0), rainIntensity: 0.65 } }
     let b = Battle { rng: 42, tick: 50000 }
     let d = Defense {}
-    cross_north(mut b, mut sector, next, mut d)
+    cross_north(mut b, mut sector, mut d)
     assert b.crossed.is_empty()
     d.cleared = 1
-    cross_north(mut b, mut sector, next, mut d)
+    cross_north(mut b, mut sector, mut d)
     assert b.crossed.len() == 3 && b.map_number == 1
-    cross_north(mut b, mut sector, next, mut d)
+    // A second crossing attempt with the pinned marcher still waiting cannot
+    // replace the map; the next sector installs after recovery.
+    let next_grid = Grid { cols: 60, rows: 40, cell: 24,
+        kinds: Vec.filled<u64>(2400, 0), blocked: Vec.filled<u64>(2400, 0),
+        rainIntensity: 0.65, movementMult: 0.85, visibilityMult: 0.84 }
+    install_next(mut b, mut sector, mut d, 1013904237, next_grid)
     assert b.map_number == 2 && b.rng == 42 && b.recovering.len() == 2
     assert sector.initial.units.len() == 1 && sector.initial.units[0].id == 3
     assert sector.initial.units[0].grenades == 4 && sector.initial.units[0].morale == 82.0
-    assert weather_rain(weather_tick(sector.grid, b.tick)) == 0.65
-    assert weather_rain(weather_tick(sector.grid, b.tick + 9000)) == 1.0
+    assert sector.initial.units[0].pos.x == 636.0 && sector.initial.units[0].pos.y == 780.0
+    assert d.campaign.maps_cleared == 1 && d.campaign.sector_supply_pending
+    assert sector.grid.rainIntensity == 0.65
+    let warm = sector.grid.clone()
+    update_weather(mut warm, d, b.tick + 9000)
+    assert warm.rainIntensity == 1.0
     let camera = sector_camera(sector.grid)
     assert camera.x == 240.0 && camera.y == 240.0
     move_camera(mut camera, pos, 1.0, 5000.0, -5000.0)
     assert camera.x == 480.0 && camera.y == 0.0
+}
+
+test "secured sectors return patients at full health and route choices seed the next map" {
+    let old_grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let sector = Sector { grid: old_grid,
+        initial: Deployment { points: 22, integrity: 20, nextEntityId: 30, seed: 11, units: [] },
+        waves: [Wave { label: "Last", composition: [], spawnIntervalSeconds: 2.0 }] }
+    let b = Battle { rng: 7, tick: 1000, map_number: 3, crossed: [
+        Soldier { id: 5, pos: Point { x: 100.0, y: 40.0 }, health: 10.0 },
+        Soldier { id: 6, pos: Point { x: 200.0, y: 40.0 }, health: 80.0, xp: 3 }
+    ], recovering: [Soldier { id: 9, pos: Point { x: 50.0, y: 50.0 }, health: 12.0 }] }
+    let choices = campaign_route_choices(0, 11, 4, 3)
+    let d = Defense { cleared: 1, integrity: 12, points: 40, score: 99, prep_ticks: 0,
+        campaign: Campaign { maps_cleared: 2, route_chosen: true, next_route_seed: choices[2].seed } }
+    let next_grid = Grid { cols: 60, rows: 40, cell: 24,
+        kinds: Vec.filled<u64>(2400, 0), blocked: Vec.filled<u64>(2400, 0) }
+    let seed = next_sector_seed(b, d, true)
+    assert seed == choices[2].seed
+    install_next(mut b, mut sector, mut d, seed, next_grid)
+    assert b.map_number == 4 && d.campaign.maps_cleared == 3
+    assert d.campaign.sector_supply_pending && !d.campaign.victory
+    assert sector.initial.seed == choices[2].seed
+    assert sector.initial.units.len() == 2 && sector.initial.units[0].id == 6 && sector.initial.units[0].xp == 3
+    assert sector.initial.units[1].id == 9 && sector.initial.units[1].health == 100.0
+    assert b.recovering.len() == 1 && b.recovering[0].id == 5
+    assert !d.campaign.route_chosen && d.campaign.next_route_seed == 0
+    // Default route without a choice is the plain next-map seed.
+    let plain = Defense { cleared: 1, campaign: Campaign { maps_cleared: 2 } }
+    assert next_sector_seed(b, plain, true) == map_terrain_seed(11, 5)
 }

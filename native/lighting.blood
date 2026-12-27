@@ -14,23 +14,14 @@ priv fn storm_flash(tick: u64) -> f64 {
     1.0 - smooth_fraction(delta / 0.38)
 }
 
-priv fn fog_level(phase: u64) -> f64 {
-    if phase >= 9000 && phase < 18000 { 0.3 } else { 0.0 }
-}
-
 priv fn sky_uniforms(grid: Grid, tick: u64, animate: bool) -> Vec<f32> {
     let start = grid.day_night_start
     let elapsed: u64 = if start == 0 || tick < start { 0 } else { (tick - start) % 10800 }
     let angle = elapsed.to_f64() * 6.283185307179586 / 10800.0
-    let phase = weather_tick(grid, tick)
-    let previous = (phase + 36000) % 45000
-    // Start immediately at the map's authored weather. Ease subsequent changes.
-    let blend = if tick < grid.arrival_tick + 9000 { 1.0 } else {
-        smooth_fraction((phase % 9000).to_f64() / 120.0)
-    }
-    let rain = weather_rain(previous) * (1.0 - blend) + weather_rain(phase) * blend
-    let fog = fog_level(previous) * (1.0 - blend) + fog_level(phase) * blend
-    let flash = if animate && phase < 9000 { storm_flash(tick) * rain } else { 0.0 }
+    let weather = weather_from_grid(grid)
+    let rain = grid.rainIntensity
+    let fog = weather_fog(weather)
+    let flash = if animate && weather == "heavyRain" { storm_flash(tick) * rain } else { 0.0 }
     // Negative time suppresses streaks and freezes fog drift in the shader.
     let time: f32 = if animate { tick.to_f32() / 30.0 } else { -1.0 }
     [(-0.94 * std.f64.sin(angle)).to_f32(), (0.94 * std.f64.cos(angle)).to_f32(),
@@ -38,8 +29,9 @@ priv fn sky_uniforms(grid: Grid, tick: u64, animate: bool) -> Vec<f32> {
         width(grid).to_f32(), height(grid).to_f32()]
 }
 
-test "sunset and sunrise move across the field and weather blends from each map's start" {
-    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds: [], blocked: [], day_night_start: 13592 }
+test "sunset and sunrise move across the field and weather uses the map's state" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds: [], blocked: [], day_night_start: 13592,
+        rainIntensity: 1.0, movementMult: 0.7, visibilityMult: 0.7 }
     let noon = sky_uniforms(grid, 120, true)
     assert noon[1] == 0.94 && noon[2] == 1.0 && noon[5] == 1.0
     let still = sky_uniforms(grid, 120, false)
@@ -49,14 +41,13 @@ test "sunset and sunrise move across the field and weather blends from each map'
     let night = sky_uniforms(grid, 18992, true)
     let dawn = sky_uniforms(grid, 21692, true)
     assert dusk[0] < -0.93 && night[1] < -0.93 && dawn[0] > 0.93
-    let blend = sky_uniforms(grid, 9060, true)
-    assert blend[2] == 0.5 && blend[3] == 0.15
-    grid.arrival_tick = 50000
-    grid.rainIntensity = 0.65
-    let arrival = sky_uniforms(grid, 50000, true)
+    let foggy = grid.clone()
+    apply_weather(mut foggy, "lightFog")
+    let fog_sky = sky_uniforms(foggy, 120, true)
+    assert fog_sky[2] == 0.0 && fog_sky[3] == 0.3 && fog_sky[5] == 0.0
+    apply_weather(mut foggy, "rain")
+    let arrival = sky_uniforms(foggy, 50000, true)
     assert arrival[2] == 0.65 && arrival[5] == 0.0
-    let storm = sky_uniforms(grid, 59120, true)
-    assert storm[2] == 1.0
 }
 
 // Reuse the first-sector deployment for visual comparisons across the clock.
@@ -65,8 +56,10 @@ priv fn weather_preview(mut sector: Sector) -> u8 needs { Desktop } {
     let selected: Vec<u64> = []
     let ticks: Vec<u64> = [23200, 15800, 18992, 21692, 11000, 5840, 120]
     sector.grid.day_night_start = 13592
+    let base = sector.grid.clone()
     for i in 0..ticks.len() {
         if Desktop.frame() != 1 { return 1 }
+        apply_weather(mut sector.grid, weather_after(base, "france", "summer", ticks[i]))
         let b = Battle { rng: 11, tick: ticks[i] }
         draw(mut scene, sector, b, Defense {}, 1.0, selected.view_of(), false, true, false, "Weather preview")
         if !Desktop.capture_scene((i + 1).to_i32()) { return 2 }

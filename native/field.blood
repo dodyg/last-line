@@ -101,9 +101,6 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
     if !valid_grid(sector.grid, 1) { return 1 }
     let first_size = if sector.grid.cols == 80 { "large" } else if sector.grid.cols == 60 { "medium" } else { "small" }
     sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
-    let next_seed = map_terrain_seed(sector.initial.seed, 2)
-    let next = generate_battlefield(next_seed, "france", gen_sector_size("france", next_seed), "summer")
-    if !valid_grid(next.grid, 2) { return 1 }
     let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
     prepare(mut sector)
     let battle = Battle { rng: sector.initial.seed }
@@ -315,7 +312,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         let crossed = battle.crossed.len()
         for _ in 0..steps {
             visual_step(mut scene, mut battle, mut d, mut sector)
-            cross_north(mut battle, mut sector, next, mut d)
+            cross_north(mut battle, mut sector, mut d)
         }
         if gate && gate_phase >= 6 && !planning && d.integrity > 0 && battle.map_number == 1 {
             let unit = sector.initial.units[0]

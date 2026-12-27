@@ -201,7 +201,7 @@ priv fn line_of_sight(grid: Grid, a: Point, b: Point, from_eye: f64, to_eye: f64
 priv fn can_see(shooter: Soldier, target: Soldier, grid: Grid, tick: u64) -> bool {
     if target.health <= 0.0 { return false }
     if !line_of_sight(grid, shooter.pos, target.pos, eye_height(grid, shooter), eye_height(grid, target)) { return false }
-    let sight = weapon_range(shooter) * weather_visibility(weather_tick(grid, tick))
+    let sight = weapon_range(shooter) * grid.visibilityMult
     let visible = sight * foliage_factor(grid, shooter.pos, target.pos)
     if visible > 0.0 && target.revealed_until <= tick {
         visible /= target.training.stealth

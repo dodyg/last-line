@@ -333,9 +333,6 @@ priv fn validate_generated_campaign(mut sector: Sector, next: Battlefield) -> u8
     let first_size = if sector.grid.cols == 80 { "large" }
         else if sector.grid.cols == 60 { "medium" } else { "small" }
     sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
-    let second_size = gen_sector_size("france", next_seed)
-    let generated_next = Battlefield { seed: next_seed,
-        grid: generate_terrain_grid(next_seed, true, "france", second_size, "summer") }
     let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
     prepare(mut sector)
     let b = Battle { rng: sector.initial.seed }
@@ -374,11 +371,13 @@ priv fn validate_generated_campaign(mut sector: Sector, next: Battlefield) -> u8
             }
         }
         step(mut b, mut d, mut sector)
-        cross_north(mut b, mut sector, generated_next, mut d)
+        cross_north(mut b, mut sector, mut d)
         exit_ticks += 1
     }
     if b.map_number != 2 { return 8 }
     if sector.grid.cols != 60 || sector.grid.rows != 40 || sector.grid.cell != 24 { return 9 }
+    if sector.initial.seed != next_seed { return 12 }
+    if d.campaign.maps_cleared != 1 || d.campaign.victory { return 13 }
     if sector.initial.units.is_empty() { return 10 }
     for unit in sector.initial.units {
         if unit.pos.x < 0.0 || unit.pos.x >= width(sector.grid) || unit.pos.y < 0.0 ||

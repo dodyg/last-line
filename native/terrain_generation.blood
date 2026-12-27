@@ -2361,14 +2361,9 @@ priv fn generate_elevation(seed: u32, cols: u64, rows: u64, cell: u64, country: 
 }
 
 priv fn gen_campaign_season(country: str, maps_cleared: u64) -> str {
-    // The playable French sectors start in summer. Other countries keep their
-    // opening campaign season until the campaign system is ported.
-    if country == "france" { "summer" }
-    else if country == "belgium" || country == "germany" || country == "luxembourg" ||
-        country == "netherlands" || country == "morocco" || country == "algeria" ||
-        country == "tunisia" || country == "libya" { "autumn" }
-    else if country == "italy" || country == "egypt" { "summer" }
-    else { "summer" }
+    let id = campaign_country_index(country)
+    if campaign_chapter_count(id) == 0 { return "summer" }
+    campaign_season(id, maps_cleared, campaign_map_count())
 }
 
 priv fn gen_weather_rain(weather: str) -> f64 {
@@ -2872,6 +2867,16 @@ priv fn generate_terrain_grid(seed: u32, with_buildings: bool, country: str,
 
 priv fn generate_battlefield(seed: u32, country: str, size: str, season: str) -> Battlefield {
     Battlefield { seed, grid: generate_terrain_grid(seed, true, country, size, season) }
+}
+
+// Bridges of a generated map for objective placement; same zone pipeline as
+// generate_terrain_grid without building the grid.
+priv fn generate_zone_bridges(seed: u32, country: str, size: str) -> Vec<RiverBridge> {
+    let profile = gen_profile(size)
+    let zones = generate_zones(seed, true, country, profile)
+    let layout = gen_landscape(seed, mut zones, profile.cols, profile.rows, profile.cell, country, true)
+    fit_road_bridges(seed, mut zones, layout, country)
+    zones.bridges
 }
 
 @overflow(wrap)
