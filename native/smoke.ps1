@@ -37,8 +37,8 @@ try {
     }
     if ($field.ExitCode -ne 0) { throw "Deployment failed with exit code $($field.ExitCode)" }
     $saved = Get-Content $save -Raw | ConvertFrom-Json
-    if ($saved.version -ne 1 -or $saved.defense.points -ne 17 -or $saved.sector.initial.units.Count -ne 5) {
-        throw "Saved deployment state did not round trip"
+    if ($saved.version -ne 1 -or !$saved.battle.active -or $saved.defense.points -ne 14 -or $saved.sector.initial.units.Count -ne 6) {
+        throw "Combat recruitment did not round trip"
     }
     $check = Join-Path ([IO.Path]::GetTempPath()) ("lastline-check-" + [guid]::NewGuid() + ".json")
     try {

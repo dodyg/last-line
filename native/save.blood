@@ -15,6 +15,10 @@ priv fn usable(snapshot: Snapshot) -> bool {
         grid.kinds.len() == 1200 && grid.blocked.len() == 1200 &&
         snapshot.sector.initial.units.len() <= 14 &&
         snapshot.battle.attackers.len() <= 26 &&
+        snapshot.defense.cleared <= snapshot.sector.waves.len() &&
+        (!snapshot.battle.active || (snapshot.defense.integrity > 0 &&
+            snapshot.defense.cleared < snapshot.sector.waves.len() &&
+            snapshot.battle.wave_index == snapshot.defense.cleared)) &&
         snapshot.defense.integrity <= 20 && snapshot.defense.points <= 999
 }
 
@@ -24,7 +28,11 @@ priv fn decode_snapshot(text: str) -> Option<Snapshot> {
     } catch {
         std.json.Bad { .. } => .None
     }
-    if parsed is .Some(snapshot) && usable(snapshot) { return .Some(snapshot) }
+    if parsed is .Some(snapshot) && usable(snapshot) {
+        // Earlier version-one saves scheduled preparation after the last wave.
+        if captured(snapshot.defense, snapshot.sector) { snapshot.defense.prep_ticks = 0 }
+        return .Some(snapshot)
+    }
     .None
 }
 
@@ -85,10 +93,19 @@ test "snapshot encoding preserves the first wave state" {
     let snapshot = Snapshot {
         defense: Defense { points: 20, integrity: 20, prep_ticks: 0, clean_candidate: true },
         battle: move battle,
-        sector: Sector { grid: move grid, initial: move initial }
+        sector: Sector { grid: move grid, initial: move initial,
+            waves: [Wave { label: "Last", composition: [WavePart { archetype: "rifle", count: 1 }], spawnIntervalSeconds: 2.0 }] }
     }
     let text = std.json.encode(snapshot)
-    snapshot.version = 1
+    snapshot.defense.cleared = 1
+    assert decode_snapshot(std.json.encode(snapshot)).is_none()
+    snapshot.battle.active = false
+    snapshot.defense.prep_ticks = 2250
+    let .Some(held) = decode_snapshot(std.json.encode(snapshot)) else {
+        assert false
+        return
+    }
+    assert held.defense.prep_ticks == 0 && captured(held.defense, held.sector)
     let decoded = decode_snapshot(text).unwrap_or(Snapshot {
         defense: Defense {}, battle: Battle { rng: 1 }, sector: Sector { grid: Grid {
             cols: 1, rows: 1, cell: 1, kinds: [], blocked: [] }, initial: Deployment {
@@ -111,14 +128,25 @@ priv fn save_self_check(path: str, mut sector: Sector) -> u8 needs { Desktop, st
     prepare(mut sector)
     let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
     let b = Battle { rng: sector.initial.seed, tick: 10 }
+    d.prep_ticks = 1
     if !save_current(path, d, b, sector) { return 1 }
     let .Some(first) = load_snapshot(path) else { return 2 }
     if first.battle.tick != 10 { return 3 }
-    b.tick = 20
+    for _ in 0..200 { step(mut b, mut d, mut sector) }
+    if !b.active || b.attackers.is_empty() { return 8 }
     if !save_current(path, d, b, sector) { return 4 }
+    let .Some(combat) = load_snapshot(path) else { return 9 }
     std.sys.write_text(path, "corrupted")?
     let .Some(recovered) = load_snapshot(path) else { return 5 }
     if recovered.battle.tick != 10 { return 6 }
+    for _ in 0..200 { step(mut recovered.battle, mut recovered.defense, mut recovered.sector) }
+    if std.json.encode(recovered) != std.json.encode(combat) { return 10 }
+    for _ in 0..60 {
+        step(mut b, mut d, mut sector)
+        step(mut combat.battle, mut combat.defense, mut combat.sector)
+    }
+    let uninterrupted = Snapshot { defense: d, battle: move b, sector: sector.clone() }
+    if std.json.encode(uninterrupted) != std.json.encode(combat) { return 11 }
     clear_save(path)
     if load_snapshot(path) is .Some(recovered) { return 7 }
     std.sys.Stdio.write_out("Persistence round trip verified\n")?

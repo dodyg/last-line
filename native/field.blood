@@ -87,7 +87,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
     let fast = false
     let planning = false
     let dirty = false
-    let saved_tick: u64 = 999999999
+    let saved_tick: u64 = 0
     let note = ""
     let note_until: f64 = 0.0
     loop {
@@ -141,6 +141,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
                 sector = snapshot.sector
                 battle = snapshot.battle
                 d = snapshot.defense
+                saved_tick = battle.tick
                 selected.clear()
                 saved_routes.clear()
                 saved_running.clear()
@@ -153,7 +154,9 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             }
             note_until = now + 1800.0
         }
-        if key == 112 {
+        if key == 32 { paused = !paused }
+        let running = d.integrity > 0 && !paused
+        if key == 112 && d.integrity > 0 {
             if planning {
                 planning = false
                 saved_routes.clear()
@@ -171,21 +174,20 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             }
             note_until = now + 1800.0
         }
-        if key == 99 && !battle.active && d.integrity > 0 && !paused && !planning && battle.losses == 0 {
+        if key == 99 && running && !planning && !battle.active && !captured(d, sector) {
             if begin(mut battle, mut d, sector) {
                 dirty = true
             } else {
-                note = "Next wave is not ported yet"
+                note = "Wave unavailable"
                 note_until = now + 1800.0
             }
         }
-        if key == 32 { paused = !paused }
         if key == 102 { fast = !fast }
         let pointer = Point { x: Desktop.x(), y: Desktop.y() }
         update_camera(mut camera, now - last, key, pointer)
         let inside = pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0
         let pos = world(camera, pointer)
-        if key == 1 && inside && !paused {
+        if key == 1 && inside && running {
             let clicked: Option<u64> = .None
             for unit in sector.initial.units {
                 if unit.health > 0.0 && distance2(unit.pos, pos) < 400.0 { clicked = .Some(unit.id) }
@@ -193,14 +195,14 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             let next = choose_selection(selected.view_of(), clicked, Desktop.shift())
             selected = next
         }
-        if key == 114 && inside && !paused && !planning && !battle.active {
+        if key == 114 && inside && running && !planning {
             if deploy(mut sector, mut d, pos) is .Some(id) {
                 selected.clear()
                 selected.push(id)
                 dirty = true
             }
         }
-        if key == 2 && inside && !paused {
+        if key == 2 && inside && running {
             let double = is_double_right(now, last_right, pos.x, pos.y, right_x, right_y)
             if snap(sector.grid, pos, 2) is .Some(goal) {
                 for unit in mut sector.initial.units {
@@ -215,14 +217,14 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             right_x = pos.x
             right_y = pos.y
         }
-        let steps = advance(mut remainder, now - last, fast, paused || planning)
+        let steps = advance(mut remainder, now - last, fast, !running || planning)
         last = now
         let was_active = battle.active
         for _ in 0..steps {
             step(mut battle, mut d, mut sector)
         }
-        if was_active && !battle.active { dirty = true }
-        if battle.active && battle.tick % 30 == 0 && battle.tick != saved_tick {
+        if was_active != battle.active { dirty = true }
+        if battle.active && battle.tick >= saved_tick + 30 {
             dirty = true
             saved_tick = battle.tick
         }
@@ -250,10 +252,10 @@ priv fn draw(sector: Sector, battle: Battle, d: Defense, selected: [u64], planni
         if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, g.pos.y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
     }
     let speed = if planning { "PLANNING" } else if paused { "PAUSED" } else if fast { "2x" } else { "1x" }
-    let phase = if battle.active {
+    let phase = if d.integrity == 0 { "DEFEAT" } else if captured(d, sector) { "SECTOR HELD" } else if battle.active {
         if d.cleared < sector.waves.len() { sector.waves[d.cleared].label } else { "WAVE" }
-    } else if d.integrity == 0 || battle.losses > 0 { "DEFEAT" } else if d.cleared > 0 {
-        if d.prep_ticks > 0 { "PREP ${d.prep_ticks / 30}" } else { "WAVE HELD" }
+    } else if d.cleared > 0 {
+        "PREP ${(d.prep_ticks + 29) / 30}"
     } else { "DEPLOY" }
     let cost = recruit_cost(4, sector.initial.units.len())
     let squad = selected.len()

@@ -17,8 +17,12 @@ priv struct Battle {
     interval_ticks: f64 = 66.0
 }
 
+priv fn captured(d: Defense, sector: Sector) -> bool {
+    d.integrity > 0 && d.cleared > 0 && d.cleared == sector.waves.len()
+}
+
 priv fn begin(mut b: Battle, mut d: Defense, sector: Sector) -> bool {
-    if d.cleared >= sector.waves.len() { return false }
+    if b.active || d.integrity == 0 || d.cleared >= sector.waves.len() { return false }
     let wave = sector.waves[d.cleared]
     let roles: Vec<u64> = []
     for part in wave.composition {
@@ -604,6 +608,7 @@ priv fn prepare(mut sector: Sector) {
 }
 
 priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
+    if d.integrity == 0 { return }
     psychology_step(mut sector.initial.units, sector.initial.seed, b.tick + 1)
     cohesion(mut sector.initial.units)
     update_morale_team(mut sector.initial.units)
@@ -631,8 +636,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
     }
     if !b.active {
         b.tick += 1
-        if d.integrity == 0 { return }
-        if d.prep_ticks > 0 {
+        if d.prep_ticks > 0 && !captured(d, sector) {
             d.prep_ticks -= 1
             if d.prep_ticks == 0 {
                 let _started = begin(mut b, mut d, sector)
@@ -875,7 +879,10 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
     } else if !remaining && b.queue.is_empty() {
         let final_wave = d.cleared + 1 == sector.waves.len()
         let _reward = clear_wave(mut d, b.losses, d.cleared + 2 == sector.waves.len())
-        if final_wave { d.score += d.integrity * 20 }
+        if final_wave {
+            d.score += d.integrity * 20
+            d.prep_ticks = 0
+        }
         b.active = false
         if d.cleared == 3 && sector.grid.day_night_start == 0 { sector.grid.day_night_start = b.tick }
     }
@@ -1118,6 +1125,8 @@ test "breach fixture defeats the line before granting wave rewards" {
     step(mut b, mut d, mut sector)
     assert !b.active && b.tick == 1
     assert d.integrity == 0 && d.points == 22 && d.score == 0 && d.cleared == 0
+    step(mut b, mut d, mut sector)
+    assert b.tick == 1
 }
 
 test "last projectile kill pays the next tick only once" {
@@ -1386,11 +1395,17 @@ test "the preparation countdown starts the second wave automatically" {
             Wave { label: "Patrol", composition: [WavePart { archetype: "rifle", count: 6 }], spawnIntervalSeconds: 2.0 }
         ]
     }
-    let b = Battle { rng: 2335519100 }
+    let b = Battle { rng: 2335519100, losses: 1 }
     let d = Defense { cleared: 1, prep_ticks: 1 }
     step(mut b, mut d, mut sector)
     assert b.active && b.wave_index == 1 && b.plan_size == 6 && b.queue.len() == 6
-    assert d.prep_ticks == 0 && b.tick == 1
+    assert d.prep_ticks == 0 && b.tick == 1 && b.losses == 0
+    b.queue.clear()
+    step(mut b, mut d, mut sector)
+    assert captured(d, sector) && !b.active && d.prep_ticks == 0
+    assert d.score == 415 && !begin(mut b, mut d, sector)
+    step(mut b, mut d, mut sector)
+    assert d.score == 415 && d.prep_ticks == 0
 }
 
 

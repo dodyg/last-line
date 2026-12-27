@@ -158,7 +158,15 @@ int ll_frame(void) {
         if (frame == 13) { action=27; }
         if (frame == 14) {
             printf("HUD %s\n",hud_text);
-            return strstr(hud_text, "17 pts") && strstr(hud_text, "Squad 2") && !strstr(hud_text, "PLANNING") ? 0 : -1;
+            if (!strstr(hud_text, "17 pts") || !strstr(hud_text, "Squad 2") || strstr(hud_text, "PLANNING")) return -1;
+            action=99;
+        }
+        if (frame == 15) { action=114; pointer_x=340; pointer_y=610; }
+        if (frame == 16) { action=1001; }
+        if (frame == 17) { action=1002; }
+        if (frame == 18) {
+            printf("HUD %s\n",hud_text);
+            return strstr(hud_text, "14 pts") && strstr(hud_text, "Loaded") ? 0 : -1;
         }
     }
     if (smoke && SDL_GetTicks()-start >= 1100) {
