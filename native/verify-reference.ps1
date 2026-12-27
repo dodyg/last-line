@@ -705,3 +705,68 @@ for ($i = 0; $i -lt [Math]::Max($actual11.Length, $expected11.Count); $i++) {
     }
 }
 Write-Output "Matched $($expected11.Count) wave-eleven simulation milestones through tick $($finalRow11.tick)."
+
+
+# Twelfth wave: All Fronts, a diversion-plan wave with two armored vehicles,
+# six assault troops, a troop transport and an observer. The fixture restores
+# integrity before this wave so the line can reach its clearance.
+$wave12 = @(& $exe --simulate-twelve "$PSScriptRoot/first-sector.json")
+$approach12 = @{}
+foreach ($point in (Get-Content "$root/first-sector-wave12.approach.json" -Raw | ConvertFrom-Json)) {
+    $approach12["$($point.tick)/$($point.id)"] = $point
+}
+$seen12 = @{}
+foreach ($line in $wave12) {
+    if ($line -notmatch '^wave12 (\d+) (\d+) (friendly|enemy) ([\d.-]+) ([\d.-]+) ([\d.-]+)$') { continue }
+    $tick = [int]$Matches[1]
+    $key = "$tick/$($Matches[2])"
+    if (!$approach12.ContainsKey($key)) { continue }
+    $expectedPoint = $approach12[$key]
+    $actualX = [double]$Matches[4]
+    $actualY = [double]$Matches[5]
+    if ([Math]::Abs($actualX - [double]$expectedPoint.x) -gt 1e-9 -or
+        [Math]::Abs($actualY - [double]$expectedPoint.y) -gt 1e-9) {
+        throw "Wave-twelve tick $tick unit $($Matches[2]) expected $($expectedPoint.x),$($expectedPoint.y) got $actualX,$actualY"
+    }
+    $seen12[$key] = $true
+}
+foreach ($key in $approach12.Keys) {
+    if (!$seen12.ContainsKey($key)) { throw "Missing wave-twelve checkpoint $key" }
+}
+Write-Output "Verified $($approach12.Count) wave-twelve formation records through tick 36644."
+
+$expected12 = [Collections.Generic.List[string]]::new()
+$grenades12 = 0
+$previousScore12 = 0
+$finalRow12 = $null
+foreach ($line in [IO.File]::ReadLines((Resolve-Path "$root/first-sector-wave12.jsonl"))) {
+    $row = $line | ConvertFrom-Json
+    $finalRow12 = $row
+    $shots = @($row.events | Where-Object { $_.type -eq 'shot' })
+    if ($shots.Count) {
+        $rng = [long]$row.rng -band 4294967295L
+        $expected12.Add("shot tick=$($row.tick) rng=$rng")
+        foreach ($event in $shots) {
+            $hit = if ($event.hit) { 'true' } else { 'false' }
+            $expected12.Add("fire tick=$($row.tick) $($event.shooterTeam) $($event.shooterId) $hit")
+        }
+    }
+    if ($row.score -ne $previousScore12) {
+        $expected12.Add("score tick=$($row.tick) score=$($row.score)")
+        $previousScore12 = $row.score
+    }
+    foreach ($event in $row.events) {
+        if ($event.type -eq 'grenadeThrown') {
+            $grenades12++
+            $expected12.Add("grenade tick=$($row.tick) count=$grenades12")
+        }
+    }
+}
+$expected12.Add("Native twelve-wave tick=$($finalRow12.tick) points=$($finalRow12.points) integrity=$($finalRow12.integrity) score=$($finalRow12.score) cleared=$($finalRow12.wave)")
+$actual12 = @($wave12 | Where-Object { $_ -notmatch '^(checkpoint|approach|wave2|wave3|wave4|wave5|wave6|wave7|wave8|wave9|wave10|wave11|wave12) ' })
+for ($i = 0; $i -lt [Math]::Max($actual12.Length, $expected12.Count); $i++) {
+    if ($actual12[$i] -ne $expected12[$i]) {
+        throw "Wave-twelve simulation event $i expected '$($expected12[$i])' got '$($actual12[$i])'"
+    }
+}
+Write-Output "Matched $($expected12.Count) wave-twelve simulation milestones through tick $($finalRow12.tick)."
