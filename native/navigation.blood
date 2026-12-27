@@ -136,9 +136,9 @@ priv fn approach(grid: Grid, entry: Point, attackers: Vec<Soldier>, style: u64, 
         }
     }
     let grouped = plan == 2 || plan == 6
-    for i in 0..19 {
+    for i in 0..(grid.cols / 2 - 1) {
         let x = 36.0 + i.to_f64() * 48.0
-        let .Some(goal) = snap(grid, Point { x, y: 672.0 }, 5) else { continue }
+        let .Some(goal) = snap(grid, Point { x, y: height(grid) - 48.0 }, 5) else { continue }
         let path = route(grid, entry, goal)
         if path.is_empty() { continue }
         let length: f64 = 0.0
@@ -155,14 +155,14 @@ priv fn approach(grid: Grid, entry: Point, attackers: Vec<Soldier>, style: u64, 
             if other.health > 0.0 {
                 let lane = other.lane
                 let gap = std.num.max(lane, x) - std.num.min(lane, x)
-                let depth: f64 = if other.pos.y < 672.0 { 1.0 } else { 0.35 }
+                let depth: f64 = if other.pos.y < height(grid) - 48.0 { 1.0 } else { 0.35 }
                 traffic += std.num.max(0.0, 1.0 - gap / 96.0) * depth
             }
         }
         let drift = std.num.max(entry.x, x) - std.num.min(entry.x, x)
         let preference: f64 = if style == 3 {
             let target: f64 = if alive % 2 == 1 { 0.22 } else { 0.78 }
-            std.num.max(x / 960.0 - target, target - x / 960.0) * 3.0
+            std.num.max(x / width(grid) - target, target - x / width(grid)) * 3.0
         } else if style == 1 && alive > 0 && alive % 3 != 0 {
             std.num.min(3.0, std.num.max(previous - x, x - previous) / 72.0)
         } else { 0.0 }

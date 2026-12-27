@@ -27,7 +27,7 @@ try {
     }
     $optional = "vendor/SDL3_mixer-3.2.6/lib/$Arch/optional"
     Copy-Item "$optional/*ogg-0.dll","$optional/LICENSE.ogg-vorbis.txt" $out -Force
-    Copy-Item first-sector.json $out -Force
+    Copy-Item first-sector.json,second-sector.json $out -Force
     $voices = '../src/assets/ww2/voices'
     Copy-Item "$voices/medic-call.wav","$voices/battlecries.ogg","$voices/SOURCES.md" $out -Force
     $target = if ($Arch -eq 'arm64') {'aarch64'} else {'x86_64'}

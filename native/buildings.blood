@@ -195,7 +195,7 @@ priv fn seek_building(mut enemy: Soldier, grid: Grid, defenders: Vec<Soldier>, a
                 aim_index = i
             }
         }
-        let aim = if aim_index < defenders.len() { defenders[aim_index].pos } else { Point { x: enemy.pos.x, y: 720.0 } }
+        let aim = if aim_index < defenders.len() { defenders[aim_index].pos } else { Point { x: enemy.pos.x, y: height(grid) } }
         let chosen_slot = std.u64.MAX
         let chosen_distance: f64 = 1e20
         for slot in 0..8 {

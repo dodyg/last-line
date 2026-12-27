@@ -24,6 +24,7 @@ priv struct Grid {
     movementMult: f64 = 1.0
     visibilityMult: f64 = 1.0
     day_night_start: u64 = 0
+    arrival_tick: u64 = 0
 }
 
 @derive(std.Json)
@@ -113,6 +114,22 @@ priv struct Sector {
     waves: Vec<Wave> = []
 }
 
+@derive(std.Json)
+priv struct Battlefield {
+    seed: u32
+    grid: Grid
+}
+
+priv fn width(grid: Grid) -> f64 { (grid.cols * grid.cell).to_f64() }
+priv fn height(grid: Grid) -> f64 { (grid.rows * grid.cell).to_f64() }
+priv fn roster_limit(grid: Grid) -> u64 { if grid.cols == 60 { 20 } else { 14 } }
+
+priv fn valid_grid(grid: Grid, number: u64) -> bool {
+    let size = (number == 1 && grid.cols == 40 && grid.rows == 30) ||
+        (number == 2 && grid.cols == 60 && grid.rows == 40)
+    size && grid.cell == 24 && grid.kinds.len() == grid.cols * grid.rows && grid.blocked.len() == grid.kinds.len()
+}
+
 priv fn index_at(p: Point, grid: Grid) -> u64 {
     let row = std.num.min(grid.rows - 1, std.num.max(0.0, p.y).to_u64() / grid.cell)
     let col = std.num.min(grid.cols - 1, std.num.max(0.0, p.x).to_u64() / grid.cell)
@@ -153,10 +170,10 @@ priv fn distance2(a: Point, b: Point) -> f64 {
 priv fn deploy(mut sector: Sector, mut defense: Defense, pos: Point) -> Option<u64> {
     let count = sector.initial.units.len()
     let cost = recruit_cost(4, count)
-    if count >= 14 || defense.points < cost || pos.x < 8.0 || pos.x > 952.0 ||
-        pos.y < 560.0 || pos.y > 708.0 { return .None }
+    if count >= roster_limit(sector.grid) || defense.points < cost || pos.x < 8.0 || pos.x > width(sector.grid) - 8.0 ||
+        pos.y < height(sector.grid) - 160.0 || pos.y > height(sector.grid) - 12.0 { return .None }
     let .Some(dest) = snap(sector.grid, pos, 2) else { return .None }
-    if dest.y < 560.0 { return .None }
+    if dest.y < height(sector.grid) - 160.0 { return .None }
     let id = sector.initial.nextEntityId
     sector.initial.nextEntityId += 1
     defense.points -= cost
@@ -175,7 +192,13 @@ test "blocked recruitment cells resolve in row-major rings" {
 
 
 
-// First sector starts in heavy rain and rotates to light fog after tick 9,000.
+// France summer rotates every 9,000 ticks. The first sector starts in
+// heavy rain and the next starts one weather interval earlier in steady rain.
+priv fn weather_tick(grid: Grid, tick: u64) -> u64 {
+    let elapsed = tick - std.num.min(tick, grid.arrival_tick)
+    let offset: u64 = if grid.rainIntensity == 0.65 { 36000 } else { 0 }
+    (elapsed % 45000 + offset) % 45000
+}
 priv fn weather_visibility(tick: u64) -> f64 { if tick < 9000 || tick >= 45000 { 0.7 } else if tick < 18000 { 0.88 } else if tick < 27000 { 1.0 } else if tick < 36000 { 0.94 } else { 0.84 } }
 priv fn weather_movement(tick: u64) -> f64 { if tick < 9000 || tick >= 45000 { 0.7 } else if tick < 18000 { 0.97 } else if tick < 27000 { 1.0 } else if tick < 36000 { 0.95 } else { 0.85 } }
 priv fn weather_rain(tick: u64) -> f64 { if tick < 9000 || tick >= 45000 { 1.0 } else if tick < 27000 { 0.0 } else if tick < 36000 { 0.3 } else { 0.65 } }

@@ -14,7 +14,7 @@ priv extern service Desktop {
     fn ms() -> f64 = "ll_ms"
     fn rect(x: f32, y: f32, width: f32, height: f32, color: u32) = "ll_rect"
     fn hud(label: [u8]) = "ll_hud"
-    fn load_sector(mut bytes: [u8]) -> u64 = "ll_load_sector"
+    fn load_sector(number: i32, mut bytes: [u8]) -> u64 = "ll_load_sector"
     fn commit_file(from: [u8], to: [u8]) -> i32 = "ll_commit_file"
     fn remove_file(path: [u8]) -> i32 = "ll_remove_file"
     fn open() -> i32 = "ll_open"
@@ -45,6 +45,11 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             }
         }
         if args.len() == 2 && args[0] == "--replay" { return replay(args[1])? }
+        if args.len() == 3 && args[0] == "--cross-check" {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
+            return crossing_check(mut sector, next)?
+        }
         if args.len() == 3 && args[0] == "--save-check" {
             let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
             provide { Desktop } {

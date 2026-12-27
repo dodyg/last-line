@@ -59,7 +59,7 @@ priv fn infantry_speed(unit: Soldier, grid: Grid, base: f64, tick: u64) -> f64 {
     let mut_free_ground: f64 = 1.0
     let mut_free_road: f64 = if unit.role == 6 { 2.0 } else if unit.role == 5 { 1.5 } else { 1.1 }
     let mud_wet: f64 = if vehicle { 0.35 } else { 0.15 }
-    let ground: f64 = if on_road(grid, unit.pos) { mut_free_road } else if in_mud(grid, unit.pos) { 0.5 * (1.0 - weather_rain(tick) * mud_wet) } else { mut_free_ground }
+    let ground: f64 = if on_road(grid, unit.pos) { mut_free_road } else if in_mud(grid, unit.pos) { 0.5 * (1.0 - weather_rain(weather_tick(grid, tick)) * mud_wet) } else { mut_free_ground }
     let foliage_ground: f64 = if is_foliage_kind(kind) { ground * 0.72 } else { ground }
     let stance: f64 = if unit.stance == 2 { 0.55 } else if unit.stance == 1 { 0.78 } else { 1.0 }
     let pace: f64 = if vehicle { 0.9 } else if unit.crawling || unit.terrain_crawling { 0.285 } else if unit.running { 1.2825 } else { 0.6375 * stance }
@@ -67,7 +67,7 @@ priv fn infantry_speed(unit: Soldier, grid: Grid, base: f64, tick: u64) -> f64 {
     let fatigue_speed = 1.0 - 0.15 * unit.fatigue / 100.0 - 0.10 * exhaustion
     let night_speed: f64 = if day_night_night(tick, grid.day_night_start) { if vehicle { 1.0 } else { 0.75 } } else { 1.0 }
     let training_speed: f64 = if vehicle { 1.0 } else { unit.training.speed }
-    base * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * foliage_ground * weather_movement(tick) * night_speed * training_speed
+    base * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * foliage_ground * weather_movement(weather_tick(grid, tick)) * night_speed * training_speed
 }
 
 test "both elevation triangles and the far boundary" {

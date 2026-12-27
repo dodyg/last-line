@@ -11,9 +11,9 @@ priv struct Snapshot {
 priv fn usable(snapshot: Snapshot) -> bool {
     let grid = snapshot.sector.grid
     snapshot.version == 1 &&
-        grid.cell == 24 && grid.cols == 40 && grid.rows == 30 &&
-        grid.kinds.len() == 1200 && grid.blocked.len() == 1200 &&
-        snapshot.sector.initial.units.len() <= 14 &&
+        valid_grid(grid, snapshot.battle.map_number) &&
+        snapshot.sector.initial.units.len() + snapshot.battle.crossed.len() + snapshot.battle.recovering.len() <= roster_limit(grid) &&
+        (snapshot.battle.crossed.is_empty() || captured(snapshot.defense, snapshot.sector)) &&
         snapshot.battle.attackers.len() <= 26 &&
         snapshot.defense.cleared <= snapshot.sector.waves.len() &&
         (!snapshot.battle.active || (snapshot.defense.integrity > 0 &&

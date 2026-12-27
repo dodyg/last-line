@@ -1,0 +1,144 @@
+namespace lastline
+
+// The northern exit is open on the held first sector. Marchers leave the
+// combat roster immediately, but pinned soldiers must recover before arrival.
+priv fn cross_north(mut b: Battle, mut sector: Sector, next: Battlefield, mut d: Defense) {
+    if b.map_number != 1 || !captured(d, sector) { return }
+    let departing = for unit in sector.initial.units {
+        if unit.health > 0.0 && unit.pos.y <= 56.0 { break true }
+    } else { false }
+    if departing {
+        let remaining: Vec<Soldier> = []
+        for unit in sector.initial.units {
+            if unit.health <= 0.0 { continue }
+            if unit.pos.y > 56.0 {
+                remaining.push(unit.clone())
+            } else {
+                let marcher = unit.clone()
+                marcher.route.clear()
+                marcher.running = false
+                marcher.target_id = 0
+                marcher.burst_remaining = 0
+                marcher.order = .None
+                b.crossed.push(move marcher)
+            }
+        }
+        sector.initial.units = move remaining
+    }
+    if b.crossed.is_empty() { return }
+    let waiting = false
+    for unit in mut b.crossed {
+        if unit.pinned {
+            unit.suppression = std.num.max(0.0, unit.suppression - 0.2)
+            unit.pinned = unit.suppression > 5.0
+            if unit.pinned { waiting = true }
+        }
+    }
+    if waiting || !sector.initial.units.is_empty() { return }
+    enter_second(mut b, mut sector, next, mut d)
+}
+
+priv fn enter_second(mut b: Battle, mut sector: Sector, next: Battlefield, mut d: Defense) {
+    let night_start = sector.grid.day_night_start
+    sector.grid = next.grid.clone()
+    sector.grid.arrival_tick = b.tick
+    sector.grid.day_night_start = night_start
+    sector.initial.seed = next.seed
+    for site in mut sector.grid.buildings {
+        site.id = sector.initial.nextEntityId
+        sector.initial.nextEntityId += 1
+    }
+    init_trees(mut sector.grid)
+    // Keep one rifleman in the field even when every survivor is critical.
+    let best: u64 = 0
+    for i in 1..b.crossed.len() {
+        let candidate = b.crossed[i]
+        let current = b.crossed[best]
+        if candidate.health > current.health || (candidate.health == current.health && candidate.id < current.id) {
+            best = i
+        }
+    }
+    let ready: u64 = 0
+    for unit in b.crossed { if unit.health > 25.0 { ready += 1 } }
+    let recovering: Vec<Soldier> = []
+    for i in 0..b.crossed.len() {
+        let unit = b.crossed[i]
+        let patient = unit.health <= 25.0 && i != best
+        let slot = if patient { std.num.max(1, ready) + recovering.len() } else { sector.initial.units.len() }
+        let target = Point { x: width(sector.grid) / 2.0 + (slot % 5).to_f64() * 46.0 - 92.0,
+            y: height(sector.grid) - 180.0 - (slot / 5).to_f64() * 22.0 }
+        let pos = snap(sector.grid, target, 4) ?? target
+        let arrival = Soldier { id: unit.id, pos, lane: pos.x, health: unit.health,
+            xp: unit.xp, training: unit.training, stamina: unit.stamina,
+            morale: std.num.max(82.0, unit.morale), cooldown: 15 }
+        if patient { recovering.push(move arrival) } else { sector.initial.units.push(move arrival) }
+    }
+    b = Battle { map_number: 2, map_width: width(sector.grid), tick: b.tick, rng: b.rng, recovering: move recovering }
+    d = Defense { points: d.points, integrity: d.integrity, score: d.score, clean_streak: d.clean_streak }
+}
+
+// Exercise the exported maps through a partial crossing and a saved march.
+priv fn crossing_check(mut sector: Sector, next: Battlefield) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !valid_grid(sector.grid, 1) || !valid_grid(next.grid, 2) || sector.initial.units.len() != 4 { return 1 }
+    prepare(mut sector)
+    let d = Defense { cleared: sector.waves.len(), score: 505, integrity: 6, points: 286, prep_ticks: 0 }
+    let b = Battle { rng: 11, tick: 47840 }
+    for i in 0..3 { sector.initial.units[i].pos.y = 56.0 }
+    sector.initial.units[0].xp = 3
+    sector.initial.units[0].health = 60.0
+    cross_north(mut b, mut sector, next, mut d)
+    if b.crossed.len() != 3 || sector.initial.units.len() != 1 { return 2 }
+    let pending = Snapshot { battle: move b, defense: d, sector: sector.clone() }
+    let .Some(saved) = decode_snapshot(std.json.encode(pending)) else { return 3 }
+    saved.sector.initial.units[0].pos.y = 36.0
+    cross_north(mut saved.battle, mut saved.sector, next, mut saved.defense)
+    if saved.battle.map_number != 2 || !saved.battle.crossed.is_empty() || saved.battle.tick != 47840 ||
+        saved.defense.cleared != 0 || saved.defense.prep_ticks != 900 || saved.defense.score != 505 ||
+        saved.defense.integrity != 6 || saved.defense.points != 286 || saved.sector.initial.units.len() != 4 { return 4 }
+    let xs: Vec<f64> = [636.0, 684.0, 732.0, 756.0]
+    for i in 0..4 {
+        let unit = saved.sector.initial.units[i]
+        if unit.id != i + 17 || unit.pos.x != xs[i] || unit.pos.y != 780.0 { return 5 }
+    }
+    if saved.sector.initial.units[0].xp != 3 || saved.sector.initial.units[0].health != 60.0 { return 6 }
+    let .Some(arrived) = decode_snapshot(std.json.encode(saved)) else { return 7 }
+    if !begin(mut arrived.battle, mut arrived.defense, arrived.sector) { return 8 }
+    for _ in 0..200 { step(mut arrived.battle, mut arrived.defense, mut arrived.sector) }
+    if arrived.battle.attackers.is_empty() || arrived.battle.attackers[0].route.is_empty() { return 9 }
+    if arrived.battle.attackers[0].route[0].y < 904.0 { return 10 }
+    std.sys.Stdio.write_out("Verified second-sector formation, persistence and combat entry\n")?
+    0
+}
+
+test "pinned marchers recover at the exit and the fittest critical survivor leads" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let pos = Point { x: 300.0, y: 56.0 }
+    let sector = Sector { grid: move grid,
+        initial: Deployment { points: 22, integrity: 20, nextEntityId: 5, seed: 11, units: [
+            Soldier { id: 1, pos, health: 0.0 },
+            Soldier { id: 2, pos, health: 10.0, pinned: true, suppression: 5.3 },
+            Soldier { id: 3, pos, health: 25.0, grenades: 0, morale: 12.0 },
+            Soldier { id: 4, pos, health: 25.0 }
+        ] },
+        waves: [Wave { label: "Last", composition: [], spawnIntervalSeconds: 2.0 }] }
+    let next = Battlefield { seed: 1013904237, grid: Grid { cols: 60, rows: 40, cell: 24,
+        kinds: Vec.filled<u64>(2400, 0), blocked: Vec.filled<u64>(2400, 0), rainIntensity: 0.65 } }
+    let b = Battle { rng: 42, tick: 50000 }
+    let d = Defense {}
+    cross_north(mut b, mut sector, next, mut d)
+    assert b.crossed.is_empty()
+    d.cleared = 1
+    cross_north(mut b, mut sector, next, mut d)
+    assert b.crossed.len() == 3 && b.map_number == 1
+    cross_north(mut b, mut sector, next, mut d)
+    assert b.map_number == 2 && b.rng == 42 && b.recovering.len() == 2
+    assert sector.initial.units.len() == 1 && sector.initial.units[0].id == 3
+    assert sector.initial.units[0].grenades == 4 && sector.initial.units[0].morale == 82.0
+    assert weather_rain(weather_tick(sector.grid, b.tick)) == 0.65
+    assert weather_rain(weather_tick(sector.grid, b.tick + 9000)) == 1.0
+    let camera = sector_camera(sector.grid)
+    assert camera.x == 240.0 && camera.y == 240.0
+    move_camera(mut camera, pos, 1.0, 5000.0, -5000.0)
+    assert camera.x == 480.0 && camera.y == 0.0
+}

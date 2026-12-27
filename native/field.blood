@@ -31,9 +31,9 @@ priv fn field(grid: Grid) needs { Desktop } {
         }
     }
     for building in grid.buildings { draw_building(building) }
-    for i in 0..40 {
-        Desktop.rect(i.to_f32() * 24.0, 560.0, 13.0, 2.0, 0xffdd8a)
-        Desktop.rect(i.to_f32() * 24.0, 664.0, 13.0, 2.0, 0xff9574)
+    for i in 0..grid.cols {
+        Desktop.rect(i.to_f32() * 24.0, height(grid).to_f32() - 160.0, 13.0, 2.0, 0xffdd8a)
+        Desktop.rect(i.to_f32() * 24.0, height(grid).to_f32() - 56.0, 13.0, 2.0, 0xff9574)
     }
 }
 
@@ -64,12 +64,15 @@ priv fn draw_soldier(unit: Soldier, selected: bool, enemy: bool) needs { Desktop
 
 priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malformed, std.json.Bad } {
     let bytes = Vec.filled<u8>(65536, 0)
-    let size = Desktop.load_sector(mut bytes.items.slice_mut(0, 65536))
+    let size = Desktop.load_sector(1, mut bytes.items.slice_mut(0, 65536))
     if size == 0 { return 1 }
     let json = std.text.from_utf8_slice(bytes.view_of()[0..size])?
     let sector = std.json.decode<Sector>(json)?
-    if sector.grid.cell != 24 || sector.grid.cols != 40 || sector.grid.rows != 30 ||
-        sector.grid.kinds.len() != 1200 || sector.grid.blocked.len() != 1200 { return 1 }
+    if !valid_grid(sector.grid, 1) { return 1 }
+    let next_size = Desktop.load_sector(2, mut bytes.items.slice_mut(0, 65536))
+    if next_size == 0 { return 1 }
+    let next = std.json.decode<Battlefield>(std.text.from_utf8_slice(bytes.view_of()[0..next_size])?)?
+    if !valid_grid(next.grid, 2) { return 1 }
     let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
     prepare(mut sector)
     let battle = Battle { rng: sector.initial.seed }
@@ -139,6 +142,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
         if key == 1002 {
             if load_snapshot(save) is .Some(snapshot) {
                 sector = snapshot.sector
+                camera = sector_camera(sector.grid)
                 battle = snapshot.battle
                 d = snapshot.defense
                 saved_tick = battle.tick
@@ -196,7 +200,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             selected = next
         }
         if key == 114 && inside && running && !planning {
-            if deploy(mut sector, mut d, pos) is .Some(id) {
+            if sector.initial.units.len() + battle.crossed.len() + battle.recovering.len() < roster_limit(sector.grid) && deploy(mut sector, mut d, pos) is .Some(id) {
                 selected.clear()
                 selected.push(id)
                 dirty = true
@@ -220,8 +224,19 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
         let steps = advance(mut remainder, now - last, fast, !running || planning)
         last = now
         let was_active = battle.active
+        let before = battle.map_number
+        let crossed = battle.crossed.len()
         for _ in 0..steps {
             step(mut battle, mut d, mut sector)
+            cross_north(mut battle, mut sector, next, mut d)
+        }
+        if before != battle.map_number || crossed != battle.crossed.len() {
+            dirty = true
+            selected.clear()
+            if before != battle.map_number {
+                camera = sector_camera(sector.grid)
+                Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+            }
         }
         if was_active != battle.active { dirty = true }
         if battle.active && battle.tick >= saved_tick + 30 {
@@ -246,13 +261,18 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
 
 priv fn draw(sector: Sector, battle: Battle, d: Defense, selected: [u64], planning: bool, paused: bool, fast: bool, note: str) needs { Desktop } {
     field(sector.grid)
+    if battle.map_number == 1 && captured(d, sector) {
+        Desktop.rect(0.0, 56.0, width(sector.grid).to_f32(), 3.0, 0x94ffce)
+    }
     for unit in sector.initial.units { draw_soldier(unit, selected_id(selected, unit.id), false) }
     for enemy in battle.attackers { draw_soldier(enemy, false, true) }
     for g in battle.grenades {
         if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, g.pos.y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
     }
     let speed = if planning { "PLANNING" } else if paused { "PAUSED" } else if fast { "2x" } else { "1x" }
-    let phase = if d.integrity == 0 { "DEFEAT" } else if captured(d, sector) { "SECTOR HELD" } else if battle.active {
+    let phase = if d.integrity == 0 { "DEFEAT" } else if captured(d, sector) {
+        if battle.map_number == 1 { "MOVE NORTH  ${battle.crossed.len()} ACROSS" } else { "SECTOR HELD" }
+    } else if battle.active {
         if d.cleared < sector.waves.len() { sector.waves[d.cleared].label } else { "WAVE" }
     } else if d.cleared > 0 {
         "PREP ${(d.prep_ticks + 29) / 30}"
@@ -260,6 +280,6 @@ priv fn draw(sector: Sector, battle: Battle, d: Defense, selected: [u64], planni
     let cost = recruit_cost(4, sector.initial.units.len())
     let squad = selected.len()
     let status = if note.is_empty() { "" } else { "       $note" }
-    Desktop.hud("LAST LINE     /     $phase      $speed       ${d.points} pts       Line ${d.integrity}       Score ${d.score}       Squad $squad       Rifleman $cost pts$status")
+    Desktop.hud("LAST LINE  ${battle.map_number}  /  $phase      $speed       ${d.points} pts       Line ${d.integrity}       Score ${d.score}       Squad $squad       Rifleman $cost pts$status")
 }
 

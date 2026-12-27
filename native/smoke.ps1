@@ -11,6 +11,8 @@ foreach ($file in Get-ChildItem $folder -Include *.dll,*.exe -Recurse) {
         if ($reader.ReadUInt16() -ne 0xaa64) { throw "Expected ARM64 image $file" }
     } finally { $stream.Dispose() }
 }
+& (Join-Path $folder LastLine.exe) --cross-check "$folder/first-sector.json" "$folder/second-sector.json"
+if ($LASTEXITCODE -ne 0) { throw "Sector crossing failed at check $LASTEXITCODE" }
 $probe = [IO.Path]::GetTempFileName()
 try {
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $folder 'LastLine.exe'))

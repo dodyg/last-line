@@ -273,9 +273,9 @@ void ll_hud(const unsigned char *bytes, size_t len) {
     SDL_RenderTexture(renderer,help,NULL,&controls);
 }
 
-size_t ll_load_sector(unsigned char *dest, size_t capacity) {
+size_t ll_load_sector(int number, unsigned char *dest, size_t capacity) {
     char path[1024];
-    SDL_snprintf(path,sizeof path,"%sfirst-sector.json",SDL_GetBasePath());
+    SDL_snprintf(path,sizeof path,"%s%s",SDL_GetBasePath(),number == 2 ? "second-sector.json" : "first-sector.json");
     size_t size = 0;
     void *data = SDL_LoadFile(path, &size);
     if (!data) return 0;
