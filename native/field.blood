@@ -92,7 +92,7 @@ priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selecte
         if enemy { 0xff8762 } else { 0xb9e391 })
 }
 
-priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malformed, std.json.Bad } {
+priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.Malformed, std.json.Bad, std.sys.IoError } {
     let bytes = Vec.filled<u8>(65536, 0)
     let size = Desktop.load_sector(1, mut bytes.items.slice_mut(0, 65536))
     if size == 0 { return 1 }
@@ -125,17 +125,55 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
     let saved_tick: u64 = 0
     let note = ""
     let note_until: f64 = 0.0
+    let gate_phase: u64 = 0
+    let gate_frames: u64 = 0
+    let gate_boosts: u64 = 0
+    let gate_collapsed: u64 = 0
+    let gate_losses: u64 = 0
+    let gate_plan_tick: u64 = 0
+    let gate_plan_origin = sector.initial.units[0].pos
+    let gate_route_staged = false
+    let gate_staged_frozen = false
+    let gate_moved = false
     loop {
         let status = Desktop.frame()
         if status < 0 { return 1 }
         if status == 0 {
+            if gate { return 2 }
             if dirty {
                 save_current(save, d, battle, sector)
             }
             return 0
         }
-        let key = Desktop.action()
         let now = Desktop.ms()
+        if gate && !Desktop.gpu_ready() { return 2 }
+        if gate && !battle.active && d.integrity > 0 && !captured(d, sector) &&
+            (d.cleared == 4 || d.cleared == 11) && d.integrity < 100 {
+            d.integrity = 100
+            gate_boosts += 1
+        }
+        let scripted = if gate {
+            gate_policy(gate_phase, scene.enabled && Desktop.gpu_ready(), battle, d, sector,
+                selected.view_of(), planning)
+        } else { GateInput {} }
+        if gate && scripted.finished {
+            let survivors = sector.initial.units.len()
+            let report = gate_report(battle.tick, d, gate_collapsed, gate_losses, gate_boosts,
+                gate_frames, survivors)
+            std.sys.Stdio.write_out("$report\n")?
+            let problem = gate_verify(battle, d, sector, gate_collapsed, gate_losses,
+                gate_route_staged, gate_staged_frozen, gate_moved)
+            if problem != 0 { return problem }
+            std.sys.Stdio.write_out("Verified generated sector gate through wave 15 and north exit\n")?
+            return 0
+        }
+        if gate { gate_frames += 1 }
+        if gate && (gate_frames > 30000 || d.integrity == 0) { return 2 }
+        if gate && gate_phase == 6 && planning {
+            gate_route_staged = !sector.initial.units[0].route.is_empty()
+            gate_staged_frozen = battle.tick == gate_plan_tick
+        }
+        let key = if gate { scripted.key } else { Desktop.action() }
         if key == 110 {
             clear_save(save)
             return 2
@@ -156,6 +194,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
                 note = "Orders discarded"
                 note_until = now + 1800.0
             } else {
+                if gate { return 2 }
                 if dirty {
                     save_current(save, d, battle, sector)
                 }
@@ -209,6 +248,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
                     saved_running.push(unit.running)
                 }
                 note = "Planning"
+                if gate { gate_plan_tick = battle.tick }
             }
             note_until = now + 1800.0
         }
@@ -221,7 +261,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             }
         }
         if key == 102 { fast = !fast }
-        let pointer = Point { x: Desktop.x(), y: Desktop.y() }
+        let pointer = if gate { scripted.pointer } else { Point { x: Desktop.x(), y: Desktop.y() } }
         update_camera(mut camera, now - last, key, pointer)
         let inside = pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0
         if key == 118 { scene.enabled = !scene.enabled }
@@ -236,7 +276,8 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             for unit in sector.initial.units {
                 if unit.health > 0.0 && distance2(unit.pos, pos) < 400.0 { clicked = .Some(unit.id) }
             }
-            let next = choose_selection(selected.view_of(), clicked, Desktop.shift())
+            let next = choose_selection(selected.view_of(), clicked,
+                if gate { scripted.shift } else { Desktop.shift() })
             selected = next
         }
         if key == 114 && inside && running && !planning {
@@ -270,6 +311,10 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             visual_step(mut scene, mut battle, mut d, mut sector)
             cross_north(mut battle, mut sector, next, mut d)
         }
+        if gate && gate_phase >= 6 && !planning && d.integrity > 0 && battle.map_number == 1 {
+            let unit = sector.initial.units[0]
+            if unit.health > 0.0 && distance2(unit.pos, gate_plan_origin) > 1.0 { gate_moved = true }
+        }
         if before != battle.map_number || crossed != battle.crossed.len() {
             dirty = true
             selected.clear()
@@ -279,12 +324,20 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
                 Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
             }
         }
+        if gate && battle.map_number == 1 {
+            let dead: u64 = 0
+            for unit in sector.initial.units { if unit.health <= 0.0 { dead += 1 } }
+            if dead > gate_losses { gate_losses = dead }
+            let ruined: u64 = 0
+            for site in sector.grid.buildings { if site.destroyed { ruined += 1 } }
+            if ruined > gate_collapsed { gate_collapsed = ruined }
+        }
         if was_active != battle.active { dirty = true }
         if battle.active && battle.tick >= saved_tick + 30 {
             dirty = true
             saved_tick = battle.tick
         }
-        if dirty && !planning && now - last_save >= 500.0 {
+        if dirty && !planning && !gate && now - last_save >= 500.0 {
             if save_current(save, d, battle, sector) {
                 note = "Saved"
             } else {
@@ -297,6 +350,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
         let visible_note = if now < note_until { note } else { "" }
         draw(mut scene, sector, battle, d, camera.zoom.to_f32(), selected.view_of(), planning, paused, fast, visible_note)
         Desktop.present()
+        if gate && gate_phase < 8 { gate_phase += 1 }
     }
 }
 

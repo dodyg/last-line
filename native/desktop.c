@@ -26,6 +26,7 @@ static float camera_x, camera_y, zoom = 1.0f, drag_x, drag_y;
 static bool dragging;
 static bool shift_click;
 static bool field_test;
+static bool gate_test;
 static TTF_Font *hud_font;
 static SDL_Texture *hud;
 static int frame;
@@ -66,6 +67,7 @@ static bool make_title(void) {
 
 int ll_open(void) {
     field_test = GetEnvironmentVariableA("LASTLINE_FIELD_TEST", NULL, 0) != 0;
+    gate_test = GetEnvironmentVariableA("LASTLINE_GATE_TEST", NULL, 0) != 0;
     smoke = GetEnvironmentVariableA("LASTLINE_SMOKE", NULL, 0) != 0;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) || !TTF_Init() || !MIX_Init())
         return report("initialize");
@@ -260,6 +262,13 @@ bool ll_shift(void) { return shift_click; }
 double ll_x(void) { return pointer_x; }
 double ll_y(void) { return pointer_y; }
 double ll_ms(void) {
+    // The scripted gate steps five fixed simulation ticks per frame without
+    // waiting for wall-clock time to pass.
+    static double gate_ms;
+    if (gate_test) {
+        gate_ms += 250.0;
+        return gate_ms;
+    }
     return 1000.0 * (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
 }
 

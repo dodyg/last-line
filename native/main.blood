@@ -60,6 +60,11 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Ov
             let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
             return terrain_check(mut sector, next)?
         }
+        if args.len() == 3 && args[0] == "--gate-check" {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
+            return gate_check(mut sector, next)?
+        }
         if args.len() == 3 && args[0] == "--cross-check" {
             let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
             let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
@@ -87,6 +92,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Ov
                 return unit_preview(mut sector)
             }
             if !smoking {
+                if std.sys.Env.var("LASTLINE_GATE_TEST").is_some() { return play("", true)? }
                 let save_path = "lastline-save.json"
                 if std.sys.Env.var("LASTLINE_SAVE") is .Some(path) {
                     save_path = path
@@ -105,7 +111,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Ov
                     }
                 }
                 loop {
-                    let result = play(save_path)?
+                    let result = play(save_path, false)?
                     if result != 2 { return result }
                 }
             }
