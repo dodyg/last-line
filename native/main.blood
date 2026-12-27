@@ -37,9 +37,9 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     provide { std.sys.Host } {
         smoking = std.sys.Env.var("LASTLINE_SMOKE").is_some()
         let args = std.os.args()
-        if args.len() == 2 && (args[0] == "--simulate" || args[0] == "--benchmark" || args[0] == "--simulate-two" || args[0] == "--simulate-three" || args[0] == "--simulate-four" || args[0] == "--simulate-five" || args[0] == "--simulate-six" || args[0] == "--simulate-seven") {
+        if args.len() == 2 && (args[0] == "--simulate" || args[0] == "--benchmark" || args[0] == "--simulate-two" || args[0] == "--simulate-three" || args[0] == "--simulate-four" || args[0] == "--simulate-five" || args[0] == "--simulate-six" || args[0] == "--simulate-seven" || args[0] == "--simulate-eight") {
             let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
-            let waves: u64 = if args[0] == "--simulate-two" { 2 } else if args[0] == "--simulate-three" { 3 } else if args[0] == "--simulate-four" { 4 } else if args[0] == "--simulate-five" { 5 } else if args[0] == "--simulate-six" { 6 } else if args[0] == "--simulate-seven" { 7 } else { 1 }
+            let waves: u64 = if args[0] == "--simulate-two" { 2 } else if args[0] == "--simulate-three" { 3 } else if args[0] == "--simulate-four" { 4 } else if args[0] == "--simulate-five" { 5 } else if args[0] == "--simulate-six" { 6 } else if args[0] == "--simulate-seven" { 7 } else if args[0] == "--simulate-eight" { 8 } else { 1 }
             provide { Desktop } {
                 return simulate_first(mut sector, args[0] == "--benchmark", waves)?
             }

@@ -80,6 +80,7 @@ priv struct Soldier {
     deployment_ticks: u32 = 0
     deployment_facing: f64 = 0.0
     packing_ticks: u32 = 0
+    sapper_leader: u64 = 0
 }
 
 @derive(std.Json)

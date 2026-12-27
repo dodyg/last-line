@@ -79,15 +79,17 @@ try {
     const wave5Positions = [];
     const wave6Positions = [];
     const wave7Positions = [];
+    const wave8Positions = [];
     const wave2Ticks = [1942,2000,2100,2200,2300,2400,2500,2600,2700,2800,2900,3000,3050,3100,3150,3200,3300,3400,3500,4000,4500,5000,6000,7000,8000,9000,9213];
     const lines = [];
-    const stopWave = id === 'first-sector-wave2' ? 2 : id === 'first-sector-wave3' ? 3 : id === 'first-sector-wave4' ? 4 : id === 'first-sector-wave5' ? 5 : id === 'first-sector-wave6' ? 6 : id === 'first-sector-wave7' ? 7 : 1;
+    const stopWave = id === 'first-sector-wave2' ? 2 : id === 'first-sector-wave3' ? 3 : id === 'first-sector-wave4' ? 4 : id === 'first-sector-wave5' ? 5 : id === 'first-sector-wave6' ? 6 : id === 'first-sector-wave7' ? 7 : id === 'first-sector-wave8' ? 8 : 1;
     let calledSecond = false;
     let calledThird = false;
     let calledFourth = false;
     let calledFifth = false;
     let calledSixth = false;
     let calledSeventh = false;
+    let calledEighth = false;
     const phase = () => s.phase + '/' + s.scheduler.phase;
     for (let tick = 1; tick <= limit; tick++) {
       const before = phase();
@@ -101,41 +103,45 @@ try {
         const unit = s.units.find(u => u.team === 'friendly');
         const pos = { x: unit.pos.x, y: unit.pos.y - 24 };
         const moved = issue({ type: 'move', unitId: unit.id, pos });
-        if (id === 'first-sector' || id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7') {
+        if (id === 'first-sector' || id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') {
           assert(moved);
           assert(issue({ type: 'recruit', role: 'rifleman', pos: { x: 340, y: 610 } }));
         }
         if (mode === 'campaign') assert(issue({ type: 'callWave' }));
       }
-      if ((id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7') && !calledSecond && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 1) {
+      if ((id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') && !calledSecond && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 1) {
         assert(issue({ type: 'callWave' }));
         calledSecond = true;
       }
-      if ((id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7') && !calledThird && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 2) {
+      if ((id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') && !calledThird && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 2) {
         assert(issue({ type: 'callWave' }));
         calledThird = true;
       }
-      if ((id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7') && !calledFourth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 3) {
+      if ((id === 'first-sector-wave4' || id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') && !calledFourth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 3) {
         assert(issue({ type: 'callWave' }));
         calledFourth = true;
       }
-      if ((id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7') && !calledFifth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 4) {
-        if (id === 'first-sector-wave6' || id === 'first-sector-wave7') api.setIntegrity(100);
+      if ((id === 'first-sector-wave5' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') && !calledFifth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 4) {
+        if (id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') api.setIntegrity(100);
         assert(issue({ type: 'callWave' }));
         calledFifth = true;
       }
-      if ((id === 'first-sector-wave6' || id === 'first-sector-wave7') && !calledSixth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 5) {
+      if ((id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') && !calledSixth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 5) {
         assert(issue({ type: 'callWave' }));
         calledSixth = true;
       }
-      if (id === 'first-sector-wave7' && !calledSeventh && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 6) {
+      if ((id === 'first-sector-wave7' || id === 'first-sector-wave8') && !calledSeventh && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 6) {
         assert(issue({ type: 'callWave' }));
         calledSeventh = true;
+      }
+      if (id === 'first-sector-wave8' && !calledEighth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 7) {
+        assert(issue({ type: 'callWave' }));
+        calledEighth = true;
       }
       events = [];
       api.step(1);
       assert.equal(s.ticks, tick);
-      if ((id === 'first-sector-wave6' || id === 'first-sector-wave7') && tick === 15582) events.push({ type: 'fixtureIntegrity', value: 100 });
+      if ((id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') && tick === 15582) events.push({ type: 'fixtureIntegrity', value: 100 });
       if (id === "first-sector" && [400, 600, 800, 1000, 1030, 1056, 1105].includes(tick)) {
         for (const u of s.units.filter(u => u.team === "enemy")) {
           approach.push({tick, id: u.id, x: u.pos.x, y: u.pos.y});
@@ -161,6 +167,9 @@ try {
       if (id === 'first-sector-wave7' && s.scheduler.waveIndex >= 6 && (tick % 100 === 0 || end)) {
         for (const u of s.units) wave7Positions.push({ tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y });
       }
+      if (id === 'first-sector-wave8' && s.scheduler.waveIndex >= 7 && (tick % 100 === 0 || end)) {
+        for (const u of s.units) wave8Positions.push({ tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y });
+      }
       lines.push(JSON.stringify({
         tick, commands, events, rng: s.rng.s, battery: s.enemyArtilleryRng.s,
         phase: phase(), wave: s.scheduler.waveIndex, points: s.points,
@@ -169,13 +178,14 @@ try {
       if (before !== phase() || end) snapshots.push(api.getState());
       if (end) break;
     }
-    if (id === 'first-sector' || id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave6' || id === 'first-sector-wave7') assert.equal(phase(), 'running/prep');
+    if (id === 'first-sector' || id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4' || id === 'first-sector-wave6' || id === 'first-sector-wave7' || id === 'first-sector-wave8') assert.equal(phase(), 'running/prep');
     if (id === 'first-sector-wave5') assert(phase() === 'running/prep' || s.phase === 'defeat');
     if (id === 'first-sector-wave2') assert.equal(s.scheduler.waveIndex, 2);
     if (id === 'first-sector-wave3') assert.equal(s.scheduler.waveIndex, 3);
     if (id === 'first-sector-wave4') assert.equal(s.scheduler.waveIndex, 4);
     if (id === 'first-sector-wave6') assert.equal(s.scheduler.waveIndex, 6);
     if (id === 'first-sector-wave7') assert.equal(s.scheduler.waveIndex, 7);
+    if (id === 'first-sector-wave8') assert.equal(s.scheduler.waveIndex, 8);
     if (id === 'breach') assert.equal(s.phase, 'defeat');
     if (approach.length) emit('first-sector.approach.json', approach);
     if (wave2Positions.length) emit('first-sector-wave2.approach.json', wave2Positions);
@@ -184,6 +194,7 @@ try {
     if (wave5Positions.length) emit('first-sector-wave5.approach.json', wave5Positions);
     if (wave6Positions.length) emit('first-sector-wave6.approach.json', wave6Positions);
     if (wave7Positions.length) emit('first-sector-wave7.approach.json', wave7Positions);
+    if (wave8Positions.length) emit('first-sector-wave8.approach.json', wave8Positions);
     emit(id + '.jsonl', lines.join('\n') + '\n');
     emit(id + '.saves.json', snapshots);
     return { id, seed, country, mode, size, ticks: s.ticks, outcome: phase() };
@@ -197,6 +208,7 @@ try {
     capture('first-sector-wave5', 11, 'france', 'campaign', 'small', 30000),
     capture('first-sector-wave6', 11, 'france', 'campaign', 'small', 30000),
     capture('first-sector-wave7', 11, 'france', 'campaign', 'small', 30000),
+    capture('first-sector-wave8', 11, 'france', 'campaign', 'small', 40000),
     capture('breach', 11, 'france', 'campaign', 'small', 5),
   ];
   for (const file of readdirSync('tests/balance-seeds').sort()) {
