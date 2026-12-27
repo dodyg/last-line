@@ -48,28 +48,13 @@ priv fn record_shots(mut events: Vec<Effect>, team: Vec<Soldier>, enemy: bool, g
     }
 }
 
-// Breakthroughs and successful transport withdrawals also set health to zero.
-priv fn destroyed_vehicle(unit: Soldier, grid: Grid) -> bool {
-    if unit.health > 0.0 || unit.pos.y >= height(grid) - 56.0 { return false }
-    if unit.role == 5 && unit.transport_passengers == 0 && unit.health == 0.0 {
-        let exit = Point { x: unit.transport_exit_x, y: unit.transport_exit_y }
-        if distance2(unit.pos, exit) <= 18.0 * 18.0 { return false }
-    }
-    true
-}
-
 // Observe every simulation step, including frames that advance several ticks.
 // Only active projectiles and live vehicles can generate new impact events.
 priv fn visual_step(mut scene: Scene, mut b: Battle, mut d: Defense, mut sector: Sector) {
     let active = b.active
     let flying: Vec<u64> = []
-    let vehicles: Vec<u64> = []
     if active {
         for i in 0..b.grenades.len() { if !b.grenades[i].exploded { flying.push(i) } }
-        for i in 0..b.attackers.len() {
-            let u = b.attackers[i]
-            if u.health > 0.0 && is_vehicle_role(u.role) { vehicles.push(i) }
-        }
     }
     let before = b.tick
     step(mut b, mut d, mut sector)
@@ -87,10 +72,8 @@ priv fn visual_step(mut scene: Scene, mut b: Battle, mut d: Defense, mut sector:
         let g = b.grenades[i]
         if g.exploded { explosion(mut scene.effects, sector.grid, g.goal, b.tick, 1.0) }
     }
-    for i in vehicles {
-        let u = b.attackers[i]
-        if !destroyed_vehicle(u, sector.grid) { continue }
-        explosion(mut scene.effects, sector.grid, u.pos, b.tick, 1.55)
+    for wreck in sector.grid.wrecks {
+        if wreck.tick == b.tick { explosion(mut scene.effects, sector.grid, wreck.pos, b.tick, 1.55) }
     }
     record_shots(mut scene.effects, sector.initial.units, false, sector.grid, b.tick)
     record_shots(mut scene.effects, b.attackers, true, sector.grid, b.tick)
@@ -201,7 +184,9 @@ priv fn combat_preview(mut sector: Sector) -> u8 needs { Desktop } {
         let shot = b.tick == 1143
         let fire = blast_tick > 0 && b.tick == blast_tick + 5
         let smoke = blast_tick > 0 && b.tick == blast_tick + 76
-        if !shot && !fire && !smoke { continue }
+        let aftermath = blast_tick > 0 && b.tick == blast_tick + 150
+        if !shot && !fire && !smoke && !aftermath { continue }
+        if aftermath && sector.grid.scars.is_empty() { return 6 }
         if Desktop.frame() != 1 { return 2 }
         if shot {
             if scene.effects.is_empty() || scene.effects[0].shooter == 0 { return 3 }
@@ -219,11 +204,11 @@ priv fn combat_preview(mut sector: Sector) -> u8 needs { Desktop } {
             }
         }
         draw(mut scene, sector, b, d, if shot { 2.0 } else { 3.0 }, empty.view_of(), false, true, false, "Tick ${b.tick}")
-        if !Desktop.capture_scene(if shot { 8 } else if fire { 9 } else { 10 }) { return 4 }
+        if !Desktop.capture_scene(if shot { 8 } else if fire { 9 } else if smoke { 10 } else { 11 }) { return 4 }
         Desktop.present()
         frames += 1
     }
-    if frames == 3 && d.cleared == 1 && d.score == 55 && d.integrity == 20 { 0 } else { 5 }
+    if frames == 4 && d.cleared == 1 && d.score == 55 && d.integrity == 20 { 0 } else { 5 }
 }
 
 test "shots replace a previous trail and redraw identically while paused" {
@@ -259,16 +244,5 @@ test "one new blast survives wave clearance then expires without replaying old g
     assert scene.effects.len() == 1
     visual_step(mut scene, mut b, mut d, mut sector)
     assert scene.effects.is_empty() && b.rng == 11
-}
-
-test "withdrawals and breakthroughs do not create vehicle explosions" {
-    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds: [], blocked: [] }
-    let truck = Soldier { id: 11, role: 5, health: 0.0,
-        pos: Point { x: 100.0, y: 15.0 }, transport_exit_x: 100.0, transport_exit_y: 12.0 }
-    assert !destroyed_vehicle(truck, grid)
-    truck.pos.y = 300.0
-    assert destroyed_vehicle(truck, grid)
-    truck.role = 8
-    truck.pos.y = 664.0
-    assert !destroyed_vehicle(truck, grid)
+    assert sector.grid.scars.len() == 1
 }

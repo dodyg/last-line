@@ -1,0 +1,90 @@
+namespace lastline
+
+@derive(Copy)
+priv struct VehicleStart {
+    index: u64
+    pos: Point
+}
+
+// Sector-local cosmetic history. No combat RNG, navigation or entity IDs.
+@derive(Copy, std.Json)
+priv struct Track {
+    id: u64
+    start: Point
+    end: Point
+}
+
+@derive(Copy, std.Json)
+priv struct Wreck {
+    pos: Point
+    facing: Point
+    role: u64
+    tick: u64
+}
+
+priv fn dry_ground(grid: Grid, p: Point) -> bool {
+    if p.x < 0.0 || p.y < 0.0 || p.x >= width(grid) || p.y >= height(grid) { return false }
+    let kind = grid.kinds[index_at(p, grid)]
+    kind != 5 && kind != 9 && kind != 10
+}
+
+priv fn scorch(mut grid: Grid, p: Point) {
+    if !dry_ground(grid, p) { return }
+    if grid.scars.len() >= 256 {
+        for i in 1..grid.scars.len() { grid.scars[i - 1] = grid.scars[i] }
+        grid.scars[255] = p
+    } else { grid.scars.push(p) }
+    grid.damage_revision += 1
+}
+
+priv fn last_track(grid: Grid, id: u64) -> Option<u64> {
+    let i = grid.tracks.len()
+    while i > 0 {
+        i -= 1
+        if grid.tracks[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn record_track(mut grid: Grid, id: u64, start: Point, end: Point) {
+    let length = std.f64.sqrt(distance2(start, end))
+    if length < 0.01 || length > 8.0 { return }
+    let dx = (end.x - start.x) / length
+    let dy = (end.y - start.y) / length
+    for i in 0..3 {
+        let x = start.x + dx * length * i.to_f64() * 0.5
+        let y = start.y + dy * length * i.to_f64() * 0.5
+        for j in 0..3 {
+            let offset = j.to_f64() * 7.0 - 7.0
+            if !dry_ground(grid, Point { x: x - dy * offset, y: y + dx * offset }) { return }
+        }
+    }
+    if last_track(grid, id) is .Some(i) {
+        let prior = grid.tracks[i]
+        let f = direction_to(prior.start, prior.end, Point { x: dx, y: dy })
+        if distance2(prior.end, start) < 1.0 && distance2(prior.start, end) < 576.0 && f.x * dx + f.y * dy > 0.985 {
+            grid.tracks[i].end = end
+            return
+        }
+    }
+    let mark = Track { id, start, end }
+    if grid.tracks.len() >= 256 {
+        for i in 1..grid.tracks.len() { grid.tracks[i - 1] = grid.tracks[i] }
+        grid.tracks[255] = mark
+    } else { grid.tracks.push(mark) }
+}
+
+// Called only on lethal damage. A withdrawal or breach also zeros health.
+priv fn record_wreck(mut grid: Grid, unit: Soldier, tick: u64) {
+    if !is_vehicle_role(unit.role) { return }
+    let facing = Point { x: 0.0, y: 1.0 }
+    if last_track(grid, unit.id) is .Some(i) {
+        facing = direction_to(grid.tracks[i].start, grid.tracks[i].end, facing)
+    }
+    let wreck = Wreck { pos: unit.pos, facing, role: unit.role, tick }
+    if grid.wrecks.len() >= 24 {
+        for i in 1..grid.wrecks.len() { grid.wrecks[i - 1] = grid.wrecks[i] }
+        grid.wrecks[23] = wreck
+    } else { grid.wrecks.push(wreck) }
+    scorch(mut grid, unit.pos)
+}

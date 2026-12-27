@@ -324,6 +324,7 @@ priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, fr
         let damage = weapon_damage(shooter, friendly)
         targets[best].health -= damage
         if targets[best].health <= 0.0 {
+            record_wreck(mut grid, targets[best], tick)
             shooter.xp += 1
             for j in 0..targets.len() {
                 if targets[j].health > 0.0 && distance2(targets[j].pos, target) <= 128.0 * 128.0 {
@@ -708,6 +709,13 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
             sector.initial.nextEntityId += 1
         }
     }
+    let wheels: Vec<VehicleStart> = []
+    for i in 0..b.attackers.len() {
+        let unit = b.attackers[i]
+        if unit.health > 0.0 && is_vehicle_role(unit.role) {
+            wheels.push(VehicleStart { index: i, pos: unit.pos })
+        }
+    }
     // The scheduler runs before impacts. A last kill clears the wave next tick.
     let remaining = for attacker in b.attackers {
         if attacker.health > 0.0 { break true }
@@ -880,6 +888,10 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
     }
     separate(mut sector.initial.units, sector.grid)
     separate(mut b.attackers, sector.grid)
+    for wheel in wheels {
+        let unit = b.attackers[wheel.index]
+        if unit.health > 0.0 { record_track(mut sector.grid, unit.id, wheel.pos, unit.pos) }
+    }
     let weather_rate = if b.map_number == 1 { weather_exposure_rate(b.tick) } else {
         let phase = weather_tick(sector.grid, b.tick)
         if phase >= 36000 { 0.35 } else if phase >= 27000 { 0.15 } else { weather_exposure_rate(phase) }

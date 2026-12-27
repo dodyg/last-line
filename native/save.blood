@@ -86,6 +86,9 @@ priv fn write_snapshot(path: str, snapshot: Snapshot) -> bool needs { std.sys.Fs
 test "snapshot encoding preserves the first wave state" {
     let grid = Grid { cols: 40, rows: 30, cell: 24,
         kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let at = Point { x: 120.0, y: 150.0 }
+    record_track(mut grid, 19, Point { x: 115.0, y: 150.0 }, at)
+    record_wreck(mut grid, Soldier { id: 19, role: 8, pos: at, health: 0.0 }, 190)
     let unit = Soldier { id: 17, pos: Point { x: 330.0, y: 600.0 }, health: 100.0, lane: 516.0 }
     let initial = Deployment { units: [move unit], points: 22, integrity: 20, nextEntityId: 22, seed: 11 }
     let enemy = Soldier { id: 22, pos: Point { x: 516.0, y: 54.7 }, health: 70.0, lane: 516.0 }
@@ -115,6 +118,9 @@ test "snapshot encoding preserves the first wave state" {
     assert decoded.battle.attackers[0].id == 22
     assert decoded.sector.initial.units[0].pos.x == 330.0
     assert decoded.defense.points == 20
+    assert decoded.sector.grid.tracks[0].end.x == 120.0
+    assert decoded.sector.grid.scars[0].y == 150.0
+    assert decoded.sector.grid.wrecks[0].facing.x == 1.0
 }
 
 test "corrupt and foreign snapshots are rejected" {

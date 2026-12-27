@@ -1,0 +1,105 @@
+namespace lastline
+
+// Sample each ring on the terrain, including the raised road surface.
+priv fn scar_edge(grid: Grid, p: Point, i: u64, radius: f64, lift: f64) -> Vertex {
+    let angle = (i % 16).to_f64() * 0.3926990817
+    let seed = p.x * 0.27 + p.y * 0.19
+    let r = radius * (1.0 + 0.14 * std.f64.sin(angle * 5.0 + seed) + 0.09 * std.f64.cos(angle * 7.0 - seed))
+    let v = ground_vertex(grid, p.x + std.f64.cos(angle) * r, p.y + std.f64.sin(angle) * r)
+    v.z += lift
+    v
+}
+
+priv fn scar_mesh(mut mesh: Vec<f32>, grid: Grid, p: Point) {
+    let core = ground_vertex(grid, p.x, p.y)
+    core.z += 1.0
+    for i in 0..16 {
+        let a = scar_edge(grid, p, i, 7.0, 1.4)
+        let b = scar_edge(grid, p, i + 1, 7.0, 1.4)
+        let c = scar_edge(grid, p, i, 12.0, 2.8)
+        let d = scar_edge(grid, p, i + 1, 12.0, 2.8)
+        triangle(mut mesh, core, a, b, 0x33281e)
+        quad(mut mesh, a, c, d, b, if i < 8 { 0x524333 } else { 0x403323 })
+        quad(mut mesh, c, scar_edge(grid, p, i, 19.0, 0.95), scar_edge(grid, p, i + 1, 19.0, 0.95), d,
+            if i % 3 == 0 { 0x796249 } else { 0x69533b })
+        if i % 3 == 1 {
+            let clod = scar_edge(grid, p, i, 22.0, 0.3)
+            crown(mut mesh, clod, 2.4, 2.0, 0x53412e)
+        }
+    }
+}
+
+priv fn fallen_tree(grid: Grid, i: u64) -> bool {
+    i < grid.tree_record.len() && grid.tree_record[i] != 0 && grid.kinds[i] == 0 &&
+        i < grid.tree_cleared.len() && !grid.tree_cleared[i]
+}
+
+priv fn timber_mesh(mut mesh: Vec<f32>, grid: Grid, p: Vertex, i: u64) {
+    box_mesh(mut mesh, p.x - 2.5, p.y - 2.5, p.z, 5.0, 5.0, 6.0, 0x493326)
+    box_mesh(mut mesh, p.x - 2.0, p.y - 2.0, p.z + 6.0, 4.0, 4.0, 0.6, 0xd3a36a)
+    let angle = i.to_f64() * 2.4
+    let dx = std.f64.cos(angle)
+    let dy = std.f64.sin(angle)
+    let start = Vertex { x: p.x + dx * 5.0, y: p.y + dy * 5.0, z: p.z + 2.4 }
+    let end = ground_vertex(grid, p.x + dx * 24.0, p.y + dy * 24.0)
+    end.z += 1.8
+    for j in 0..6 {
+        let a = log_edge(start, dx, dy, j, 2.4)
+        let b = log_edge(start, dx, dy, j + 1, 2.4)
+        let c = log_edge(end, dx, dy, j, 1.8)
+        let d = log_edge(end, dx, dy, j + 1, 1.8)
+        quad(mut mesh, a, b, d, c, if j % 2 == 0 { 0x503724 } else { 0x69452d })
+        triangle(mut mesh, start, b, a, 0xd7a569)
+        triangle(mut mesh, end, c, d, 0xc18d58)
+    }
+}
+
+priv fn log_edge(p: Vertex, dx: f64, dy: f64, j: u64, radius: f64) -> Vertex {
+    let a = j.to_f64() * 1.0471975512
+    let offset = radius * std.f64.cos(a)
+    Vertex { x: p.x - dy * offset, y: p.y + dx * offset, z: p.z + radius * std.f64.sin(a) }
+}
+
+// Tracks extend each tick. Stream them with the moving models to keep the
+// cached terrain mesh intact while vehicles advance.
+priv fn wear_models(mut data: Vec<f32>, grid: Grid) {
+    for track in grid.tracks {
+        let a = ground_vertex(grid, track.start.x, track.start.y)
+        let b = ground_vertex(grid, track.end.x, track.end.y)
+        let length = std.f64.sqrt(distance2(track.start, track.end))
+        let pose = Pose { base: Vertex { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, z: (a.z + b.z) * 0.5 },
+            facing: direction_to(track.start, track.end, Point { x: 0.0, y: 1.0 }) }
+        let pitch = std.f64.atan2(b.z - a.z, length)
+        for side in 0..2 {
+            part(mut data, pose, if side == 0 { -7.0 } else { 7.0 }, 0.0, 0.85, 2.7, length + 0.3, 0.2, 0x65583d, -1.0, pitch)
+        }
+    }
+    for wreck in grid.wrecks {
+        let hull = Pose { base: ground_vertex(grid, wreck.pos.x, wreck.pos.y), facing: wreck.facing }
+        let length: f64 = if wreck.role == 5 { 48.0 } else { 34.0 }
+        part(mut data, hull, 0.0, 0.0, 4.0, 20.0, length, 7.0, 0x423831, -1.0, -0.07)
+        part(mut data, hull, 0.0, -4.0, 8.0, 16.0, length - 12.0, 2.0, 0x201f1c, -1.0, -0.07)
+        for side in 0..2 {
+            let s: f64 = if side == 0 { -1.0 } else { 1.0 }
+            if wreck.role == 8 {
+                part(mut data, hull, s * 11.0, 0.0, 3.5, 5.0, length, 7.0, 0x242322, -1.0, 0.0)
+            } else {
+                for j in 0..3 {
+                    part(mut data, hull, s * 10.0, (j.to_f64() - 1.0) * length * 0.35, 3.0, 4.0, 7.0, 6.0, 0x282422, 0.8, 0.0)
+                }
+                part(mut data, hull, s * 9.0, -6.0, 10.0, 1.5, length - 15.0, 5.0, 0x714933, -1.0, s * 0.1)
+            }
+            part(mut data, hull, s * 18.0, s * 11.0, 1.5, 5.0, 9.0, 2.0, 0x49352a, -1.0, 0.24)
+        }
+        if wreck.role == 8 {
+            part(mut data, hull, 3.0, -3.0, 12.0, 17.0, 19.0, 8.0, 0x574137, 0.67, -0.24)
+            part(mut data, hull, 3.0, 15.0, 8.0, 3.0, 25.0, 3.0, 0x302b29, -1.0, -0.31)
+        } else {
+            for j in 0..4 {
+                part(mut data, hull, 0.0, j.to_f64() * 5.0 - 13.0, 9.4, 15.0, 1.5, 1.4, 0x50453c, -1.0, -0.07)
+            }
+            part(mut data, hull, 0.0, length * 0.31, 10.0, 18.0, 12.0, 8.0, 0x573b2f, -1.0, -0.22)
+            part(mut data, hull, 0.0, length * 0.31, 14.0, 16.0, 9.0, 3.0, 0x221f1c, -1.0, -0.22)
+        }
+    }
+}

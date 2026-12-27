@@ -14,6 +14,10 @@ priv struct Grid {
     kinds: Vec<u64>
     blocked: Vec<u64>
     elevation: Elevation = Elevation {}
+    damage_revision: u64 = 0
+    scars: Vec<Point> = []
+    tracks: Vec<Track> = []
+    wrecks: Vec<Wreck> = []
     tree_health: Vec<f64> = []
     tree_record: Vec<u64> = []
     tree_cleared: Vec<bool> = []
@@ -127,7 +131,8 @@ priv fn roster_limit(grid: Grid) -> u64 { if grid.cols == 60 { 20 } else { 14 } 
 priv fn valid_grid(grid: Grid, number: u64) -> bool {
     let size = (number == 1 && grid.cols == 40 && grid.rows == 30) ||
         (number == 2 && grid.cols == 60 && grid.rows == 40)
-    size && grid.cell == 24 && grid.kinds.len() == grid.cols * grid.rows && grid.blocked.len() == grid.kinds.len()
+    grid.scars.len() <= 256 && grid.tracks.len() <= 256 && grid.wrecks.len() <= 24 &&
+        size && grid.cell == 24 && grid.kinds.len() == grid.cols * grid.rows && grid.blocked.len() == grid.kinds.len()
 }
 
 priv fn index_at(p: Point, grid: Grid) -> u64 {

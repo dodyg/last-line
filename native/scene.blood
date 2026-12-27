@@ -7,7 +7,7 @@ priv struct Scene {
     enabled: bool = true
     weather_motion: bool = true
     seed: u32 = 0
-    trees: u64 = 0
+    damage_revision: u64 = 0
 }
 
 @derive(Copy)
@@ -178,11 +178,17 @@ priv fn terrain_mesh(grid: Grid) -> Vec<f32> {
         }
     }
     for road in grid.roads { road_mesh(mut mesh, grid, road) }
+    for scar in grid.scars { scar_mesh(mut mesh, grid, scar) }
     for i in 0..grid.kinds.len() {
         let kind = grid.kinds[i]
         let pos = center(i, grid)
         let p = ground_vertex(grid, pos.x, pos.y)
-        if tree_kind(kind) || kind == 20 {
+        if fallen_tree(grid, i) {
+            timber_mesh(mut mesh, grid, p, i)
+        } else if tree_kind(kind) && i < grid.tree_health.len() && grid.tree_health[i] <= 50.0 {
+            box_mesh(mut mesh, p.x - 2.0, p.y - 2.0, p.z, 4.0, 4.0, 27.0, 0x433022)
+            crown(mut mesh, Vertex { x: p.x + 3.0, y: p.y, z: p.z + 13.0 }, 12.0, 14.0, 0x726034)
+        } else if tree_kind(kind) || kind == 20 {
             let size: f64 = if kind == 20 { 0.48 } else { 1.0 }
             box_mesh(mut mesh, p.x - 2.0, p.y - 2.0, p.z, 4.0, 4.0, 18.0 * size, 0x62482d)
             crown(mut mesh, Vertex { x: p.x, y: p.y, z: p.z + 12.0 * size }, 15.0 * size, 19.0 * size, 0x405c37)
@@ -226,15 +232,13 @@ priv fn prepare_scene(mut scene: Scene, sector: Sector) needs { Desktop } {
         scene.enabled = false
         return
     }
-    let trees: u64 = 0
-    for kind in sector.grid.kinds { if tree_kind(kind) { trees += 1 } }
-    if scene.seed == sector.initial.seed && scene.trees == trees { return }
+    if scene.seed == sector.initial.seed && scene.damage_revision == sector.grid.damage_revision { return }
     if scene.seed != sector.initial.seed { scene.motion.clear() }
     let mesh = terrain_mesh(sector.grid)
     scene.enabled = Desktop.mesh(mesh.view_of())
     if scene.enabled {
         scene.seed = sector.initial.seed
-        scene.trees = trees
+        scene.damage_revision = sector.grid.damage_revision
     }
 }
 

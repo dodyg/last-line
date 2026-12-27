@@ -41,12 +41,13 @@ priv fn grenade_target(shooter: Soldier, allies: Vec<Soldier>, enemies: Vec<Sold
     best
 }
 
-priv fn blast(mut team: Vec<Soldier>, pos: Point) -> u64 {
+priv fn blast(mut team: Vec<Soldier>, pos: Point, mut grid: Grid, tick: u64) -> u64 {
     let deaths: u64 = 0
     for i in 0..team.len() {
         if team[i].health <= 0.0 || distance2(pos, team[i].pos) > 62.0 * 62.0 { continue }
         team[i].health -= 68.0
         if team[i].health <= 0.0 {
+            record_wreck(mut grid, team[i], tick)
             deaths += 1
             let at = team[i].pos
             for ally in mut team {
@@ -72,9 +73,10 @@ priv fn projectiles(mut b: Battle, mut d: Defense, mut grid: Grid, mut allies: V
         let distance = std.f64.sqrt(distance2(g.goal, g.pos))
         if distance <= speed {
             b.grenades[i].exploded = true
+            scorch(mut grid, g.goal)
             blast_trees(mut grid, g.goal, 68.0, 62.0)
-            b.losses += blast(mut allies, g.goal)
-            let killed = blast(mut b.attackers, g.goal)
+            b.losses += blast(mut allies, g.goal, mut grid, b.tick)
+            let killed = blast(mut b.attackers, g.goal, mut grid, b.tick)
             d.score += 10 * killed
             if killed > 0 && g.owner != 0 {
                 for k in 0..allies.len() {
@@ -99,9 +101,9 @@ test "grenades avoid friendlies and prefer the nearest cluster member" {
     assert goal.y == 50.0
     friends.push(Soldier { id: 4, pos: goal, health: 100.0 })
     assert grenade_target(friends[0], friends, enemies, grid).is_none()
-    assert blast(mut enemies, goal) == 0
+    assert blast(mut enemies, goal, mut grid, 1) == 0
     assert enemies[0].health == 2.0
-    assert blast(mut enemies, goal) == 2
+    assert blast(mut enemies, goal, mut grid, 2) == 2
 }
 
 

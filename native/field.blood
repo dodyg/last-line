@@ -15,13 +15,26 @@ priv fn overhead(grid: Grid) needs { Desktop } {
         }
         Desktop.rect(x - 12.0, y - 12.0, 24.0, 24.0, color)
     }
+    for p in grid.scars {
+        Desktop.rect(p.x.to_f32() - 11.0, p.y.to_f32() - 8.0, 22.0, 16.0, 0x664f36)
+        Desktop.rect(p.x.to_f32() - 7.0, p.y.to_f32() - 6.0, 14.0, 12.0, 0x382a20)
+    }
+    for wreck in grid.wrecks {
+        let x = wreck.pos.x.to_f32()
+        let y = wreck.pos.y.to_f32()
+        Desktop.rect(x - 10.0, y - 15.0, 20.0, 30.0, 0x302924)
+        Desktop.rect(x - 6.0, y - 9.0, 12.0, 17.0, 0x75452d)
+    }
     for i in 0..grid.kinds.len() {
         let kind = grid.kinds[i]
         let p = center(i, grid)
         let x = p.x.to_f32()
         let y = p.y.to_f32()
         if kind == 7 { continue }
-        if kind == 11 || kind == 13 || kind == 20 {
+        if fallen_tree(grid, i) {
+            Desktop.rect(x - 3.0, y - 3.0, 6.0, 6.0, 0xba8854)
+            Desktop.rect(x + 3.0, y, 15.0, 4.0, 0x4b3422)
+        } else if tree_kind(kind) || kind == 20 {
             Desktop.rect(x - 6.0, y - 6.0, 19.0, 20.0, 0x414d30)
             Desktop.rect(x - 10.0, y - 10.0, 18.0, 16.0, 0x344b2f)
             Desktop.rect(x - 9.0, y - 10.0, 12.0, 9.0, 0x527039)

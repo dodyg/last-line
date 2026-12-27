@@ -204,6 +204,7 @@ priv fn team_models(mut data: Vec<f32>, mut current: Vec<Motion>, previous: [Mot
 priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop } {
     let data: Vec<f32> = []
     let current: Vec<Motion> = []
+    wear_models(mut data, sector.grid)
     let advanced = scene.tick != b.tick
     team_models(mut data, mut current, scene.motion.view_of(), sector.initial.units, b.attackers, sector.grid, false, advanced)
     team_models(mut data, mut current, scene.motion.view_of(), b.attackers, sector.initial.units, sector.grid, true, advanced)
@@ -237,6 +238,19 @@ priv fn unit_preview(mut sector: Sector) -> u8 needs { Desktop } {
     let selected: Vec<u64> = [1]
     draw(mut scene, sector, b, Defense {}, 4.0, selected.view_of(), false, true, false, "Unit preview")
     let ok = Desktop.capture_scene(0)
+    Desktop.present()
+    if !ok || Desktop.frame() != 1 { return 2 }
+    for i in 0..3 {
+        let u = b.attackers[i]
+        for j in 0..9 {
+            let y = u.pos.y - 72.0 + j.to_f64() * 8.0
+            record_track(mut sector.grid, u.id, Point { x: u.pos.x, y }, Point { x: u.pos.x, y: y + 8.0 })
+        }
+        b.attackers[i].health = 0.0
+        record_wreck(mut sector.grid, b.attackers[i], b.tick)
+    }
+    draw(mut scene, sector, b, Defense {}, 4.0, selected.view_of(), false, true, false, "Wreck preview")
+    ok = Desktop.capture_scene(12)
     Desktop.present()
     if ok { 0 } else { 1 }
 }
