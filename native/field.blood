@@ -45,7 +45,7 @@ priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selecte
     if unit.health <= 0.0 { return }
     let x = unit.pos.x.to_f32()
     let y = projected(grid, unit.pos, raised).y.to_f32()
-    if unit.firing_at is .Some(target) {
+    if !raised && unit.firing_at is .Some(target) {
         let end_y = projected(grid, target, raised).y.to_f32()
         for step in 1..24 {
             let f = step.to_f32() / 24.0
@@ -162,6 +162,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
                 sector = snapshot.sector
                 camera = sector_camera(sector.grid)
                 scene.seed = 0
+                scene.effects.clear()
                 battle = snapshot.battle
                 d = snapshot.defense
                 saved_tick = battle.tick
@@ -252,13 +253,14 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
         let before = battle.map_number
         let crossed = battle.crossed.len()
         for _ in 0..steps {
-            step(mut battle, mut d, mut sector)
+            visual_step(mut scene, mut battle, mut d, mut sector)
             cross_north(mut battle, mut sector, next, mut d)
         }
         if before != battle.map_number || crossed != battle.crossed.len() {
             dirty = true
             selected.clear()
             if before != battle.map_number {
+                scene.effects.clear()
                 camera = sector_camera(sector.grid)
                 Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
             }

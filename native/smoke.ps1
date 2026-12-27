@@ -42,6 +42,8 @@ try {
     try {
         & $start.FileName --unit-preview (Join-Path $PSScriptRoot first-sector.json)
         if ($LASTEXITCODE -ne 0) { throw "3D unit preview failed" }
+        & $start.FileName --combat-preview (Join-Path $PSScriptRoot first-sector.json)
+        if ($LASTEXITCODE -ne 0) { throw "Combat preview failed at check $LASTEXITCODE" }
         & $start.FileName --weather-preview (Join-Path $PSScriptRoot first-sector.json)
         if ($LASTEXITCODE -ne 0) { throw "Weather preview failed" }
         $images = 'day.png','dusk.png','night.png','dawn.png','fog.png','rain.png','lightning.png'

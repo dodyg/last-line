@@ -133,7 +133,7 @@ float4 fragment(Fragment f) : SV_Target {
         light += .08 * (noise(floor(p / 3.0)) - .5);
     }
     float3 color = albedo * light;
-    if (rgb == 0x394245 || rgb == 0xffdc92 || rgb == 0xffda73 || rgb == 0xffc75a) {
+    if (rgb == 0x394245 || rgb == 0xffdc92) {
         float glow = rgb == 0x394245 ? (1 - day) * .86 : .9;
         color = lerp(color, float3(1,.76,.38), glow);
     }
@@ -155,4 +155,70 @@ float4 fragment(Fragment f) : SV_Target {
     }
     color += environment.y * float3(.19,.22,.27);
     return float4(color, 1);
+}
+
+// Camera-facing effects share the opaque depth buffer but never write it.
+// A streak carries a world-space endpoint, so its depth changes along the ray.
+struct Particle {
+    float4 clip : SV_Position;
+    float2 uv : TEXCOORD0;
+    nointerpolation float4 tint : TEXCOORD1;
+    nointerpolation float3 style : TEXCOORD2;
+};
+
+Particle particle(float4 start : TEXCOORD0, float4 end : TEXCOORD1,
+                  float4 shape : TEXCOORD2, uint id : SV_VertexID) {
+    static const float2 corners[6] = {
+        float2(-1,-1), float2(1,-1), float2(-1,1),
+        float2(-1,1), float2(1,-1), float2(1,1)
+    };
+    Particle p;
+    p.uv = corners[id];
+    p.style = shape.yzw;
+    uint rgb = (uint)start.w;
+    p.tint = float4(float3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255, end.w);
+    float3 world = start.xyz;
+    float2 offset = p.uv * shape.x;
+    if (shape.y == 0) {
+        float3 d = end.xyz - start.xyz;
+        float2 axis = float2(d.x, d.y - camera.w * d.z);
+        world += d * (.5 + .5 * p.uv.x);
+        offset = float2(-axis.y, axis.x) * (p.uv.y * shape.x / max(.01, length(axis)));
+    }
+    p.clip = vertex(float4(world, 0)).clip;
+    p.clip.xy += offset * camera.z / float2(480, -360);
+    return p;
+}
+
+float cloudNoise(float2 p) {
+    float2 cell = floor(p), t = smoothstep(0, 1, frac(p));
+    return lerp(lerp(noise(cell), noise(cell + float2(1,0)), t.x),
+                lerp(noise(cell + float2(0,1)), noise(cell + 1), t.x), t.y);
+}
+
+float4 plume(Particle p) : SV_Target {
+    float kind = p.style.x;
+    float r = length(p.uv);
+    float4 color = p.tint;
+    if (kind == 0) {
+        color.a *= (1 - abs(p.uv.y)) * (.68 + .32 * p.uv.x);
+    } else if (kind == 1) {
+        color.a *= pow(saturate(1 - r), 2);
+    } else if (kind == 4) {
+        color.a *= 1 - smoothstep(.01,.12,abs(r - .87));
+    } else {
+        float2 q = p.uv * 2.7 + p.style.y + float2(0, p.style.z * 1.8);
+        float billow = .58 * cloudNoise(q) + .29 * cloudNoise(q * 2.5) + .13 * cloudNoise(q * 6);
+        float density = saturate(1.15 - r * 1.55 + (billow - .5) * .98);
+        if (kind == 3) {
+            float heat = saturate(density * 1.3 - p.style.z * .5);
+            color.rgb = lerp(float3(.83,.19,.025), float3(1,.72,.12), saturate(heat * 2));
+            color.rgb = lerp(color.rgb, float3(1,.99,.79), smoothstep(.55,1,heat));
+            color.a *= smoothstep(0,.37,density);
+        } else {
+            color.rgb *= .54 + .8 * billow - .21 * p.uv.y;
+            color.a *= smoothstep(0, .85, density);
+        }
+    }
+    return color;
 }

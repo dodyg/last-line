@@ -66,6 +66,7 @@ The full port includes all modes, controls, content and accessibility settings. 
 - [x] Start the 3D battlefield with a Blood terrain mesh, road strips, static structures, trees, an SDL GPU depth pass and DXIL shaders. Project tactical markers onto elevation, test inverse picking and keep the overhead view on V.
 - [x] Render infantry, tanks, gun trucks and troop transports with instanced geometry. Drive poses and treads from movement, aim weapons independently and show onboard passengers. Exercise pause, disembarkation and a close-up capture in the native tests.
 - [x] Add clock-driven sunlight and moonlight, filtered shadows, dusk and dawn, rain, fog, wet roads and storm flashes for the two French battlefields. Capture seven fixed conditions and allow weather motion to be disabled.
+- [x] Add a depth-tested transparent pass for gunfire, explosions and drifting smoke. Capture the first shot, a grenade blast and its aftermath from the seed 11 replay.
 - [ ] Complete procedural 3D presentation using `src/render/BattleRenderer3D.ts` and `ASSETS.md` as references. Recreate architecture, animation, shadows, damage, particles, camera tools and tactical overlays. Preserve the source artwork and credits. Verify regional scenes, selection under occlusion and the largest battlefield under load.
 
 **Gate** — Play a full generated sector through the final wave and north exit, including a planned squad action, building destruction and a casualty. Reproduce the same results headlessly.

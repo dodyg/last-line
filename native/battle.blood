@@ -925,15 +925,19 @@ test "first contact spawn timing and positions from the seed 11 reference" {
     assert b.rng == 2967354770
 }
 
+priv fn opening_orders(mut sector: Sector, mut b: Battle, mut d: Defense) -> bool {
+    let .Some(goal) = snap(sector.grid, Point { x: 330.0, y: 576.0 }, 2) else { return false }
+    let origin = sector.initial.units[0].pos
+    sector.initial.units[0].route = route(sector.grid, origin, goal)
+    if deploy(mut sector, mut d, Point { x: 340.0, y: 610.0 }).is_none() { return false }
+    begin(mut b, mut d, sector)
+}
+
 priv fn simulate_first(mut sector: Sector, benchmark: bool, waves: u64) -> u8 needs { std.sys.Stdio, Desktop } fails { std.sys.IoError } {
     let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
     prepare(mut sector)
     let b = Battle { rng: sector.initial.seed }
-    let .Some(goal) = snap(sector.grid, Point { x: 330.0, y: 576.0 }, 2) else { return 1 }
-    let origin = sector.initial.units[0].pos
-    sector.initial.units[0].route = route(sector.grid, origin, goal)
-    if deploy(mut sector, mut d, Point { x: 340.0, y: 610.0 }).is_none() { return 1 }
-    if !begin(mut b, mut d, sector) { return 1 }
+    if !opening_orders(mut sector, mut b, mut d) { return 1 }
     let timing = Timings {}
     let scene = Scene {}
     let start = Desktop.ms()
@@ -955,7 +959,7 @@ priv fn simulate_first(mut sector: Sector, benchmark: bool, waves: u64) -> u8 ne
         let before = Desktop.ms()
         let thrown = b.grenades.len()
         let score = d.score
-        step(mut b, mut d, mut sector)
+        if benchmark { visual_step(mut scene, mut b, mut d, mut sector) } else { step(mut b, mut d, mut sector) }
         ticks += 1
         if waves == 3 && !benchmark && ticks > 9213 && ticks % 100 == 0 {
             for unit in sector.initial.units {

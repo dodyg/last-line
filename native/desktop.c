@@ -7,7 +7,7 @@
 #include <psapi.h>
 
 bool scene_open(SDL_Renderer *);
-bool scene_draw(SDL_Renderer *, float, float, float, float, const float *, size_t, const float *);
+bool scene_draw(SDL_Renderer *, float, float, float, float, const float *, size_t, const float *, size_t);
 void scene_close(void);
 static bool gpu_ready;
 static bool gpu_drawn;
@@ -226,7 +226,8 @@ static bool capture_frame(const char *name) {
 
 bool ll_capture_scene(int index) {
     static const char *names[] = {"units.png", "day.png", "dusk.png", "night.png",
-        "dawn.png", "fog.png", "rain.png", "lightning.png"};
+        "dawn.png", "fog.png", "rain.png", "lightning.png",
+        "gunfire.png", "explosion.png", "smoke.png"};
     return gpu_drawn && index >= 0 && index < (int)SDL_arraysize(names) && capture_frame(names[index]);
 }
 
@@ -269,9 +270,9 @@ Uint64 ll_peak_bytes(void) {
 
 bool ll_gpu_ready(void) { return gpu_ready; }
 
-bool ll_scene(float tilt, const float *data, size_t length, const float *sky, size_t sky_len) {
+bool ll_scene(float tilt, const float *data, size_t length, const float *sky, size_t sky_len, Uint64 opaque) {
     if (sky_len != 8) return false;
-    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt, data, length, sky);
+    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt, data, length, sky, opaque);
     if (!gpu_drawn) report("3D scene");
     return gpu_drawn;
 }

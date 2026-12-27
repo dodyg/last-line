@@ -2,6 +2,7 @@ namespace lastline
 
 priv struct Scene {
     motion: Vec<Motion> = []
+    effects: Vec<Effect> = []
     tick: u64 = 0
     enabled: bool = true
     weather_motion: bool = true

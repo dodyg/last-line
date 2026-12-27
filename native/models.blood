@@ -93,10 +93,9 @@ priv fn infantry(mut data: Vec<f32>, pose: Pose, unit: Soldier, m: Motion, enemy
     part(mut data, pose, 0.0, head, shoulder + 5.3, 9.2, 9.6, 3.6, helmet, 0.52, 0.0)
     part(mut data, pose, 0.0, head, shoulder + 7.1, 1.4, 4.0, 0.3, if enemy { 0xeb8171 } else { 0xb7d99d }, -1.0, 0.0)
     let recoil: f64 = if unit.flash > 0 { 1.4 } else { 0.0 }
-    let muzzle = reach + (if unit.role == 1 || unit.role == 10 { 20.0 } else { 17.0 }) - recoil
+    let muzzle = reach + rifle_length(unit.role) - recoil
     part(mut data, pose, 4.1, 5.0 + reach - recoil, shoulder, 2.6, 11.0, 2.5, 0x71452b, -1.0, 0.0)
     part(mut data, pose, 4.1, muzzle - 5.0, shoulder + 0.4, if unit.role == 7 { 3.6 } else { 1.7 }, 10.0, 1.7, 0x242820, -1.0, 0.0)
-    if unit.flash > 0 { part(mut data, pose, 4.1, muzzle, shoulder, 3.5, 5.5, 3.5, 0xffda73, 0.4, 0.0) }
 }
 
 priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Motion) {
@@ -168,7 +167,6 @@ priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Mot
             part(mut data, aim, 3.5, 9.0 - kick, z + 1.0, 1.7, 17.0, 2.0, 0x272a21, -1.0, 0.0)
             part(mut data, aim, 0.0, -4.0, z + 4.0, 6.5, 7.2, 4.0, 0x645250, 0.7, 0.0)
         }
-        if unit.flash > 0 { part(mut data, aim, 0.0, barrel + 2.0, z + 1.0, 6.0, 8.0, 6.0, 0xffc75a, 0.6, 0.0) }
     }
 }
 
@@ -211,8 +209,10 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     team_models(mut data, mut current, scene.motion.view_of(), b.attackers, sector.initial.units, sector.grid, true, advanced)
     scene.motion = move current
     scene.tick = b.tick
+    let opaque = data.len()
+    effects_data(mut data, scene.effects, b.tick)
     let sky = sky_uniforms(sector.grid, b.tick, scene.weather_motion)
-    scene.enabled = Desktop.scene(tilt().to_f32(), data.view_of(), sky.view_of())
+    scene.enabled = Desktop.scene(tilt().to_f32(), data.view_of(), sky.view_of(), opaque)
 }
 
 // Fixed visual fixture, isolated from the player's roster and save files.

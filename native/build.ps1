@@ -37,6 +37,8 @@ try {
     & $dxc.FullName -T vs_6_0 -E part -Fo "$out/part.dxil" scene.hlsl
     & $dxc.FullName -T ps_6_0 -E fragment -Fo "$out/fragment.dxil" scene.hlsl
     & $dxc.FullName -T ps_6_0 -E caster -Fo "$out/caster.dxil" scene.hlsl
+    & $dxc.FullName -T vs_6_0 -E particle -Fo "$out/particle.dxil" scene.hlsl
+    & $dxc.FullName -T ps_6_0 -E plume -Fo "$out/plume.dxil" scene.hlsl
     $target = if ($Arch -eq 'arm64') {'aarch64'} else {'x86_64'}
     $mode = if ($Release) {'--release'} else {'--dev'}
     if ($Test) { blood test --engine vm; blood check; blood lint }

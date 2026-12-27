@@ -7,7 +7,7 @@ static SDL_Texture *image;
 static SDL_GPUTexture *color, *depth, *shadow;
 static SDL_GPUSampler *filter;
 static SDL_GPUGraphicsPipeline *terrain_shadow, *unit_shadow;
-static SDL_GPUGraphicsPipeline *pipeline, *parts;
+static SDL_GPUGraphicsPipeline *pipeline, *parts, *effects;
 static SDL_GPUBuffer *instances;
 static SDL_GPUTransferBuffer *stream;
 static Uint32 capacity;
@@ -102,7 +102,23 @@ bool scene_open(SDL_Renderer *renderer) {
         parts = SDL_CreateGPUGraphicsPipeline(device, &info);
     if (info.vertex_shader) SDL_ReleaseGPUShader(device, info.vertex_shader);
     if (info.fragment_shader) SDL_ReleaseGPUShader(device, info.fragment_shader);
-    return pipeline && parts && terrain_shadow && unit_shadow;
+    info.vertex_shader = shader("particle", SDL_GPU_SHADERSTAGE_VERTEX);
+    info.fragment_shader = shader("plume", SDL_GPU_SHADERSTAGE_FRAGMENT);
+    info.depth_stencil_state.enable_depth_write = false;
+    target.blend_state = (SDL_GPUColorTargetBlendState){
+        .enable_blend = true,
+        .src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA,
+        .dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        .color_blend_op = SDL_GPU_BLENDOP_ADD,
+        .src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+        .dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        .alpha_blend_op = SDL_GPU_BLENDOP_ADD
+    };
+    if (info.vertex_shader && info.fragment_shader)
+        effects = SDL_CreateGPUGraphicsPipeline(device, &info);
+    if (info.vertex_shader) SDL_ReleaseGPUShader(device, info.vertex_shader);
+    if (info.fragment_shader) SDL_ReleaseGPUShader(device, info.fragment_shader);
+    return pipeline && parts && terrain_shadow && unit_shadow && effects;
 }
 
 void scene_close(void) {
@@ -111,6 +127,7 @@ void scene_close(void) {
         if (vertices) SDL_ReleaseGPUBuffer(device, vertices);
         if (instances) SDL_ReleaseGPUBuffer(device, instances);
         if (stream) SDL_ReleaseGPUTransferBuffer(device, stream);
+        if (effects) SDL_ReleaseGPUGraphicsPipeline(device, effects);
         if (parts) SDL_ReleaseGPUGraphicsPipeline(device, parts);
         if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
         if (terrain_shadow) SDL_ReleaseGPUGraphicsPipeline(device, terrain_shadow);
@@ -122,7 +139,7 @@ void scene_close(void) {
     SDL_DestroyTexture(image);
     vertices = instances = NULL;
     stream = NULL;
-    parts = terrain_shadow = unit_shadow = NULL;
+    effects = parts = terrain_shadow = unit_shadow = NULL;
     filter = NULL;
     shadow = NULL;
     capacity = 0;
@@ -181,7 +198,8 @@ static bool upload_parts(SDL_GPUCommandBuffer *cmd, const float *data, Uint32 si
     return true;
 }
 
-bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt, const float *data, size_t length, const float *sky) {
+bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt, const float *data, size_t length, const float *sky, size_t opaque) {
+    if (opaque > length || opaque % PART_FLOATS) return false;
     if (length % PART_FLOATS || length > SDL_MAX_UINT32 / sizeof(float)) return false;
     if (!pipeline || !vertices) return false;
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device);
@@ -209,11 +227,18 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt
         SDL_GPUBufferBinding binding = { .buffer = vertices };
         SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
         SDL_DrawGPUPrimitives(pass, count, 1, 0, 0);
-        if (length) {
+        if (opaque) {
             binding.buffer = instances;
             SDL_BindGPUGraphicsPipeline(pass, camera ? parts : unit_shadow);
             SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
-            SDL_DrawGPUPrimitives(pass, PART_VERTICES, (Uint32)(length / PART_FLOATS), 0, 0);
+            SDL_DrawGPUPrimitives(pass, PART_VERTICES, (Uint32)(opaque / PART_FLOATS), 0, 0);
+        }
+        if (camera && length > opaque) {
+            binding.buffer = instances;
+            binding.offset = (Uint32)(opaque * sizeof(float));
+            SDL_BindGPUGraphicsPipeline(pass, effects);
+            SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+            SDL_DrawGPUPrimitives(pass, 6, (Uint32)((length - opaque) / PART_FLOATS), 0, 0);
         }
         SDL_EndGPURenderPass(pass);
     }

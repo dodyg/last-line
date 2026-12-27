@@ -1,0 +1,274 @@
+namespace lastline
+
+// Transient presentation events. No save fields or simulation RNG draws.
+// A nonzero shooter identifies a shot. Blasts carry their visual scale.
+priv struct Effect {
+    tick: u64
+    at: Vertex
+    target: Vertex
+    shooter: u64 = 0
+    enemy: bool = false
+    hit: bool = false
+    scale: f64 = 1.0
+}
+
+priv fn explosion(mut events: Vec<Effect>, grid: Grid, pos: Point, tick: u64, scale: f64) {
+    let at = ground_vertex(grid, pos.x, pos.y)
+    events.push(Effect { tick, at, target: at, scale })
+}
+
+priv fn rifle_length(role: u64) -> f64 {
+    if role == 1 || role == 10 { 20.0 } else { 17.0 }
+}
+
+priv fn record_shots(mut events: Vec<Effect>, team: Vec<Soldier>, enemy: bool, grid: Grid, tick: u64) {
+    for unit in team {
+        if unit.flash != 4 || unit.health <= 0.0 { continue }
+        let .Some(goal) = unit.firing_at else { continue }
+        let f = direction_to(unit.pos, goal, Point { x: 0.0, y: if enemy { 1.0 } else { -1.0 } })
+        let prone = unit.crawling || unit.terrain_crawling || unit.stance == 2
+        let vehicle = is_vehicle_role(unit.role)
+        let forward = if unit.role == 8 { 27.0 } else if unit.role == 6 { 10.0 }
+            else { rifle_length(unit.role) - 1.4 + (if prone { 4.0 } else { 0.0 }) }
+        let right: f64 = if vehicle { 0.0 } else { 4.1 }
+        let muzzle = ground_vertex(grid, unit.pos.x, unit.pos.y)
+        muzzle.x += forward * f.x - right * f.y
+        muzzle.y += forward * f.y + right * f.x
+        muzzle.z += if unit.role == 6 { 21.0 } else if vehicle { 18.0 } else if prone { 5.0 }
+            else if unit.pinned || unit.stance == 1 { 13.0 } else { 18.0 }
+        let target = ground_vertex(grid, goal.x, goal.y)
+        target.z += if unit.last_hit { 10.0 } else { 1.0 }
+        let shot = Effect { tick, at: muzzle, target, shooter: unit.id, enemy, hit: unit.last_hit,
+            scale: if vehicle { 1.6 } else { 1.0 } }
+        // A burst can acquire another target before its previous tracer fades.
+        let replaced = for i in 0..events.len() {
+            if events[i].shooter == unit.id { events[i] = shot.clone(); break true }
+        } else { false }
+        if !replaced { events.push(move shot) }
+    }
+}
+
+// Breakthroughs and successful transport withdrawals also set health to zero.
+priv fn destroyed_vehicle(unit: Soldier, grid: Grid) -> bool {
+    if unit.health > 0.0 || unit.pos.y >= height(grid) - 56.0 { return false }
+    if unit.role == 5 && unit.transport_passengers == 0 && unit.health == 0.0 {
+        let exit = Point { x: unit.transport_exit_x, y: unit.transport_exit_y }
+        if distance2(unit.pos, exit) <= 18.0 * 18.0 { return false }
+    }
+    true
+}
+
+// Observe every simulation step, including frames that advance several ticks.
+// Only active projectiles and live vehicles can generate new impact events.
+priv fn visual_step(mut scene: Scene, mut b: Battle, mut d: Defense, mut sector: Sector) {
+    let active = b.active
+    let flying: Vec<u64> = []
+    let vehicles: Vec<u64> = []
+    if active {
+        for i in 0..b.grenades.len() { if !b.grenades[i].exploded { flying.push(i) } }
+        for i in 0..b.attackers.len() {
+            let u = b.attackers[i]
+            if u.health > 0.0 && is_vehicle_role(u.role) { vehicles.push(i) }
+        }
+    }
+    let before = b.tick
+    step(mut b, mut d, mut sector)
+    if before == b.tick { return }
+    if !scene.effects.is_empty() {
+        let live: Vec<Effect> = []
+        for event in scene.effects {
+            let ttl: u64 = if event.shooter != 0 { 18 } else { 105 }
+            if b.tick - event.tick < ttl { live.push(event.clone()) }
+        }
+        scene.effects = move live
+    }
+    if !active { return }
+    for i in flying {
+        let g = b.grenades[i]
+        if g.exploded { explosion(mut scene.effects, sector.grid, g.goal, b.tick, 1.0) }
+    }
+    for i in vehicles {
+        let u = b.attackers[i]
+        if !destroyed_vehicle(u, sector.grid) { continue }
+        explosion(mut scene.effects, sector.grid, u.pos, b.tick, 1.55)
+    }
+    record_shots(mut scene.effects, sector.initial.units, false, sector.grid, b.tick)
+    record_shots(mut scene.effects, b.attackers, true, sector.grid, b.tick)
+}
+
+// Same stride as model parts. A zero style draws a streak between endpoints.
+// Other styles are radial light, smoke, flame and a shock front respectively.
+priv fn particle(mut data: Vec<f32>, at: Vertex, end: Vertex, rgb: u32, opacity: f64,
+    radius: f64, style: f64, seed: f64, age: f64) {
+    if opacity <= 0.0 || radius <= 0.0 { return }
+    emit_vertex(mut data, at, rgb)
+    data.push(end.x.to_f32())
+    data.push(end.y.to_f32())
+    data.push(end.z.to_f32())
+    data.push(opacity.to_f32())
+    data.push(radius.to_f32())
+    data.push(style.to_f32())
+    data.push(seed.to_f32())
+    data.push(age.to_f32())
+}
+
+priv fn shot_particles(mut data: Vec<f32>, event: Effect, age: f64) {
+    let at = event.at
+    let scale = event.scale
+    let tint: u32 = if event.enemy { 0xff8557 } else { 0xffdf8e }
+    let wisp = Vertex { x: at.x + age * 0.32, y: at.y, z: at.z + age * 0.85 }
+    particle(mut data, wisp, wisp, 0xd2d1c6, 0.54 * (1.0 - age / 18.0),
+        (4.0 + age * 0.6) * scale, 2.0, at.x, age / 18.0)
+    particle(mut data, at, event.target, tint, 0.94 * (1.0 - age / 6.6), 1.25 * scale, 0.0, 0.0, 0.0)
+    particle(mut data, at, at, 0xffb32e, 1.0 - age / 3.0, 17.0 * scale, 1.0, 0.0, 0.0)
+    particle(mut data, at, at, 0xfff3c0, 1.0 - age / 3.0, 5.0 * scale, 3.0, at.y, age / 3.0)
+    if age >= 1.0 {
+        particle(mut data, event.target, event.target, if event.hit { 0xffcc77 } else { 0xc8ad82 },
+            0.78 * (1.0 - age / 10.0), 3.0 + age * 0.86, if event.hit { 1.0 } else { 2.0 }, at.x, age / 10.0)
+    }
+}
+
+priv fn blast_particles(mut data: Vec<f32>, event: Effect, age: f64) {
+    let scale = event.scale
+    let at = event.at
+    let center = Vertex { x: at.x, y: at.y, z: at.z + 5.0 }
+    let seed = at.x * 0.27 + at.y * 0.19
+    let t = age / 105.0
+    particle(mut data, center, center, 0x34291f, 0.83 * (1.0 - t), 24.0 * scale, 2.0, seed, 0.0)
+    particle(mut data, center, center, 0xffda93, 0.68 * (1.0 - age / 13.0),
+        (9.0 + age * 5.0) * scale, 4.0, seed, t)
+    for i in 0..9 {
+        let k = i.to_f64()
+        let angle = seed + k * 2.4
+        let dx = std.f64.cos(angle)
+        let dy = std.f64.sin(angle)
+        let spread = (3.0 + 13.0 * t + k * 1.3) * scale
+        let puff = Vertex { x: at.x + dx * spread + age * 0.38, y: at.y + dy * spread,
+            z: center.z + (age * 0.82 + k * 1.6) * scale }
+        particle(mut data, puff, puff, if i % 2 == 0 { 0x534d49 } else { 0x958c81 },
+            0.76 * (1.0 - t), (10.0 + 24.0 * t + k * 0.9) * scale, 2.0, seed + k, t)
+    }
+    if age > 30.0 { return }
+    particle(mut data, center, center, 0xff8c21, 1.0 - age / 15.0, (40.0 + age * 2.0) * scale, 1.0, seed, t)
+    for i in 0..17 {
+        let k = i.to_f64()
+        let angle = seed + k * 2.4
+        let dx = std.f64.cos(angle)
+        let dy = std.f64.sin(angle)
+        let radius = (i % 5 + 2).to_f64() * 1.05 * scale
+        let lift = (i % 7 + 2).to_f64() * 0.62
+        let z = center.z + age * (lift - 0.17 * age)
+        if z > at.z {
+            let tip = Vertex { x: center.x + dx * radius * age, y: center.y + dy * radius * age, z }
+            let tail = Vertex { x: tip.x - dx * radius * 1.8, y: tip.y - dy * radius * 1.8,
+                z: z - (lift - 0.34 * age) * 1.8 }
+            particle(mut data, tail, tip, 0xffdc7a, 1.0 - age / 30.0, 1.6, 0.0, seed, t)
+        }
+        if i < 7 && age < 17.0 {
+            let spread = (age + 1.0) * radius * 0.28
+            let fire = Vertex { x: center.x + dx * spread, y: center.y + dy * spread,
+                z: center.z + age * 1.5 }
+            particle(mut data, fire, fire, 0xffbf41, 1.0 - age / 17.0,
+                (9.0 + k + age * 0.6) * scale, 3.0, seed + k, age / 17.0)
+        }
+    }
+}
+
+priv fn effects_data(mut data: Vec<f32>, events: Vec<Effect>, tick: u64) {
+    for event in events {
+        if event.shooter == 0 { blast_particles(mut data, event, (tick - event.tick).to_f64()) }
+    }
+    for event in events {
+        if event.shooter != 0 { shot_particles(mut data, event, (tick - event.tick).to_f64()) }
+    }
+}
+
+// Render actual first-sector events from the reference opening orders.
+priv fn combat_preview(mut sector: Sector) -> u8 needs { Desktop } {
+    prepare(mut sector)
+    let scene = Scene {}
+    let b = Battle { rng: sector.initial.seed }
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    if !opening_orders(mut sector, mut b, mut d) { return 1 }
+    let empty: Vec<u64> = []
+    let blast_tick: u64 = 0
+    let frames: u64 = 0
+    for _ in 0..1680 {
+        visual_step(mut scene, mut b, mut d, mut sector)
+        for event in scene.effects {
+            if event.shooter == 0 && blast_tick == 0 { blast_tick = event.tick }
+        }
+        let shot = b.tick == 1143
+        let fire = blast_tick > 0 && b.tick == blast_tick + 5
+        let smoke = blast_tick > 0 && b.tick == blast_tick + 76
+        if !shot && !fire && !smoke { continue }
+        if Desktop.frame() != 1 { return 2 }
+        if shot {
+            if scene.effects.is_empty() || scene.effects[0].shooter == 0 { return 3 }
+            let event = scene.effects[0]
+            let x = std.num.clamp((event.at.x + event.target.x) / 2.0 - 240.0, 0.0, width(sector.grid) - 480.0)
+            let y = std.num.clamp((event.at.y + event.target.y) / 2.0 - 180.0, 0.0, height(sector.grid) - 360.0)
+            Desktop.view(x.to_f32(), y.to_f32(), 2.0)
+        } else if fire {
+            for event in scene.effects {
+                if event.shooter != 0 { continue }
+                let x = std.num.clamp(event.at.x - 160.0, 0.0, width(sector.grid) - 320.0)
+                let y = std.num.clamp(event.at.y - 120.0, 0.0, height(sector.grid) - 240.0)
+                Desktop.view(x.to_f32(), y.to_f32(), 3.0)
+                break
+            }
+        }
+        draw(mut scene, sector, b, d, if shot { 2.0 } else { 3.0 }, empty.view_of(), false, true, false, "Tick ${b.tick}")
+        if !Desktop.capture_scene(if shot { 8 } else if fire { 9 } else { 10 }) { return 4 }
+        Desktop.present()
+        frames += 1
+    }
+    if frames == 3 && d.cleared == 1 && d.score == 55 && d.integrity == 20 { 0 } else { 5 }
+}
+
+test "shots replace a previous trail and redraw identically while paused" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [0], blocked: [0] }
+    let team: Vec<Soldier> = [Soldier { id: 7, health: 100.0, flash: 4, pos: Point { x: 20.0, y: 10.0 },
+        firing_at: .Some(Point { x: 120.0, y: 10.0 }) }]
+    let events: Vec<Effect> = []
+    record_shots(mut events, team, false, grid, 1)
+    assert events.len() == 1 && events[0].at.x > 35.0
+    team[0].firing_at = .Some(Point { x: 20.0, y: 120.0 })
+    record_shots(mut events, team, false, grid, 3)
+    assert events.len() == 1 && events[0].target.y == 120.0
+    let first: Vec<f32> = []
+    let next: Vec<f32> = []
+    effects_data(mut first, events, 4)
+    effects_data(mut next, events, 4)
+    assert !first.is_empty() && first.len() % 12 == 0 && first.len() == next.len()
+    for i in 0..first.len() { assert first[i] == next[i] }
+}
+
+test "one new blast survives wave clearance then expires without replaying old grenades" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [0], blocked: [0] }
+    let sector = Sector { grid: move grid, initial: Deployment {
+        units: [], points: 22, integrity: 20, nextEntityId: 2, seed: 11 } }
+    let pos = Point { x: 12.0, y: 12.0 }
+    let b = Battle { rng: 11, active: true, grenades: [
+        Grenade { pos, goal: pos, exploded: true }, Grenade { pos, goal: pos }] }
+    let d = Defense {}
+    let scene = Scene {}
+    visual_step(mut scene, mut b, mut d, mut sector)
+    assert scene.effects.len() == 1 && scene.effects[0].tick == 1 && !b.active
+    for _ in 0..104 { visual_step(mut scene, mut b, mut d, mut sector) }
+    assert scene.effects.len() == 1
+    visual_step(mut scene, mut b, mut d, mut sector)
+    assert scene.effects.is_empty() && b.rng == 11
+}
+
+test "withdrawals and breakthroughs do not create vehicle explosions" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds: [], blocked: [] }
+    let truck = Soldier { id: 11, role: 5, health: 0.0,
+        pos: Point { x: 100.0, y: 15.0 }, transport_exit_x: 100.0, transport_exit_y: 12.0 }
+    assert !destroyed_vehicle(truck, grid)
+    truck.pos.y = 300.0
+    assert destroyed_vehicle(truck, grid)
+    truck.role = 8
+    truck.pos.y = 664.0
+    assert !destroyed_vehicle(truck, grid)
+}
