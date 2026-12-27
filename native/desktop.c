@@ -7,7 +7,7 @@
 #include <psapi.h>
 
 bool scene_open(SDL_Renderer *);
-bool scene_draw(SDL_Renderer *, float, float, float, float);
+bool scene_draw(SDL_Renderer *, float, float, float, float, const float *, size_t);
 void scene_close(void);
 static bool gpu_ready;
 static bool gpu_drawn;
@@ -216,12 +216,22 @@ void ll_face(float x, float y, float ax, float ay, float bx, float by, float lig
     SDL_RenderGeometry(renderer,NULL,vertices,4,indices,6);
 }
 
+static bool capture_frame(const char *name) {
+    SDL_Surface *capture = SDL_RenderReadPixels(renderer,NULL);
+    bool ok = capture && SDL_SavePNG(capture,name);
+    if (!ok) report("capture");
+    SDL_DestroySurface(capture);
+    return ok;
+}
+
+bool ll_capture_units(void) {
+    return gpu_drawn && capture_frame("units.png");
+}
+
 void ll_present(void) {
     if (field_test && frame == 8) {
         printf("3D scene=%d\n", (int)gpu_drawn);
-        SDL_Surface *capture = SDL_RenderReadPixels(renderer,NULL);
-        if (!capture || !SDL_SavePNG(capture,"deployment.png")) report("capture");
-        SDL_DestroySurface(capture);
+        if (!capture_frame("deployment.png")) gpu_drawn = false;
     }
     SDL_RenderPresent(renderer);
 }
@@ -257,8 +267,8 @@ Uint64 ll_peak_bytes(void) {
 
 bool ll_gpu_ready(void) { return gpu_ready; }
 
-bool ll_scene(float tilt) {
-    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt);
+bool ll_scene(float tilt, const float *data, size_t length) {
+    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt, data, length);
     if (!gpu_drawn) report("3D scene");
     return gpu_drawn;
 }

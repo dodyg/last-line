@@ -17,6 +17,27 @@ Fragment vertex(float4 data : TEXCOORD0) {
     return f;
 }
 
+// Each Blood part is one box or tapered octagon. Generate eight side
+// panels and two caps, with degenerate panels at the four box corners.
+Fragment part(float4 origin : TEXCOORD0, float4 axes : TEXCOORD1,
+              float4 size : TEXCOORD2, uint id : SV_VertexID) {
+    static const uint corners[12] = {0,1,2, 2,1,3, 4,0,1, 5,3,2};
+    static const float2 ring[8] = {
+        float2(1,0),float2(.707,.707),float2(0,1),float2(-.707,.707),
+        float2(-1,0),float2(-.707,-.707),float2(0,-1),float2(.707,-.707)
+    };
+    uint code = corners[id % 12];
+    uint i = (id / 12 + (code & 1)) & 7;
+    bool upper = code == 2 || code == 3 || code == 5;
+    float2 radial = size.w < 0 ? sign(ring[i | 1]) : ring[i] * (upper ? size.w : 1);
+    if (code >= 4) radial = 0;
+    float3 local = float3(radial, upper ? 1 : -1) * size.xyz * .5;
+    float2 yz = float2(local.y * axes.w - local.z * axes.z, dot(local.yz, axes.zw));
+    float2 right = float2(-axes.y, axes.x);
+    float3 offset = float3(right * local.x + axes.xy * yz.x, yz.y);
+    return vertex(float4(origin.xyz + offset, origin.w));
+}
+
 float noise(float2 p) {
     float3 q = frac(float3(p.xyx) * float3(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);

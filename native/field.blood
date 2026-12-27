@@ -41,7 +41,7 @@ priv fn markings(grid: Grid, raised: bool) needs { Desktop } {
     }
 }
 
-priv fn draw_soldier(grid: Grid, raised: bool, unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
+priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
     if unit.health <= 0.0 { return }
     let x = unit.pos.x.to_f32()
     let y = projected(grid, unit.pos, raised).y.to_f32()
@@ -52,18 +52,30 @@ priv fn draw_soldier(grid: Grid, raised: bool, unit: Soldier, selected: bool, en
             Desktop.rect(x + (target.x.to_f32() - x) * f, y + (end_y - y) * f, 3.0, 2.0, 0xffdd87)
         }
     }
+    let stroke = 1.5 / std.f32.sqrt(zoom)
     if selected {
-        Desktop.rect(x - 12.0, y - 12.0, 24.0, 24.0, 0xffda72)
+        for i in 0..2 {
+            let edge = i.to_f32() * 23.0 - 12.0
+            Desktop.rect(x + edge, y - 15.0, stroke, 24.0, 0xffda72)
+            Desktop.rect(x - 12.0, y + edge - 3.0, 24.0, stroke, 0xffda72)
+        }
         for point in unit.route {
             Desktop.rect(point.x.to_f32(), projected(grid, point, raised).y.to_f32(), 4.0, 4.0, 0xffda72)
         }
     }
-    Desktop.rect(x - 8.0, y - 8.0, 18.0, 19.0, 0x272c23)
-    let coat: u32 = if enemy { 0x9d4940 } else { 0x496355 }
-    Desktop.rect(x - 7.0, y - 7.0, 14.0, 15.0, coat)
-    Desktop.rect(x - 4.0, y - 5.0, 8.0, 8.0, 0xbeb892)
-    Desktop.rect(x + 5.0, if enemy { y } else { y - 17.0 }, 3.0, 17.0, 0x302620)
-    Desktop.rect(x - 9.0, y + 13.0, 18.0 * unit.health.to_f32() / (if enemy { 70.0 } else { 100.0 }), 3.0,
+    if !raised {
+        Desktop.rect(x - 8.0, y - 8.0, 18.0, 19.0, 0x272c23)
+        let coat: u32 = if enemy { 0x9d4940 } else { 0x496355 }
+        Desktop.rect(x - 7.0, y - 7.0, 14.0, 15.0, coat)
+        Desktop.rect(x - 4.0, y - 5.0, 8.0, 8.0, 0xbeb892)
+        Desktop.rect(x + 5.0, if enemy { y } else { y - 17.0 }, 3.0, 17.0, 0x302620)
+    }
+    let maximum = if enemy { enemy_health(unit.role) } else { 100.0 }
+    let bar_y = if raised && is_vehicle_role(unit.role) { y + 26.0 } else { y + 13.0 }
+    let half = (if is_vehicle_role(unit.role) { 13.0 } else { 9.0 }) / std.f32.sqrt(zoom)
+    let border = 1.0 / zoom
+    Desktop.rect(x - half - border, bar_y - border, 2.0 * (half + border), stroke * 2.0 + 2.0 * border, 0x242923)
+    Desktop.rect(x - half, bar_y, 2.0 * half * std.num.min(1.0, unit.health / maximum).to_f32(), stroke * 2.0,
         if enemy { 0xff8762 } else { 0xb9e391 })
 }
 
@@ -262,21 +274,21 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             last_save = now
         }
         let visible_note = if now < note_until { note } else { "" }
-        draw(mut scene, sector, battle, d, selected.view_of(), planning, paused, fast, visible_note)
+        draw(mut scene, sector, battle, d, camera.zoom.to_f32(), selected.view_of(), planning, paused, fast, visible_note)
         Desktop.present()
     }
 }
 
-priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, selected: [u64], planning: bool, paused: bool, fast: bool, note: str) needs { Desktop } {
+priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom: f32, selected: [u64], planning: bool, paused: bool, fast: bool, note: str) needs { Desktop } {
     prepare_scene(mut scene, sector)
-    if scene.enabled { scene.enabled = Desktop.scene(tilt().to_f32()) }
+    if scene.enabled { draw_models(mut scene, sector, battle) }
     if !scene.enabled { overhead(sector.grid) }
     markings(sector.grid, scene.enabled)
     if battle.map_number == 1 && captured(d, sector) {
         Desktop.rect(0.0, 56.0, width(sector.grid).to_f32(), 3.0, 0x94ffce)
     }
-    for unit in sector.initial.units { draw_soldier(sector.grid, scene.enabled, unit, selected_id(selected, unit.id), false) }
-    for enemy in battle.attackers { draw_soldier(sector.grid, scene.enabled, enemy, false, true) }
+    for unit in sector.initial.units { draw_soldier(sector.grid, scene.enabled, zoom, unit, selected_id(selected, unit.id), false) }
+    for enemy in battle.attackers { draw_soldier(sector.grid, scene.enabled, zoom, enemy, false, true) }
     for g in battle.grenades {
         if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, projected(sector.grid, g.pos, scene.enabled).y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
     }

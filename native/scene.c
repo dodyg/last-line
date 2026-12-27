@@ -5,7 +5,11 @@
 static SDL_GPUDevice *device;
 static SDL_Texture *image;
 static SDL_GPUTexture *color, *depth;
-static SDL_GPUGraphicsPipeline *pipeline;
+static SDL_GPUGraphicsPipeline *pipeline, *parts;
+static SDL_GPUBuffer *instances;
+static SDL_GPUTransferBuffer *stream;
+static Uint32 capacity;
+enum { PART_FLOATS = 12, PART_VERTICES = 96 };
 static SDL_GPUBuffer *vertices;
 static Uint32 count;
 
@@ -61,19 +65,37 @@ bool scene_open(SDL_Renderer *renderer) {
     if (info.vertex_shader && info.fragment_shader)
         pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
     if (info.vertex_shader) SDL_ReleaseGPUShader(device, info.vertex_shader);
+    SDL_GPUVertexAttribute attrs[3] = {attr, attr, attr};
+    for (Uint32 i = 0; i < 3; ++i) {
+        attrs[i].location = i;
+        attrs[i].offset = i * 4 * sizeof(float);
+    }
+    layout.pitch = PART_FLOATS * sizeof(float);
+    layout.input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+    info.vertex_input_state = (SDL_GPUVertexInputState){&layout, 1, attrs, 3};
+    info.vertex_shader = shader("part", SDL_GPU_SHADERSTAGE_VERTEX);
+    if (info.vertex_shader && info.fragment_shader)
+        parts = SDL_CreateGPUGraphicsPipeline(device, &info);
+    if (info.vertex_shader) SDL_ReleaseGPUShader(device, info.vertex_shader);
     if (info.fragment_shader) SDL_ReleaseGPUShader(device, info.fragment_shader);
-    return pipeline != NULL;
+    return pipeline && parts;
 }
 
 void scene_close(void) {
     if (device) {
         SDL_WaitForGPUIdle(device);
         if (vertices) SDL_ReleaseGPUBuffer(device, vertices);
+        if (instances) SDL_ReleaseGPUBuffer(device, instances);
+        if (stream) SDL_ReleaseGPUTransferBuffer(device, stream);
+        if (parts) SDL_ReleaseGPUGraphicsPipeline(device, parts);
         if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
         if (depth) SDL_ReleaseGPUTexture(device, depth);
     }
     SDL_DestroyTexture(image);
-    vertices = NULL;
+    vertices = instances = NULL;
+    stream = NULL;
+    parts = NULL;
+    capacity = 0;
     image = NULL;
     pipeline = NULL;
     depth = NULL;
@@ -105,10 +127,39 @@ bool ll_mesh(const float *data, size_t length) {
     return SDL_SubmitGPUCommandBuffer(cmd);
 }
 
-bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt) {
+// Cycle both resources so a new frame never writes over in-flight draws.
+static bool upload_parts(SDL_GPUCommandBuffer *cmd, const float *data, Uint32 size) {
+    if (size > capacity) {
+        SDL_GPUBufferCreateInfo buf = { .usage = SDL_GPU_BUFFERUSAGE_VERTEX, .size = SDL_max(65536u, size) };
+        SDL_GPUTransferBufferCreateInfo src = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = buf.size };
+        if (instances) SDL_ReleaseGPUBuffer(device, instances);
+        if (stream) SDL_ReleaseGPUTransferBuffer(device, stream);
+        instances = SDL_CreateGPUBuffer(device, &buf);
+        stream = SDL_CreateGPUTransferBuffer(device, &src);
+        capacity = instances && stream ? buf.size : 0;
+        if (!capacity) return false;
+    }
+    void *mapped = SDL_MapGPUTransferBuffer(device, stream, true);
+    if (!mapped) return false;
+    SDL_memcpy(mapped, data, size);
+    SDL_UnmapGPUTransferBuffer(device, stream);
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBufferLocation from = { .transfer_buffer = stream };
+    SDL_GPUBufferRegion to = { .buffer = instances, .size = size };
+    SDL_UploadToGPUBuffer(copy, &from, &to, true);
+    SDL_EndGPUCopyPass(copy);
+    return true;
+}
+
+bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt, const float *data, size_t length) {
+    if (length % PART_FLOATS || length > SDL_MAX_UINT32 / sizeof(float)) return false;
     if (!pipeline || !vertices) return false;
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device);
     if (!cmd) return false;
+    if (length && !upload_parts(cmd, data, (Uint32)(length * sizeof(float)))) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        return false;
+    }
     SDL_GPUColorTargetInfo out = { .texture = color, .clear_color = {.12f,.17f,.15f,1},
         .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE };
     SDL_GPUDepthStencilTargetInfo z = { .texture = depth, .clear_depth = 1,
@@ -120,6 +171,12 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt
     float view[] = {x, y, zoom, tilt};
     SDL_PushGPUVertexUniformData(cmd, 0, view, sizeof view);
     SDL_DrawGPUPrimitives(pass, count, 1, 0, 0);
+    if (length) {
+        binding.buffer = instances;
+        SDL_BindGPUGraphicsPipeline(pass, parts);
+        SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+        SDL_DrawGPUPrimitives(pass, PART_VERTICES, (Uint32)(length / PART_FLOATS), 0, 0);
+    }
     SDL_EndGPURenderPass(pass);
     if (!SDL_SubmitGPUCommandBuffer(cmd)) return false;
     SDL_FRect dest = {0,0,960,720};

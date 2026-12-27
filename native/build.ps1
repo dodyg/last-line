@@ -34,6 +34,7 @@ try {
     $dxc = Get-ChildItem "$sdk/*/$Arch/dxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
     if (!$dxc) { throw "Windows SDK dxc.exe missing for $Arch" }
     & $dxc.FullName -T vs_6_0 -E vertex -Fo "$out/vertex.dxil" scene.hlsl
+    & $dxc.FullName -T vs_6_0 -E part -Fo "$out/part.dxil" scene.hlsl
     & $dxc.FullName -T ps_6_0 -E fragment -Fo "$out/fragment.dxil" scene.hlsl
     $target = if ($Arch -eq 'arm64') {'aarch64'} else {'x86_64'}
     $mode = if ($Release) {'--release'} else {'--dev'}

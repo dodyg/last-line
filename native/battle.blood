@@ -251,6 +251,10 @@ priv fn weapon_interval(shooter: Soldier, friendly: bool) -> u32 { if friendly {
 priv fn weapon_reload_base(shooter: Soldier, friendly: bool) -> f64 { if friendly { 42.0 } else if shooter.role == 1 { 129.0 } else { 51.0 } }
 priv fn weapon_suppression(shooter: Soldier, friendly: bool) -> f64 { if friendly { 6.0 } else if shooter.role == 1 { 7.0 } else { 6.0 } }
 priv fn weapon_suppression_range(shooter: Soldier, friendly: bool) -> f64 { if friendly { 55.0 } else if shooter.role == 1 { 70.0 } else { 55.0 } }
+priv fn enemy_health(role: u64) -> f64 {
+    if role == 1 { 100.0 } else if role == 2 || role == 4 || role == 7 { 80.0 } else if role == 3 { 75.0 } else if role == 5 { 130.0 } else if role == 6 { 150.0 } else if role == 8 { 280.0 } else if role == 9 { 90.0 } else if role == 10 { 60.0 } else if role == 11 { 55.0 } else if role == 12 { 48.0 } else { 70.0 }
+}
+
 priv fn kill_value(role: u64) -> u64 { if role == 1 { 22 } else { 10 } }
 priv fn reload_ticks(shooter: Soldier, friendly: bool, grid: Grid, tick: u64) -> u32 {
     let interval = weapon_reload_base(shooter, friendly)
@@ -658,7 +662,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         let entry = Point { x, y: 0.0 }
         let id = sector.initial.nextEntityId
         sector.initial.nextEntityId += 1
-        let health: f64 = if a.role == 1 { 100.0 } else if a.role == 2 || a.role == 4 || a.role == 7 { 80.0 } else if a.role == 3 { 75.0 } else if a.role == 5 { 130.0 } else if a.role == 6 { 150.0 } else if a.role == 8 { 280.0 } else if a.role == 9 { 90.0 } else if a.role == 10 { 60.0 } else if a.role == 11 { 55.0 } else if a.role == 12 { 48.0 } else { 70.0 }
+        let health = enemy_health(a.role)
         let skill: f64 = if a.role == 2 { 0.75 } else if a.role == 3 { 0.74 } else if a.role == 5 { 0.7 } else if a.role == 6 { 0.76 } else if a.role == 7 { 0.85 } else if a.role == 8 { 0.82 } else if a.role == 9 { 0.7 } else if a.role == 10 { 1.05 } else if a.role == 11 { 0.68 } else if a.role == 12 { 0.62 } else { 0.8 }
         let unit = Soldier { id, role: a.role, wave_slot: slot, pos: at, health, training: training(sector.initial.seed, id, skill) }
         if a.role == 11 {
@@ -801,7 +805,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         let in_position = engaged && distance2(enemy.pos, target_point) <= weapon_range(enemy) * engage_mult * weapon_range(enemy) * engage_mult
         let advance_ticks: u64 = if in_position { 42 } else { 60 }
         let bound = !engaged || (was_engaged && (b.tick + offset) % 120 < advance_ticks)
-        let max_health = if enemy.role == 1 { 100.0 } else if enemy.role == 2 || enemy.role == 4 || enemy.role == 7 { 80.0 } else if enemy.role == 3 { 75.0 } else if enemy.role == 5 { 130.0 } else if enemy.role == 6 { 150.0 } else if enemy.role == 8 { 280.0 } else if enemy.role == 9 { 90.0 } else if enemy.role == 10 { 60.0 } else if enemy.role == 11 { 55.0 } else if enemy.role == 12 { 48.0 } else { 70.0 }
+        let max_health = enemy_health(enemy.role)
         let breaking_off = (enemy.morale <= 20.0 || enemy.health <= max_health * 35.0 / 100.0) && (engaged || !nearby.is_empty())
         let mg_stationary = enemy.role == 1 && engaged
         let advancing = if mg_stationary {
@@ -1102,7 +1106,7 @@ priv fn simulate_first(mut sector: Sector, benchmark: bool, waves: u64) -> u8 ne
             timing.tick_ms.push(end - before)
             if ticks % 5 == 0 || !b.active {
                 if Desktop.frame() != 1 { return 1 }
-                draw(mut scene, sector, b, d, no_selection.view_of(), false, false, false, "")
+                draw(mut scene, sector, b, d, 1.0, no_selection.view_of(), false, false, false, "")
                 Desktop.present()
                 let done = Desktop.ms()
                 if timing.first_frame_ms == 0.0 { timing.first_frame_ms = done - start }

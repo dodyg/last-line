@@ -1,7 +1,8 @@
 namespace lastline
 
-@derive(Copy)
 priv struct Scene {
+    motion: Vec<Motion> = []
+    tick: u64 = 0
     enabled: bool = true
     seed: u32 = 0
     trees: u64 = 0
@@ -225,6 +226,7 @@ priv fn prepare_scene(mut scene: Scene, sector: Sector) needs { Desktop } {
     let trees: u64 = 0
     for kind in sector.grid.kinds { if tree_kind(kind) { trees += 1 } }
     if scene.seed == sector.initial.seed && scene.trees == trees { return }
+    if scene.seed != sector.initial.seed { scene.motion.clear() }
     let mesh = terrain_mesh(sector.grid)
     scene.enabled = Desktop.mesh(mesh.view_of())
     if scene.enabled {

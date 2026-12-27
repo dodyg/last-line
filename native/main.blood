@@ -8,7 +8,7 @@ priv extern service Desktop {
     fn peak_bytes() -> u64 = "ll_peak_bytes"
     fn gpu_ready() -> bool = "ll_gpu_ready"
     fn mesh(data: [f32]) -> bool = "ll_mesh"
-    fn scene(tilt: f32) -> bool = "ll_scene"
+    fn scene(tilt: f32, parts: [f32]) -> bool = "ll_scene"
     fn view(x: f32, y: f32, zoom: f32) = "ll_view"
     fn pan_x() -> f64 = "ll_pan_x"
     fn pan_y() -> f64 = "ll_pan_y"
@@ -23,6 +23,7 @@ priv extern service Desktop {
     fn open() -> i32 = "ll_open"
     fn frame() -> i32 = "ll_frame"
     fn face(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32, light: f32) = "ll_face"
+    fn capture_units() -> bool = "ll_capture_units"
     fn present() = "ll_present"
     fn close() = "ll_close"
 }
@@ -67,6 +68,10 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         provide { Desktop } {
             defer Desktop.close()
             if Desktop.open() == 0 { return 1 }
+            if args.len() == 2 && args[0] == "--unit-preview" {
+                let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+                return unit_preview(mut sector)
+            }
             if !smoking {
                 let save_path = "lastline-save.json"
                 if std.sys.Env.var("LASTLINE_SAVE") is .Some(path) {

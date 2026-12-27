@@ -38,6 +38,13 @@ try {
         throw "Deployment test timed out"
     }
     if ($field.ExitCode -ne 0) { throw "Deployment failed with exit code $($field.ExitCode)" }
+    Push-Location $start.WorkingDirectory
+    try {
+        & $start.FileName --unit-preview (Join-Path $PSScriptRoot first-sector.json)
+        if ($LASTEXITCODE -ne 0) { throw "3D unit preview failed" }
+    } finally {
+        Pop-Location
+    }
     $saved = Get-Content $save -Raw | ConvertFrom-Json
     if ($saved.version -ne 1 -or !$saved.battle.active -or $saved.defense.points -ne 14 -or $saved.sector.initial.units.Count -ne 6) {
         throw "Combat recruitment did not round trip"
