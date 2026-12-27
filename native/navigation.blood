@@ -16,7 +16,7 @@ priv fn octile(a: Point, b: Point) -> f64 {
 
 // The first sector has a single walkable layer. Store the route backwards so
 // each reached waypoint can be removed without shifting the rest.
-priv fn route_mode(grid: Grid, origin: Point, goal: Point, vehicle: bool) -> Vec<Point> {
+priv fn route_mode(grid: Grid, origin: Point, goal: Point, vehicle: bool, cost_mode: u64) -> Vec<Point> {
     let start = index_at(origin, grid)
     let end = index_at(goal, grid)
     if start == end { return [goal] }
@@ -66,7 +66,8 @@ priv fn route_mode(grid: Grid, origin: Point, goal: Point, vehicle: bool) -> Vec
             if closed[n] { continue }
             let terrain = traversal_cost_mode(grid.elevation, from, center(n, grid), vehicle)
             if terrain == 0.0 { continue }
-            let cost = current_cost + step * terrain
+            let cell_cost: f64 = if cost_mode == 1 && !is_foliage_kind(grid.kinds[n]) { 2.0 } else { 1.0 }
+            let cost = current_cost + step * cell_cost * terrain
             if cost >= costs[n].to_f64() { continue }
             costs[n] = cost.to_f32()
             parent[n] = current
@@ -79,7 +80,7 @@ priv fn route_mode(grid: Grid, origin: Point, goal: Point, vehicle: bool) -> Vec
 }
 
 priv fn route(grid: Grid, origin: Point, goal: Point) -> Vec<Point> {
-    route_mode(grid, origin, goal, false)
+    route_mode(grid, origin, goal, false, 0)
 }
 
 test "diagonal movement cannot clip a solid corner" {
