@@ -16,7 +16,7 @@ priv fn octile(a: Point, b: Point) -> f64 {
 
 // The first sector has a single walkable layer. Store the route backwards so
 // each reached waypoint can be removed without shifting the rest.
-priv fn route(grid: Grid, origin: Point, goal: Point) -> Vec<Point> {
+priv fn route_mode(grid: Grid, origin: Point, goal: Point, vehicle: bool) -> Vec<Point> {
     let start = index_at(origin, grid)
     let end = index_at(goal, grid)
     if start == end { return [goal] }
@@ -64,7 +64,7 @@ priv fn route(grid: Grid, origin: Point, goal: Point) -> Vec<Point> {
             let n = y.to_u64() * grid.cols + x.to_u64()
             let step: f64 = if j >= 4 { 1.4142135623730951 } else { 1.0 }
             if closed[n] { continue }
-            let terrain = traversal_cost(grid.elevation, from, center(n, grid))
+            let terrain = traversal_cost_mode(grid.elevation, from, center(n, grid), vehicle)
             if terrain == 0.0 { continue }
             let cost = current_cost + step * terrain
             if cost >= costs[n].to_f64() { continue }
@@ -76,6 +76,10 @@ priv fn route(grid: Grid, origin: Point, goal: Point) -> Vec<Point> {
         }
     }
     []
+}
+
+priv fn route(grid: Grid, origin: Point, goal: Point) -> Vec<Point> {
+    route_mode(grid, origin, goal, false)
 }
 
 test "diagonal movement cannot clip a solid corner" {
@@ -163,8 +167,8 @@ priv fn approach(grid: Grid, entry: Point, attackers: Vec<Soldier>, style: u64, 
         } else { 0.0 }
         let traffic_weight: f64 = if grouped { 0.35 } else if style == 1 { 0.5 } else { 1.35 }
         let length_weight: f64 = if style == 2 { 0.004 } else { 0.0005 }
-        let pressure_weight: f64 = if plan == 0 || plan == 1 || plan == 3 { 2.0 } else { 1.0 }
-        let grouped_drift: f64 = if grouped || plan == 1 || plan == 3 { drift * 0.014 } else { preference }
+        let pressure_weight: f64 = if plan == 0 || plan == 1 || plan == 3 || plan == 4 { 2.0 } else { 1.0 }
+        let grouped_drift: f64 = if grouped || plan == 1 || plan == 3 || plan == 4 { drift * 0.014 } else { preference }
         let score = pressure * pressure_weight + traffic * traffic_weight + length * length_weight + drift * 0.001 + grouped_drift
         if score < best_score {
             best_score = score
@@ -173,6 +177,9 @@ priv fn approach(grid: Grid, entry: Point, attackers: Vec<Soldier>, style: u64, 
     }
     best
 }
+
+
+
 
 
 

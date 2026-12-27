@@ -11,6 +11,7 @@ priv struct TraceEvent {
     phase: str = ""
     prepTicksLeft: u64 = 0
     killerId: Option<u64> = .None
+    value: u64 = 0
 }
 
 @derive(std.Json)
@@ -65,7 +66,11 @@ priv fn check_trace(initial: StartState, trace: str, count: u64) -> str fails { 
             if event.type == "waveCalledEarly" {
                 if call_early(mut d) != event.reward { return "tick $tick early reward" }
             }
-            if event.type == "breakthrough" { breakthrough(mut d, 1) }
+            if event.type == "fixtureIntegrity" { d.integrity = event.value }
+            if event.type == "breakthrough" {
+                let damage: u64 = if event.role == "gun_truck" { 2 } else { 1 }
+                breakthrough(mut d, damage)
+            }
             if event.type == "unitDied" && event.team == "friendly" { losses += 1 }
             if event.type == "unitDied" && event.team == "enemy" && event.killerId.is_some() {
                 if event.role == "rifle" { d.score += 10 }
@@ -114,5 +119,6 @@ priv fn checkpoint(tick: u64, unit: Soldier) needs { std.sys.Stdio } fails { std
     let lane = if unit.route.is_empty() { unit.pos.x } else { unit.route[0].x }
     std.sys.Stdio.write_out("checkpoint $tick ${unit.id} ${unit.pos.x} ${unit.pos.y} ${unit.morale} $lane\n")?
 }
+
 
 

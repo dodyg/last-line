@@ -43,22 +43,30 @@ priv fn day_night_night(tick: u64, start: u64) -> bool {
     phase > 0.25 && phase < 0.75
 }
 
+priv fn is_vehicle_role(role: u64) -> bool {
+    role == 5 || role == 6
+}
+
 priv fn is_foliage_kind(kind: u64) -> bool {
     kind == 1 || kind == 11 || kind == 12 || kind == 13 || kind == 14 || kind == 19 ||
         kind == 24 || kind == 25 || kind == 26 || kind == 27 || kind == 20 || kind == 21
 }
 
 priv fn infantry_speed(unit: Soldier, grid: Grid, base: f64, tick: u64) -> f64 {
+    let vehicle = is_vehicle_role(unit.role)
     let pos = Point { x: unit.pos.x, y: std.num.max(0.0, unit.pos.y) }
     let kind = grid.kinds[index_at(pos, grid)]
-    let ground: f64 = if on_road(grid, unit.pos) { 1.1 } else if in_mud(grid, unit.pos) { 0.5 * (1.0 - weather_rain(tick) * 0.15) } else { 1.0 }
-    if is_foliage_kind(kind) { ground *= 0.72 }
+    let mut_free_ground: f64 = 1.0
+    let mut_free_road: f64 = if unit.role == 6 { 2.0 } else if unit.role == 5 { 1.5 } else { 1.1 }
+    let ground: f64 = if on_road(grid, unit.pos) { mut_free_road } else if in_mud(grid, unit.pos) { 0.5 * (1.0 - weather_rain(tick) * 0.15) } else { mut_free_ground }
+    let foliage_ground: f64 = if is_foliage_kind(kind) { ground * 0.72 } else { ground }
     let stance: f64 = if unit.stance == 2 { 0.55 } else if unit.stance == 1 { 0.78 } else { 1.0 }
-    let pace: f64 = if unit.crawling || unit.terrain_crawling { 0.285 } else if unit.running { 1.2825 } else { 0.6375 * stance }
-    let exhaustion = if unit.crawling || unit.terrain_crawling { 0.0 } else { std.num.max(0.0, unit.fatigue - 70.0) / 30.0 }
+    let pace: f64 = if vehicle { 0.9 } else if unit.crawling || unit.terrain_crawling { 0.285 } else if unit.running { 1.2825 } else { 0.6375 * stance }
+    let exhaustion = if vehicle || unit.crawling || unit.terrain_crawling { 0.0 } else { std.num.max(0.0, unit.fatigue - 70.0) / 30.0 }
     let fatigue_speed = 1.0 - 0.15 * unit.fatigue / 100.0 - 0.10 * exhaustion
-    let night_speed: f64 = if day_night_night(tick, grid.day_night_start) { 0.75 } else { 1.0 }
-    base * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * ground * weather_movement(tick) * night_speed * unit.training.speed
+    let night_speed: f64 = if day_night_night(tick, grid.day_night_start) { if vehicle { 1.0 } else { 0.75 } } else { 1.0 }
+    let training_speed: f64 = if vehicle { 1.0 } else { unit.training.speed }
+    base * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * foliage_ground * weather_movement(tick) * night_speed * training_speed
 }
 
 test "both elevation triangles and the far boundary" {
@@ -76,7 +84,7 @@ priv struct Traversal {
     cost: f64 = 1.0
 }
 
-priv fn elevation_traversal(e: Elevation, a: Point, b: Point) -> Traversal {
+priv fn elevation_traversal_mode(e: Elevation, a: Point, b: Point, vehicle: bool) -> Traversal {
     if e.heights.is_empty() { return Traversal {} }
     let length = std.f64.sqrt(distance2(a, b))
     let samples = std.num.max(1, std.f64.ceil(length / (e.cell.to_f64() / 3.0)).to_u64())
@@ -86,28 +94,37 @@ priv fn elevation_traversal(e: Elevation, a: Point, b: Point) -> Traversal {
         let p = Point { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
         grade = std.num.max(grade, surface(e, p).slope)
     }
-    let crawl = grade > 0.65
+    let crawl = !vehicle && grade > 0.65
     let rise = surface(e, b).height - surface(e, a).height
     let signed = if length > 0.01 { rise / length } else { 0.0 }
     let mult: f64 = if signed >= 0.0 { 1.0 / (1.0 + signed * 1.4) } else { std.num.max(0.65, 1.0 + signed * 0.35) }
     Traversal {
-        allowed: grade <= 1.6,
+        allowed: grade <= (if vehicle { 0.3 } else { 1.6 }),
         crawl,
         mult,
         cost: 1.0 + grade * 1.4 + (if crawl { 1.6 } else { 0.0 }) + std.num.max(0.0, signed)
     }
 }
 
-// Sample the same four-pixel intervals as the infantry traversal in elevation.ts.
-priv fn traversal_cost(e: Elevation, a: Point, b: Point) -> f64 {
-    let traversal = elevation_traversal(e, a, b)
+priv fn elevation_traversal(e: Elevation, a: Point, b: Point) -> Traversal {
+    elevation_traversal_mode(e, a, b, false)
+}
+
+// Sample the same four-pixel intervals as the traversal in elevation.ts.
+priv fn traversal_cost_mode(e: Elevation, a: Point, b: Point, vehicle: bool) -> f64 {
+    let traversal = elevation_traversal_mode(e, a, b, vehicle)
     if !traversal.allowed { 0.0 } else { traversal.cost }
+}
+
+priv fn traversal_cost(e: Elevation, a: Point, b: Point) -> f64 {
+    traversal_cost_mode(e, a, b, false)
 }
 
 // Match advanceAlongPath: set terrain crawling from the current slope, use the
 // base speed to propose a step, then apply the elevation traversal multiplier.
 priv fn advance_unit(mut unit: Soldier, grid: Grid, base: f64, tick: u64) -> bool {
-    unit.terrain_crawling = surface(grid.elevation, unit.pos).slope > 0.65
+    let vehicle = is_vehicle_role(unit.role)
+    unit.terrain_crawling = !vehicle && surface(grid.elevation, unit.pos).slope > 0.65
     let n = unit.route.len()
     if n == 0 { return false }
     let wp = unit.route[n - 1]
@@ -116,7 +133,7 @@ priv fn advance_unit(mut unit: Soldier, grid: Grid, base: f64, tick: u64) -> boo
     let speed = infantry_speed(unit, grid, base, tick)
     let stride = if d > 0.0 { std.num.min(1.0, speed / 30.0 / d) } else { 1.0 }
     let next = Point { x: pos.x + (wp.x - pos.x) * stride, y: pos.y + (wp.y - pos.y) * stride }
-    let traversal = elevation_traversal(grid.elevation, pos, next)
+    let traversal = elevation_traversal_mode(grid.elevation, pos, next, vehicle)
     if !traversal.allowed {
         unit.route.clear()
         unit.running = false
@@ -146,6 +163,8 @@ test "a run order raises infantry speed over walking" {
     unit.running = true
     assert infantry_speed(unit, grid, 34.0, 1) > walking
 }
+
+
 
 
 

@@ -69,6 +69,13 @@ priv struct Soldier {
     wave_slot: u64 = 0
     burst_remaining: u64 = 0
     shot_timer: u32 = 0
+    transport_passengers: u64 = 0
+    transport_drop_x: f64 = 0.0
+    transport_drop_y: f64 = 0.0
+    transport_exit_x: f64 = 0.0
+    transport_exit_y: f64 = 0.0
+    transport_unload: u64 = 0
+    transport_retry: u64 = 0
     deployment_init: bool = false
     deployment_ticks: u32 = 0
     deployment_facing: f64 = 0.0
@@ -168,10 +175,10 @@ test "blocked recruitment cells resolve in row-major rings" {
 
 
 // First sector starts in heavy rain and rotates to light fog after tick 9,000.
-priv fn weather_visibility(tick: u64) -> f64 { if tick < 9000 { 0.7 } else { 0.88 } }
-priv fn weather_movement(tick: u64) -> f64 { if tick < 9000 { 0.7 } else { 0.97 } }
+priv fn weather_visibility(tick: u64) -> f64 { if tick < 9000 { 0.7 } else if tick < 18000 { 0.88 } else { 1.0 } }
+priv fn weather_movement(tick: u64) -> f64 { if tick < 9000 { 0.7 } else if tick < 18000 { 0.97 } else { 1.0 } }
 priv fn weather_rain(tick: u64) -> f64 { if tick < 9000 { 1.0 } else { 0.0 } }
-priv fn weather_exposure_rate(tick: u64) -> f64 { if tick < 9000 { 0.7 } else { 0.08 } }
+priv fn weather_exposure_rate(tick: u64) -> f64 { if tick < 9000 { 0.7 } else if tick < 18000 { 0.08 } else { 0.0 } }
 @overflow(wrap)
 priv fn personality(seed: u32, id: u64) -> u64 {
     let hash: u32 = seed ^ (id.to_u32() * 0x9e3779b1)
@@ -342,6 +349,7 @@ test "cohesion applies to living nearby allies only" {
     update_morale_team(mut team)
     assert team[0].morale == 82.1 + 0.04
 }
+
 
 
 
