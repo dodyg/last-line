@@ -4,7 +4,9 @@
 // pass fills the target before SDL composites it with the tactical overlays.
 static SDL_GPUDevice *device;
 static SDL_Texture *image;
-static SDL_GPUTexture *color, *depth;
+static SDL_GPUTexture *color, *depth, *shadow;
+static SDL_GPUSampler *filter;
+static SDL_GPUGraphicsPipeline *terrain_shadow, *unit_shadow;
 static SDL_GPUGraphicsPipeline *pipeline, *parts;
 static SDL_GPUBuffer *instances;
 static SDL_GPUTransferBuffer *stream;
@@ -23,7 +25,8 @@ static SDL_GPUShader *shader(const char *name, SDL_GPUShaderStage stage) {
     info.entrypoint = name;
     info.format = SDL_GPU_SHADERFORMAT_DXIL;
     info.stage = stage;
-    info.num_uniform_buffers = stage == SDL_GPU_SHADERSTAGE_VERTEX;
+    info.num_samplers = SDL_strcmp(name, "fragment") == 0;
+    info.num_uniform_buffers = stage == SDL_GPU_SHADERSTAGE_VERTEX || info.num_samplers;
     SDL_GPUShader *result = SDL_CreateGPUShader(device, &info);
     SDL_free(code);
     return result;
@@ -45,13 +48,25 @@ bool scene_open(SDL_Renderer *renderer) {
     ds.layer_count_or_depth = ds.num_levels = 1;
     depth = SDL_CreateGPUTexture(device, &ds);
     if (!depth) return false;
+    ds.width = ds.height = 2048;
+    ds.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    shadow = SDL_CreateGPUTexture(device, &ds);
+    SDL_GPUSamplerCreateInfo sampler = {0};
+    sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+    sampler.address_mode_u = sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler.enable_compare = true;
+    sampler.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+    filter = SDL_CreateGPUSampler(device, &sampler);
+    if (!shadow || !filter) return false;
 
     SDL_GPUVertexBufferDescription layout = { .pitch = 4 * sizeof(float) };
     SDL_GPUVertexAttribute attr = { .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4 };
     SDL_GPUColorTargetDescription target = { .format = SDL_GetGPUTextureFormatFromPixelFormat(image->format) };
     SDL_GPUGraphicsPipelineCreateInfo info = {0};
     info.vertex_shader = shader("vertex", SDL_GPU_SHADERSTAGE_VERTEX);
-    info.fragment_shader = shader("fragment", SDL_GPU_SHADERSTAGE_FRAGMENT);
+    SDL_GPUShader *lit = shader("fragment", SDL_GPU_SHADERSTAGE_FRAGMENT);
+    SDL_GPUShader *caster = shader("caster", SDL_GPU_SHADERSTAGE_FRAGMENT);
+    info.fragment_shader = lit;
     info.vertex_input_state = (SDL_GPUVertexInputState){&layout, 1, &attr, 1};
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.enable_depth_clip = true;
@@ -64,6 +79,10 @@ bool scene_open(SDL_Renderer *renderer) {
     info.target_info.depth_stencil_format = ds.format;
     if (info.vertex_shader && info.fragment_shader)
         pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+    info.fragment_shader = caster;
+    info.target_info.num_color_targets = 0;
+    if (info.vertex_shader && caster)
+        terrain_shadow = SDL_CreateGPUGraphicsPipeline(device, &info);
     if (info.vertex_shader) SDL_ReleaseGPUShader(device, info.vertex_shader);
     SDL_GPUVertexAttribute attrs[3] = {attr, attr, attr};
     for (Uint32 i = 0; i < 3; ++i) {
@@ -74,11 +93,16 @@ bool scene_open(SDL_Renderer *renderer) {
     layout.input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
     info.vertex_input_state = (SDL_GPUVertexInputState){&layout, 1, attrs, 3};
     info.vertex_shader = shader("part", SDL_GPU_SHADERSTAGE_VERTEX);
-    if (info.vertex_shader && info.fragment_shader)
+    if (info.vertex_shader && caster)
+        unit_shadow = SDL_CreateGPUGraphicsPipeline(device, &info);
+    if (caster) SDL_ReleaseGPUShader(device, caster);
+    info.fragment_shader = lit;
+    info.target_info.num_color_targets = 1;
+    if (info.vertex_shader && lit)
         parts = SDL_CreateGPUGraphicsPipeline(device, &info);
     if (info.vertex_shader) SDL_ReleaseGPUShader(device, info.vertex_shader);
     if (info.fragment_shader) SDL_ReleaseGPUShader(device, info.fragment_shader);
-    return pipeline && parts;
+    return pipeline && parts && terrain_shadow && unit_shadow;
 }
 
 void scene_close(void) {
@@ -89,12 +113,18 @@ void scene_close(void) {
         if (stream) SDL_ReleaseGPUTransferBuffer(device, stream);
         if (parts) SDL_ReleaseGPUGraphicsPipeline(device, parts);
         if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+        if (terrain_shadow) SDL_ReleaseGPUGraphicsPipeline(device, terrain_shadow);
+        if (unit_shadow) SDL_ReleaseGPUGraphicsPipeline(device, unit_shadow);
+        if (filter) SDL_ReleaseGPUSampler(device, filter);
+        if (shadow) SDL_ReleaseGPUTexture(device, shadow);
         if (depth) SDL_ReleaseGPUTexture(device, depth);
     }
     SDL_DestroyTexture(image);
     vertices = instances = NULL;
     stream = NULL;
-    parts = NULL;
+    parts = terrain_shadow = unit_shadow = NULL;
+    filter = NULL;
+    shadow = NULL;
     capacity = 0;
     image = NULL;
     pipeline = NULL;
@@ -151,7 +181,7 @@ static bool upload_parts(SDL_GPUCommandBuffer *cmd, const float *data, Uint32 si
     return true;
 }
 
-bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt, const float *data, size_t length) {
+bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt, const float *data, size_t length, const float *sky) {
     if (length % PART_FLOATS || length > SDL_MAX_UINT32 / sizeof(float)) return false;
     if (!pipeline || !vertices) return false;
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device);
@@ -160,24 +190,33 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt
         SDL_CancelGPUCommandBuffer(cmd);
         return false;
     }
+    float view[12] = {x, y, 0, tilt};
+    SDL_memcpy(view + 4, sky, 8 * sizeof(float));
     SDL_GPUColorTargetInfo out = { .texture = color, .clear_color = {.12f,.17f,.15f,1},
         .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE };
-    SDL_GPUDepthStencilTargetInfo z = { .texture = depth, .clear_depth = 1,
-        .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_DONT_CARE };
-    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &out, 1, &z);
-    SDL_BindGPUGraphicsPipeline(pass, pipeline);
-    SDL_GPUBufferBinding binding = { .buffer = vertices };
-    SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
-    float view[] = {x, y, zoom, tilt};
-    SDL_PushGPUVertexUniformData(cmd, 0, view, sizeof view);
-    SDL_DrawGPUPrimitives(pass, count, 1, 0, 0);
-    if (length) {
-        binding.buffer = instances;
-        SDL_BindGPUGraphicsPipeline(pass, parts);
+    SDL_GPUTextureSamplerBinding shadows = { .texture = shadow, .sampler = filter };
+    for (int camera = 0; camera <= 1; ++camera) {
+        SDL_GPUDepthStencilTargetInfo z = { .texture = camera ? depth : shadow, .clear_depth = 1,
+            .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = camera ? SDL_GPU_STOREOP_DONT_CARE : SDL_GPU_STOREOP_STORE };
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, camera ? &out : NULL, camera, &z);
+        SDL_BindGPUGraphicsPipeline(pass, camera ? pipeline : terrain_shadow);
+        if (camera) {
+            view[2] = zoom;
+            SDL_BindGPUFragmentSamplers(pass, 0, &shadows, 1);
+            SDL_PushGPUFragmentUniformData(cmd, 0, sky, 8 * sizeof(float));
+        }
+        SDL_PushGPUVertexUniformData(cmd, 0, view, sizeof view);
+        SDL_GPUBufferBinding binding = { .buffer = vertices };
         SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
-        SDL_DrawGPUPrimitives(pass, PART_VERTICES, (Uint32)(length / PART_FLOATS), 0, 0);
+        SDL_DrawGPUPrimitives(pass, count, 1, 0, 0);
+        if (length) {
+            binding.buffer = instances;
+            SDL_BindGPUGraphicsPipeline(pass, camera ? parts : unit_shadow);
+            SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+            SDL_DrawGPUPrimitives(pass, PART_VERTICES, (Uint32)(length / PART_FLOATS), 0, 0);
+        }
+        SDL_EndGPURenderPass(pass);
     }
-    SDL_EndGPURenderPass(pass);
     if (!SDL_SubmitGPUCommandBuffer(cmd)) return false;
     SDL_FRect dest = {0,0,960,720};
     return SDL_RenderTexture(renderer, image, NULL, &dest);

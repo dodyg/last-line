@@ -7,7 +7,7 @@
 #include <psapi.h>
 
 bool scene_open(SDL_Renderer *);
-bool scene_draw(SDL_Renderer *, float, float, float, float, const float *, size_t);
+bool scene_draw(SDL_Renderer *, float, float, float, float, const float *, size_t, const float *);
 void scene_close(void);
 static bool gpu_ready;
 static bool gpu_drawn;
@@ -56,7 +56,7 @@ static bool make_title(void) {
     SDL_DestroySurface(text);
     SDL_DestroyTexture(help);
     SDL_Surface *hint = TTF_RenderText_Blended(hud_font,
-        "V view   Click select   Shift add   Right-click move   R recruit   C call   P plan   Space pause   F speed   N restart   F5 save   F9 load",0,
+        "V view   W weather FX   Click select   Shift add   Right-click move   R recruit   C call   P plan   Space pause   F speed   N restart   F5 save   F9 load",0,
         (SDL_Color){195,211,186,255});
     if (!hint) return false;
     help = SDL_CreateTextureFromSurface(renderer,hint);
@@ -224,8 +224,10 @@ static bool capture_frame(const char *name) {
     return ok;
 }
 
-bool ll_capture_units(void) {
-    return gpu_drawn && capture_frame("units.png");
+bool ll_capture_scene(int index) {
+    static const char *names[] = {"units.png", "day.png", "dusk.png", "night.png",
+        "dawn.png", "fog.png", "rain.png", "lightning.png"};
+    return gpu_drawn && index >= 0 && index < (int)SDL_arraysize(names) && capture_frame(names[index]);
 }
 
 void ll_present(void) {
@@ -267,8 +269,9 @@ Uint64 ll_peak_bytes(void) {
 
 bool ll_gpu_ready(void) { return gpu_ready; }
 
-bool ll_scene(float tilt, const float *data, size_t length) {
-    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt, data, length);
+bool ll_scene(float tilt, const float *data, size_t length, const float *sky, size_t sky_len) {
+    if (sky_len != 8) return false;
+    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt, data, length, sky);
     if (!gpu_drawn) report("3D scene");
     return gpu_drawn;
 }

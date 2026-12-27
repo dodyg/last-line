@@ -4,6 +4,7 @@ priv struct Scene {
     motion: Vec<Motion> = []
     tick: u64 = 0
     enabled: bool = true
+    weather_motion: bool = true
     seed: u32 = 0
     trees: u64 = 0
 }
@@ -45,7 +46,10 @@ priv fn box_mesh(mut mesh: Vec<f32>, x: f64, y: f64, z: f64, w: f64, h: f64, ris
     let c = Vertex { x: x + w, y: y + h, z: z + rise }
     let d = Vertex { x, y: y + h, z: z + rise }
     quad(mut mesh, a, b, c, d, rgb)
-    // The orthographic camera looks due north. Only the south wall is visible.
+    // The moving sun can see the three walls hidden from the player.
+    quad(mut mesh, a, b, Vertex { x: x + w, y, z }, Vertex { x, y, z }, rgb)
+    quad(mut mesh, a, d, Vertex { x, y: y + h, z }, Vertex { x, y, z }, rgb)
+    quad(mut mesh, b, c, Vertex { x: x + w, y: y + h, z }, Vertex { x: x + w, y, z }, rgb)
     quad(mut mesh, d, c, Vertex { x: x + w, y: y + h, z }, Vertex { x, y: y + h, z }, rgb)
 }
 
@@ -57,7 +61,6 @@ priv fn house_mesh(mut mesh: Vec<f32>, grid: Grid, site: Building) {
     let h = site.rows.to_f64() * 24.0
     let base = ground_vertex(grid, x + w / 2.0, y + h / 2.0).z
     let top = base + 12.0 + 12.0 * site.floors.to_f64()
-    box_mesh(mut mesh, x + 5.0, y + 4.0, base, w, h, 0.8, 0x494835)
     box_mesh(mut mesh, x, y, base - 6.0, w, h, top - base + 6.0, 0xd8bc92)
     for i in 0..site.cols {
         let left = x + i.to_f64() * 24.0
@@ -180,7 +183,6 @@ priv fn terrain_mesh(grid: Grid) -> Vec<f32> {
         let p = ground_vertex(grid, pos.x, pos.y)
         if tree_kind(kind) || kind == 20 {
             let size: f64 = if kind == 20 { 0.48 } else { 1.0 }
-            crown(mut mesh, Vertex { x: p.x + 5.0 * size, y: p.y + 3.0 * size, z: p.z + 0.3 }, 14.0 * size, 0.6, 0x465334)
             box_mesh(mut mesh, p.x - 2.0, p.y - 2.0, p.z, 4.0, 4.0, 18.0 * size, 0x62482d)
             crown(mut mesh, Vertex { x: p.x, y: p.y, z: p.z + 12.0 * size }, 15.0 * size, 19.0 * size, 0x405c37)
             crown(mut mesh, Vertex { x: p.x - 2.0, y: p.y, z: p.z + 22.0 * size }, 11.0 * size, 19.0 * size, 0x638148)

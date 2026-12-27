@@ -210,6 +210,11 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
         update_camera(mut camera, now - last, key, pointer)
         let inside = pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0
         if key == 118 { scene.enabled = !scene.enabled }
+        if key == 119 {
+            scene.weather_motion = !scene.weather_motion
+            note = if scene.weather_motion { "Weather motion on" } else { "Weather motion off" }
+            note_until = now + 1800.0
+        }
         let pos = pick_ground(sector.grid, world(camera, pointer), scene.enabled && Desktop.gpu_ready())
         if key == 1 && inside && running {
             let clicked: Option<u64> = .None

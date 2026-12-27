@@ -72,7 +72,6 @@ priv fn infantry(mut data: Vec<f32>, pose: Pose, unit: Soldier, m: Motion, enemy
     let shoulder = if prone { 5.0 } else if crouch { 13.0 } else { 18.0 + bob }
     let head: f64 = if prone { 6.0 } else { 1.3 }
     let reach: f64 = if prone { 4.0 } else { 0.0 }
-    part(mut data, pose, 0.7, -1.0, 0.15, 12.5, if prone { 23.0 } else { 11.0 }, 0.2, 0x394234, 1.0, 0.0)
     for i in 0..2 {
         let side: f64 = if i == 0 { -1.0 } else { 1.0 }
         let foot = if prone { -11.0 + side * stride * 0.4 } else { side * stride }
@@ -105,7 +104,6 @@ priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Mot
     let transport = unit.role == 5
     let length: f64 = if transport { 48.0 } else { 34.0 }
     let bounce = if m.moving { std.f64.sin(m.travel * 0.7) * 0.38 } else { 0.0 }
-    part(mut data, hull, 1.0, -1.5, 0.2, 26.0, length + 2.0, 0.3, 0x35372d, 1.0, 0.0)
     part(mut data, hull, 0.0, 0.0, 7.0 + bounce, 20.0, length, 9.0, 0x696e55, -1.0, 0.0)
     for i in 0..2 {
         let side: f64 = if i == 0 { -1.0 } else { 1.0 }
@@ -213,7 +211,8 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     team_models(mut data, mut current, scene.motion.view_of(), b.attackers, sector.initial.units, sector.grid, true, advanced)
     scene.motion = move current
     scene.tick = b.tick
-    scene.enabled = Desktop.scene(tilt().to_f32(), data.view_of())
+    let sky = sky_uniforms(sector.grid, b.tick, scene.weather_motion)
+    scene.enabled = Desktop.scene(tilt().to_f32(), data.view_of(), sky.view_of())
 }
 
 // Fixed visual fixture, isolated from the player's roster and save files.
@@ -237,7 +236,7 @@ priv fn unit_preview(mut sector: Sector) -> u8 needs { Desktop } {
     }
     let selected: Vec<u64> = [1]
     draw(mut scene, sector, b, Defense {}, 4.0, selected.view_of(), false, true, false, "Unit preview")
-    let ok = Desktop.capture_units()
+    let ok = Desktop.capture_scene(0)
     Desktop.present()
     if ok { 0 } else { 1 }
 }
