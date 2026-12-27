@@ -3,7 +3,7 @@ namespace lastline
 // Compare generated terrain with the exported first and second sector fixtures.
 // The fixtures remain the reference for combat replays; the interactive app and
 // future campaign maps generate their terrain from the same seeds.
-priv fn terrain_check(sector: Sector, next: Battlefield) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn terrain_check(mut sector: Sector, next: Battlefield) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     if !valid_grid(sector.grid, 1) || !valid_grid(next.grid, 2) { return 1 }
     let first_size = if sector.grid.cols == 80 { "large" }
         else if sector.grid.cols == 60 { "medium" } else { "small" }
@@ -22,7 +22,37 @@ priv fn terrain_check(sector: Sector, next: Battlefield) -> u8 needs { std.sys.S
     }
     let regional = generate_terrain_grid(321, true, "algeria", "small", "summer")
     if !valid_grid(regional, 1) { return 6 }
+
+    let countries = ["france", "belgium", "italy", "germany", "luxembourg", "netherlands",
+        "morocco", "algeria", "tunisia", "libya", "egypt"]
+    for country in countries {
+        let has_small = false
+        let has_medium = false
+        let has_large = false
+        for seed in [1u32, 2, 3, 4, 5, 6] {
+            let sector_size = gen_sector_size(country, seed)
+            if sector_size == "small" { has_small = true }
+            else if sector_size == "medium" { has_medium = true }
+            else if sector_size == "large" { has_large = true }
+        }
+        if !has_small || !has_medium || !has_large { return 7 }
+        for size in ["small", "medium", "large"] {
+            let grid = generate_terrain_grid(2026, true, country, size, "summer")
+            let problem = validate_generated_map(mut grid, 2026, country, size, "summer")
+            if problem != 0 {
+                std.sys.Stdio.write_out("Generated map check failed: $country $size code $problem\n")?
+                return 10 + problem
+            }
+        }
+    }
+    let campaign = validate_generated_campaign(mut sector, next)
+    if campaign != 0 {
+        std.sys.Stdio.write_out("Generated campaign check failed with code $campaign\n")?
+        return 90 + campaign
+    }
     std.sys.Stdio.write_out("Verified seeded terrain against both sector fixtures\n")?
+    std.sys.Stdio.write_out("Validated generated sectors across 11 regions and 3 sizes\n")?
+    std.sys.Stdio.write_out("Verified generated sector through wave 15 and north exit\n")?
     0
 }
 

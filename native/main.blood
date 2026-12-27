@@ -58,7 +58,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Ov
         if args.len() == 3 && args[0] == "--terrain-check" {
             let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
             let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
-            return terrain_check(sector, next)?
+            return terrain_check(mut sector, next)?
         }
         if args.len() == 3 && args[0] == "--cross-check" {
             let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?

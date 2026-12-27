@@ -70,3 +70,10 @@ test "mud speed follows the patch outline rather than the typed cell" {
         mud: [Mud { cx: 12.0, cy: 12.0, halfWidth: 10.0, halfLength: 10.0, shapeSeed: 0 }] }
     assert infantry_speed(unit, wet, 34.0, 1) < infantry_speed(unit, open_grid, 34.0, 1)
 }
+
+test "campaign country variations match landscape profiles" {
+    assert gen_terrace_edges("italy") && gen_terrace_edges("netherlands") &&
+        gen_terrace_edges("morocco") && gen_terrace_edges("algeria") && gen_terrace_edges("tunisia")
+    assert !gen_terrace_edges("france") && !gen_terrace_edges("libya") && !gen_terrace_edges("egypt")
+    assert gen_crop_count("egypt") == 3 && gen_crop_count("libya") == 2
+}

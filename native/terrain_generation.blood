@@ -387,13 +387,14 @@ priv fn gen_lot_fence_stone(country: str) -> bool {
 }
 
 priv fn gen_terrace_edges(country: str) -> bool {
-    country == "italy" || country == "netherlands" || gen_is_north_africa(country)
+    country == "italy" || country == "netherlands" || country == "morocco" ||
+        country == "algeria" || country == "tunisia"
 }
 
 priv fn gen_crop_count(country: str) -> u64 {
     if country == "france" { 4 } else if country == "belgium" || country == "germany" ||
         country == "luxembourg" || country == "netherlands" { 3 }
-    else if country == "morocco" || country == "tunisia" { 3 }
+    else if country == "morocco" || country == "tunisia" || country == "egypt" { 3 }
     else if country == "algeria" { 4 } else { 2 }
 }
 
