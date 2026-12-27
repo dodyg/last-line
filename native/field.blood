@@ -112,6 +112,11 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
     let saved_running: Vec<bool> = []
     let camera = Camera {}
     let scene = Scene {}
+    let prefs = if gate { default_prefs() } else { load_prefs(save) }
+    let best = if gate { BestRecord {} } else { load_best(save) }
+    let deployed = if gate { false } else { load_deployed(save) }
+    let defeat_recorded = false
+    scene.weather_motion = prefs.weatherEffects
     let last = Desktop.ms()
     let last_save = last
     let last_right = -10000.0
@@ -226,6 +231,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 remainder = 0.0
                 dirty = false
                 note = "Loaded"
+                defeat_recorded = false
             } else {
                 note = "No valid save"
             }
@@ -331,6 +337,27 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             let ruined: u64 = 0
             for site in sector.grid.buildings { if site.destroyed { ruined += 1 } }
             if ruined > gate_collapsed { gate_collapsed = ruined }
+        }
+        if !gate && !deployed && battle.map_number == 1 && battle.active {
+            deployed = true
+            if !mark_deployed(save) {
+                note = "Could not save deployment progress"
+                note_until = now + 2400.0
+            }
+        }
+        if !gate && !defeat_recorded && d.integrity == 0 {
+            defeat_recorded = true
+            let previous = best.bestScore
+            if record_best(save, d.score, false) {
+                if d.score > previous {
+                    best.bestScore = d.score
+                    note = "New best score ${best.bestScore}"
+                    note_until = now + 2400.0
+                }
+            } else {
+                note = "Could not save best score"
+                note_until = now + 2400.0
+            }
         }
         if was_active != battle.active { dirty = true }
         if battle.active && battle.tick >= saved_tick + 30 {

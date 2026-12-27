@@ -75,11 +75,10 @@ priv fn clear_save(path: str) needs { Desktop } {
     let _backup = Desktop.remove_file(backup.view_of())
 }
 
-priv fn write_snapshot(path: str, snapshot: Snapshot) -> bool needs { std.sys.Fs, Desktop } {
+priv fn write_durable_text(path: str, text: str) -> bool needs { std.sys.Fs, Desktop } {
     let temp = "$path.tmp"
-    let json = std.json.encode(snapshot)
     let staged = try {
-        std.sys.write_text(temp, json)?
+        std.sys.write_text(temp, text)?
         true
     } catch {
         std.sys.IoError { .. } => false
@@ -88,6 +87,10 @@ priv fn write_snapshot(path: str, snapshot: Snapshot) -> bool needs { std.sys.Fs
     let from = std.bytes.of_str(temp)
     let to = std.bytes.of_str(path)
     Desktop.commit_file(from.view_of(), to.view_of()) != 0
+}
+
+priv fn write_snapshot(path: str, snapshot: Snapshot) -> bool needs { std.sys.Fs, Desktop } {
+    write_durable_text(path, std.json.encode(snapshot))
 }
 
 test "snapshot encoding preserves the first wave state" {

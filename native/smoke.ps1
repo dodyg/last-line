@@ -31,7 +31,9 @@ try {
     $start.Environment.Remove("LASTLINE_SMOKE") | Out-Null
     $start.Environment.Remove("LASTLINE_PROBE_FILE") | Out-Null
     $start.Environment["LASTLINE_FIELD_TEST"] = "1"
-    $save = Join-Path ([IO.Path]::GetTempPath()) ("lastline-field-" + [guid]::NewGuid() + ".json")
+    $saveDir = Join-Path ([IO.Path]::GetTempPath()) ("lastline-field-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Force -Path $saveDir | Out-Null
+    $save = Join-Path $saveDir "save.json"
     $start.Environment["LASTLINE_SAVE"] = $save
     $start.WorkingDirectory = (Resolve-Path "$PSScriptRoot/../artifacts").Path
     $field = [Diagnostics.Process]::Start($start)
@@ -72,7 +74,17 @@ try {
             throw "Persistence check failed"
         }
     } finally {
-        Remove-Item -LiteralPath $save,"$save.bak","$save.tmp",$check,"$check.bak","$check.tmp" -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $saveDir,$check,"$check.bak","$check.tmp" -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $profileDir = Join-Path ([IO.Path]::GetTempPath()) ("lastline-profile-" + [guid]::NewGuid())
+    try {
+        New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
+        $profiled = & (Join-Path $folder LastLine.exe) --profile-check (Join-Path $profileDir "save.json")
+        if ($LASTEXITCODE -ne 0 -or $profiled -notcontains "Profile persistence round trip verified") {
+            throw "Profile check failed"
+        }
+    } finally {
+        Remove-Item -LiteralPath $profileDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 } finally {
     Remove-Item -LiteralPath $probe
