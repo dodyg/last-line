@@ -163,8 +163,8 @@ priv fn approach(grid: Grid, entry: Point, attackers: Vec<Soldier>, style: u64, 
         } else { 0.0 }
         let traffic_weight: f64 = if grouped { 0.35 } else if style == 1 { 0.5 } else { 1.35 }
         let length_weight: f64 = if style == 2 { 0.004 } else { 0.0005 }
-        let pressure_weight: f64 = if plan == 0 || plan == 1 { 2.0 } else { 1.0 }
-        let grouped_drift: f64 = if grouped || plan == 1 { drift * 0.014 } else { preference }
+        let pressure_weight: f64 = if plan == 0 || plan == 1 || plan == 3 { 2.0 } else { 1.0 }
+        let grouped_drift: f64 = if grouped || plan == 1 || plan == 3 { drift * 0.014 } else { preference }
         let score = pressure * pressure_weight + traffic * traffic_weight + length * length_weight + drift * 0.001 + grouped_drift
         if score < best_score {
             best_score = score
@@ -173,5 +173,6 @@ priv fn approach(grid: Grid, entry: Point, attackers: Vec<Soldier>, style: u64, 
     }
     best
 }
+
 
 

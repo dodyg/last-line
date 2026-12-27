@@ -36,6 +36,13 @@ priv fn surface(e: Elevation, p: Point) -> Surface {
         slope: std.f64.sqrt((d - c) * (d - c) + (d - b) * (d - b)) / cell }
 }
 
+priv fn day_night_night(tick: u64, start: u64) -> bool {
+    if start == 0 || tick < start { return false }
+    let elapsed = (tick - start) % 10800
+    let phase = elapsed.to_f64() / 10800.0
+    phase > 0.25 && phase < 0.75
+}
+
 priv fn is_foliage_kind(kind: u64) -> bool {
     kind == 1 || kind == 11 || kind == 12 || kind == 13 || kind == 14 || kind == 19 ||
         kind == 24 || kind == 25 || kind == 26 || kind == 27 || kind == 20 || kind == 21
@@ -50,7 +57,8 @@ priv fn infantry_speed(unit: Soldier, grid: Grid, base: f64, tick: u64) -> f64 {
     let pace: f64 = if unit.crawling || unit.terrain_crawling { 0.285 } else if unit.running { 1.2825 } else { 0.6375 * stance }
     let exhaustion = if unit.crawling || unit.terrain_crawling { 0.0 } else { std.num.max(0.0, unit.fatigue - 70.0) / 30.0 }
     let fatigue_speed = 1.0 - 0.15 * unit.fatigue / 100.0 - 0.10 * exhaustion
-    base * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * ground * weather_movement(tick) * unit.training.speed
+    let night_speed: f64 = if day_night_night(tick, grid.day_night_start) { 0.75 } else { 1.0 }
+    base * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * ground * weather_movement(tick) * night_speed * unit.training.speed
 }
 
 test "both elevation triangles and the far boundary" {
@@ -138,6 +146,7 @@ test "a run order raises infantry speed over walking" {
     unit.running = true
     assert infantry_speed(unit, grid, 34.0, 1) > walking
 }
+
 
 
 

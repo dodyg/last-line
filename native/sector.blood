@@ -23,6 +23,7 @@ priv struct Grid {
     rainIntensity: f64 = 0.0
     movementMult: f64 = 1.0
     visibilityMult: f64 = 1.0
+    day_night_start: u64 = 0
 }
 
 @derive(std.Json)
@@ -301,7 +302,11 @@ priv fn update_morale_one(mut unit: Soldier, team: Vec<Soldier>, exclude: u64) {
         let supported = for j in 0..team.len() {
             if j != exclude && team[j].health > 0.0 && distance2(unit.pos, team[j].pos) <= 16384.0 { break true }
         } else { false }
-        let recovery: f64 = 1.2 + (if supported { 1.8 } else { 0.0 })
+        let officer = for j in 0..team.len() {
+            if j != exclude && team[j].health > 0.0 && team[j].role == 4 && !team[j].pinned && team[j].panic_ticks == 0
+                && distance2(unit.pos, team[j].pos) <= 19600.0 { break true }
+        } else { false }
+        let recovery: f64 = 1.2 + (if supported { 1.8 } else { 0.0 }) + (if officer { 2.5 } else { 0.0 })
         unit.morale = std.num.min(100.0, unit.morale + recovery / 30.0)
     }
 }
@@ -337,6 +342,7 @@ test "cohesion applies to living nearby allies only" {
     update_morale_team(mut team)
     assert team[0].morale == 82.1 + 0.04
 }
+
 
 
 
