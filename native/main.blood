@@ -36,7 +36,7 @@ priv fn block(x: f32, y: f32, size: f32, height: f32) needs { Desktop } {
     Desktop.face(x, y - half, size, half, -size, half, 1.0)
 }
 
-pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Overflow } {
     let smoking = false
     provide { std.sys.Host } {
         smoking = std.sys.Env.var("LASTLINE_SMOKE").is_some()
@@ -48,7 +48,18 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
                 return simulate_first(mut sector, args[0] == "--benchmark", waves)?
             }
         }
+        if args.len() == 6 && args[0] == "--generate-grid" {
+            let generated_seed = std.num.parse_u64(args[1])?.to_u32()
+            let grid = generate_terrain_grid(generated_seed, true, args[3], args[2], args[4])
+            std.sys.write_text(args[5], std.json.encode(grid))?
+            return 0
+        }
         if args.len() == 2 && args[0] == "--replay" { return replay(args[1])? }
+        if args.len() == 3 && args[0] == "--terrain-check" {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
+            return terrain_check(sector, next)?
+        }
         if args.len() == 3 && args[0] == "--cross-check" {
             let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
             let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?

@@ -4,6 +4,8 @@ namespace lastline
 priv struct Road {
     points: Vec<Point>
     halfWidth: f64
+    surface: str = "dirt"
+    roundabout: bool = false
 }
 
 @derive(Copy, std.Json)

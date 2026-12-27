@@ -1,0 +1,72 @@
+namespace lastline
+
+test "terrain seeds map to campaign sectors and weather" {
+    let small = gen_profile("small")
+    let medium = gen_profile("medium")
+    let large = gen_profile("large")
+    assert small.cols == 40 && small.rows == 30 && medium.cols == 60 && medium.rows == 40 &&
+        large.cols == 80 && large.rows == 60
+    assert map_terrain_seed(11, 2) == 1013904237
+    assert gen_setting_for_seed(11, "france") == 5
+    assert gen_sector_size("france", 1013904237) == "medium"
+    assert gen_weather(11, "france", "summer") == "heavyRain"
+    assert gen_weather(1013904237, "france", "summer") == "rain"
+    assert gen_weather(2026, "france", "summer") == "clear"
+    assert gen_weather_rain("heavyRain") == 1.0 && gen_weather_movement("heavyRain") == 0.7 &&
+        gen_weather_visibility("heavyRain") == 0.7
+}
+
+test "river and mud geometry resolve from map zones" {
+    let river = RiverZone { cx: 480.0, cy: 240.0, halfLength: 560.0, halfWidth: 32.0, orientation: 0 }
+    assert river_centre_y(11, 480.0, river.cy) == river_centre_y(11, 480.0, 240.0)
+    assert river_width_at(river, 11, 480.0) > 20.0
+    assert river_width_at(river, 11, 480.0) < 45.0
+    let zones = GenZones { hasRiver: true, river: river.clone(), mud: [Mud { cx: 120.0, cy: 120.0, halfWidth: 30.0, halfLength: 40.0, shapeSeed: 0 }] }
+    assert zone_is_river_at(zones, 11, 480.0, river_centre_y(11, 480.0, 240.0))
+    assert !zone_is_river_at(zones, 11, 0.0, 0.0)
+    assert zone_is_mud_at(zones, 120.0, 120.0)
+    assert !zone_is_mud_at(zones, 200.0, 200.0)
+    assert zone_is_bridge_at(GenZones { hasRiver: true, river: river.clone(), bridges: [RiverBridge { x: 480.0, y: 240.0,
+        axis: 1, kind: "stone", halfWidth: 17.0, halfLength: 60.0 }] }, 11, 480.0, 240.0)
+}
+
+test "building architecture follows kind, variant and region" {
+    let castle = gen_make_building(GenBuilding { kind: "castle", name: "Test", col: 4, row: 4, cols: 6, rows: 5 }, 1, "france")
+    assert castle.floors == 3 && castle.roofStyle == "flat" && castle.rooftopAccess && !castle.balcony
+    let house = gen_make_building(GenBuilding { kind: "house", name: "Test", col: 4, row: 5, cols: 2, rows: 2 }, 2, "france")
+    assert house.floors == 3 && house.roofStyle == "pitched" && !house.rooftopAccess && house.balcony
+    let mill = gen_make_building(GenBuilding { kind: "windmill", name: "Test", col: 4, row: 4, cols: 3, rows: 2 }, 3, "france")
+    assert mill.floors == 2 && mill.roofStyle == "flat" && !mill.rooftopAccess
+    let algerian = gen_make_building(GenBuilding { kind: "house", name: "Test", col: 4, row: 5, cols: 2, rows: 2 }, 4, "algeria")
+    assert algerian.roofStyle == "flat" && algerian.balcony
+    assert gen_building_cols("castle") == 6 && gen_building_rows("castle") == 5
+    assert gen_building_health("castle") == 2600.0
+}
+
+test "river, rapids and bridge kinds change movement speed" {
+    let grid = Grid { cols: 5, rows: 1, cell: 24, kinds: [0, 5, 9, 10, 0], blocked: [0, 0, 0, 0, 0] }
+    let unit = Soldier { id: 1, pos: Point { x: 12.0, y: 12.0 }, health: 100.0 }
+    let open = infantry_speed(unit, grid, 34.0, 1)
+    unit.pos = Point { x: 36.0, y: 12.0 }
+    let river = infantry_speed(unit, grid, 34.0, 1)
+    unit.pos = Point { x: 60.0, y: 12.0 }
+    let rapids = infantry_speed(unit, grid, 34.0, 1)
+    unit.pos = Point { x: 84.0, y: 12.0 }
+    let bridge = infantry_speed(unit, grid, 34.0, 1)
+    assert river < open && rapids < river && bridge > open
+    unit.role = 6
+    let truck_bridge = infantry_speed(unit, grid, 34.0, 1)
+    unit.pos = Point { x: 12.0, y: 12.0 }
+    let truck_open = infantry_speed(unit, grid, 34.0, 1)
+    assert truck_bridge / truck_open > 1.09 && truck_bridge / truck_open < 1.11
+}
+
+test "mud speed follows the patch outline rather than the typed cell" {
+    let open_grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [0], blocked: [0] }
+    let typed = Grid { cols: 1, rows: 1, cell: 24, kinds: [6], blocked: [0] }
+    let unit = Soldier { id: 1, pos: Point { x: 12.0, y: 12.0 }, health: 100.0 }
+    assert infantry_speed(unit, typed, 34.0, 1) == infantry_speed(unit, open_grid, 34.0, 1)
+    let wet = Grid { cols: 1, rows: 1, cell: 24, kinds: [6], blocked: [0],
+        mud: [Mud { cx: 12.0, cy: 12.0, halfWidth: 10.0, halfLength: 10.0, shapeSeed: 0 }] }
+    assert infantry_speed(unit, wet, 34.0, 1) < infantry_speed(unit, open_grid, 34.0, 1)
+}

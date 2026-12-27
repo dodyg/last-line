@@ -99,9 +99,10 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
     let json = std.text.from_utf8_slice(bytes.view_of()[0..size])?
     let sector = std.json.decode<Sector>(json)?
     if !valid_grid(sector.grid, 1) { return 1 }
-    let next_size = Desktop.load_sector(2, mut bytes.items.slice_mut(0, 65536))
-    if next_size == 0 { return 1 }
-    let next = std.json.decode<Battlefield>(std.text.from_utf8_slice(bytes.view_of()[0..next_size])?)?
+    let first_size = if sector.grid.cols == 80 { "large" } else if sector.grid.cols == 60 { "medium" } else { "small" }
+    sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
+    let next_seed = map_terrain_seed(sector.initial.seed, 2)
+    let next = generate_battlefield(next_seed, "france", gen_sector_size("france", next_seed), "summer")
     if !valid_grid(next.grid, 2) { return 1 }
     let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
     prepare(mut sector)

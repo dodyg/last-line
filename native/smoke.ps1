@@ -13,6 +13,8 @@ foreach ($file in Get-ChildItem $folder -Include *.dll,*.exe -Recurse) {
 }
 & (Join-Path $folder LastLine.exe) --cross-check "$folder/first-sector.json" "$folder/second-sector.json"
 if ($LASTEXITCODE -ne 0) { throw "Sector crossing failed at check $LASTEXITCODE" }
+& (Join-Path $folder LastLine.exe) --terrain-check "$folder/first-sector.json" "$folder/second-sector.json"
+if ($LASTEXITCODE -ne 0) { throw "Seeded terrain check failed at check $LASTEXITCODE" }
 $probe = [IO.Path]::GetTempFileName()
 try {
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $folder 'LastLine.exe'))

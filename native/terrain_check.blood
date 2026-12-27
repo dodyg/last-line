@@ -1,0 +1,29 @@
+namespace lastline
+
+// Compare generated terrain with the exported first and second sector fixtures.
+// The fixtures remain the reference for combat replays; the interactive app and
+// future campaign maps generate their terrain from the same seeds.
+priv fn terrain_check(sector: Sector, next: Battlefield) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !valid_grid(sector.grid, 1) || !valid_grid(next.grid, 2) { return 1 }
+    let first_size = if sector.grid.cols == 80 { "large" }
+        else if sector.grid.cols == 60 { "medium" } else { "small" }
+    let first = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
+    if std.json.encode(first) != std.json.encode(sector.grid) { return 2 }
+    let second_size = gen_sector_size("france", next.seed)
+    let second = generate_terrain_grid(next.seed, true, "france", second_size, "summer")
+    let fixture = next.grid.clone()
+    for i in 0..fixture.buildings.len() { fixture.buildings[i].id = i + 1 }
+    if std.json.encode(second) != std.json.encode(fixture) { return 3 }
+    let again = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
+    if std.json.encode(first) != std.json.encode(again) { return 4 }
+    for size in ["small", "medium", "large"] {
+        let grid = generate_terrain_grid(2026, true, "france", size, "summer")
+        if !valid_grid(grid, 1) { return 5 }
+    }
+    let regional = generate_terrain_grid(321, true, "algeria", "small", "summer")
+    if !valid_grid(regional, 1) { return 6 }
+    std.sys.Stdio.write_out("Verified seeded terrain against both sector fixtures\n")?
+    0
+}
+
+// END

@@ -1,0 +1,2882 @@
+namespace lastline
+
+// Seeded terrain generation ported from src/simulation/terrain.ts,
+// terrain elevation and landscape-details. Every map is a pure function of
+// its seed, country and footprint; generation never touches gameplay RNG.
+
+@derive(Copy)
+priv struct GenProfile {
+    width: f64
+    height: f64
+    cols: u64
+    rows: u64
+    cell: u64
+}
+
+priv struct SectorInfo {
+    setting: u64
+    size: str
+    language: str
+}
+
+@derive(Copy)
+priv struct GenSpot {
+    col: i64
+    row: i64
+}
+
+@derive(Copy)
+priv struct GenField {
+    col: i64
+    row: i64
+    cols: i64
+    rows: i64
+    crop: u64
+    vertical: bool
+}
+
+priv struct GenBuilding {
+    kind: str
+    name: str
+    col: u64
+    row: u64
+    cols: u64
+    rows: u64
+}
+
+@derive(Copy)
+priv struct GenLot {
+    col: i64
+    row: i64
+    cols: i64
+    rows: i64
+    use: u64
+}
+
+priv struct GenLayout {
+    archetype: u64
+    roads: Vec<Road>
+    fields: Vec<GenField>
+    lots: Vec<GenLot>
+    defensive: Vec<Point>
+}
+
+priv struct RiverBranch {
+    points: Vec<Point>
+    halfWidth: f64
+}
+
+priv struct RiverBridge {
+    x: f64
+    y: f64
+    axis: u64
+    kind: str
+    halfWidth: f64
+    halfLength: f64
+    junction: bool = false
+}
+
+@derive(Copy)
+priv struct RiverRapid {
+    cx: f64
+    halfLength: f64
+}
+
+priv struct RiverZone {
+    cx: f64 = 0.0
+    cy: f64 = 0.0
+    halfLength: f64 = 0.0
+    halfWidth: f64 = 0.0
+    orientation: u64 = 0
+    diagonalSlope: i64 = 1
+    branches: Vec<RiverBranch> = []
+}
+
+priv struct GenZones {
+    hasRiver: bool = false
+    river: RiverZone = RiverZone {}
+    bridges: Vec<RiverBridge> = []
+    rapids: Vec<RiverRapid> = []
+    mud: Vec<Mud> = []
+    roads: Vec<Road> = []
+}
+
+priv fn gen_abs(v: f64) -> f64 {
+    if v < 0.0 { -v } else { v }
+}
+
+priv fn gen_sign(v: f64) -> i64 {
+    if v > 0.0 { 1 } else if v < 0.0 { -1 } else { 0 }
+}
+
+priv fn gen_round(v: f64) -> f64 {
+    // JS Math.round for non-negative values, which is all terrain layout uses.
+    std.f64.floor(v + 0.5)
+}
+
+priv fn gen_int(mut rng: u32, min: u64, max: u64) -> u64 {
+    let span = if max >= min { max + 1 - min } else { 1 }
+    min + (random(mut rng) * span.to_f64()).to_u64()
+}
+
+priv fn gen_range(mut rng: u32, min: f64, max: f64) -> f64 {
+    min + random(mut rng) * (max - min)
+}
+
+priv fn gen_pick(mut rng: u32, count: u64) -> u64 {
+    gen_int(mut rng, 0, count - 1)
+}
+
+@overflow(wrap)
+priv fn gen_imul(seed: u32, salt: u32) -> u32 {
+    seed ^ (salt * 0x9e3779b9u32)
+}
+
+priv fn gen_profile(size: str) -> GenProfile {
+    if size == "large" {
+        GenProfile { width: 1920.0, height: 1440.0, cols: 80, rows: 60, cell: 24 }
+    } else if size == "medium" {
+        GenProfile { width: 1440.0, height: 960.0, cols: 60, rows: 40, cell: 24 }
+    } else {
+        GenProfile { width: 960.0, height: 720.0, cols: 40, rows: 30, cell: 24 }
+    }
+}
+
+priv fn gen_is_north_africa(country: str) -> bool {
+    country == "morocco" || country == "algeria" || country == "tunisia" ||
+        country == "libya" || country == "egypt"
+}
+
+priv fn gen_sector_info(country: str, index: u64) -> SectorInfo {
+    if country == "france" {
+        return match index {
+            0 => SectorInfo { setting: 0, size: "medium", language: "french" }
+            1 => SectorInfo { setting: 1, size: "medium", language: "french" }
+            2 => SectorInfo { setting: 2, size: "small", language: "french" }
+            3 => SectorInfo { setting: 3, size: "small", language: "french" }
+            4 => SectorInfo { setting: 4, size: "large", language: "french" }
+            _ => SectorInfo { setting: 5, size: "medium", language: "french" }
+        }
+    }
+    if country == "belgium" {
+        return match index {
+            0 => SectorInfo { setting: 4, size: "large", language: "dutch" }
+            1 => SectorInfo { setting: 3, size: "small", language: "french" }
+            2 => SectorInfo { setting: 5, size: "medium", language: "french" }
+            3 => SectorInfo { setting: 3, size: "medium", language: "dutch" }
+            4 => SectorInfo { setting: 1, size: "medium", language: "dutch" }
+            _ => SectorInfo { setting: 2, size: "small", language: "french" }
+        }
+    }
+    if country == "italy" {
+        return match index {
+            0 => SectorInfo { setting: 1, size: "small", language: "italian" }
+            1 => SectorInfo { setting: 3, size: "small", language: "italian" }
+            2 => SectorInfo { setting: 4, size: "large", language: "italian" }
+            3 => SectorInfo { setting: 5, size: "medium", language: "italian" }
+            4 => SectorInfo { setting: 1, size: "medium", language: "italian" }
+            _ => SectorInfo { setting: 2, size: "small", language: "italian" }
+        }
+    }
+    if country == "germany" {
+        return match index {
+            0 => SectorInfo { setting: 3, size: "small", language: "german" }
+            1 => SectorInfo { setting: 4, size: "large", language: "german" }
+            2 => SectorInfo { setting: 5, size: "medium", language: "german" }
+            3 => SectorInfo { setting: 1, size: "medium", language: "german" }
+            4 => SectorInfo { setting: 5, size: "medium", language: "german" }
+            _ => SectorInfo { setting: 3, size: "small", language: "german" }
+        }
+    }
+    if country == "luxembourg" {
+        return match index {
+            0 => SectorInfo { setting: 3, size: "small", language: "luxembourgish" }
+            1 => SectorInfo { setting: 2, size: "medium", language: "french" }
+            2 => SectorInfo { setting: 1, size: "medium", language: "luxembourgish" }
+            3 => SectorInfo { setting: 1, size: "small", language: "german" }
+            4 => SectorInfo { setting: 5, size: "large", language: "french" }
+            _ => SectorInfo { setting: 3, size: "small", language: "luxembourgish" }
+        }
+    }
+    if country == "netherlands" {
+        return match index {
+            0 => SectorInfo { setting: 4, size: "large", language: "dutch" }
+            1 => SectorInfo { setting: 1, size: "medium", language: "dutch" }
+            2 => SectorInfo { setting: 2, size: "medium", language: "dutch" }
+            3 => SectorInfo { setting: 5, size: "medium", language: "dutch" }
+            4 => SectorInfo { setting: 3, size: "small", language: "dutch" }
+            _ => SectorInfo { setting: 4, size: "large", language: "dutch" }
+        }
+    }
+    if country == "morocco" {
+        return match index {
+            0 => SectorInfo { setting: 5, size: "medium", language: "northAfricanFrench" }
+            1 => SectorInfo { setting: 1, size: "large", language: "arabic" }
+            2 => SectorInfo { setting: 3, size: "small", language: "arabic" }
+            3 => SectorInfo { setting: 2, size: "small", language: "northAfricanFrench" }
+            4 => SectorInfo { setting: 4, size: "large", language: "arabic" }
+            _ => SectorInfo { setting: 0, size: "medium", language: "northAfricanFrench" }
+        }
+    }
+    if country == "algeria" {
+        return match index {
+            0 => SectorInfo { setting: 5, size: "medium", language: "northAfricanFrench" }
+            1 => SectorInfo { setting: 3, size: "small", language: "arabic" }
+            2 => SectorInfo { setting: 1, size: "medium", language: "northAfricanFrench" }
+            3 => SectorInfo { setting: 2, size: "small", language: "arabic" }
+            4 => SectorInfo { setting: 4, size: "large", language: "arabic" }
+            _ => SectorInfo { setting: 0, size: "large", language: "northAfricanFrench" }
+        }
+    }
+    if country == "tunisia" {
+        return match index {
+            0 => SectorInfo { setting: 5, size: "medium", language: "northAfricanFrench" }
+            1 => SectorInfo { setting: 2, size: "small", language: "arabic" }
+            2 => SectorInfo { setting: 1, size: "large", language: "arabic" }
+            3 => SectorInfo { setting: 1, size: "medium", language: "northAfricanFrench" }
+            4 => SectorInfo { setting: 4, size: "large", language: "arabic" }
+            _ => SectorInfo { setting: 3, size: "small", language: "arabic" }
+        }
+    }
+    if country == "libya" {
+        return match index {
+            0 => SectorInfo { setting: 5, size: "medium", language: "northAfricanItalian" }
+            1 => SectorInfo { setting: 0, size: "small", language: "arabic" }
+            2 => SectorInfo { setting: 3, size: "large", language: "northAfricanItalian" }
+            3 => SectorInfo { setting: 2, size: "medium", language: "northAfricanItalian" }
+            4 => SectorInfo { setting: 4, size: "large", language: "arabic" }
+            _ => SectorInfo { setting: 1, size: "small", language: "arabic" }
+        }
+    }
+    if country == "egypt" {
+        return match index {
+            0 => SectorInfo { setting: 5, size: "large", language: "arabic" }
+            1 => SectorInfo { setting: 0, size: "small", language: "arabic" }
+            2 => SectorInfo { setting: 2, size: "medium", language: "arabic" }
+            3 => SectorInfo { setting: 4, size: "large", language: "arabic" }
+            4 => SectorInfo { setting: 3, size: "small", language: "arabic" }
+            _ => SectorInfo { setting: 1, size: "medium", language: "arabic" }
+        }
+    }
+    SectorInfo { setting: 0, size: "small", language: "" }
+}
+
+priv fn gen_setting_for_seed(seed: u32, country: str) -> u64 {
+    if country == "" { return derive_rng(seed, 0x19440606).to_u64() % 6 }
+    let index = derive_rng(seed, 0x43414d50).to_u64() % 6
+    gen_sector_info(country, index).setting
+}
+
+priv fn gen_sector_size(country: str, seed: u32) -> str {
+    if country == "" { return "small" }
+    let index = derive_rng(seed, 0x43414d50).to_u64() % 6
+    gen_sector_info(country, index).size
+}
+
+priv fn gen_river_chance(country: str) -> f64 {
+    if country == "france" { 0.55 } else if country == "belgium" { 0.65 }
+    else if country == "italy" { 0.4 } else if country == "germany" { 0.6 }
+    else if country == "luxembourg" { 0.75 } else if country == "netherlands" { 0.9 }
+    else if country == "morocco" { 0.28 } else if country == "algeria" { 0.3 }
+    else if country == "tunisia" { 0.34 } else if country == "libya" { 0.08 }
+    else if country == "egypt" { 0.35 } else { 0.62 }
+}
+
+priv fn gen_relief(country: str) -> f64 {
+    if country == "france" { 0.8 } else if country == "belgium" { 0.65 }
+    else if country == "italy" { 1.2 } else if country == "germany" { 1.05 }
+    else if country == "luxembourg" { 1.15 } else if country == "netherlands" { 0.15 }
+    else if country == "morocco" { 0.9 } else if country == "algeria" { 1.05 }
+    else if country == "tunisia" { 0.7 } else if country == "libya" { 0.4 }
+    else if country == "egypt" { 0.3 } else { 1.0 }
+}
+
+priv fn gen_topography(country: str) -> str {
+    if country == "france" { "bocage" } else if country == "belgium" { "lowRidges" }
+    else if country == "italy" { "ridges" } else if country == "germany" { "forestHills" }
+    else if country == "luxembourg" { "highRidges" } else if country == "netherlands" { "polder" }
+    else if country == "morocco" { "atlasFoothills" } else if country == "algeria" { "tellRidges" }
+    else if country == "tunisia" { "djebel" } else if country == "libya" { "dunes" }
+    else if country == "egypt" { "delta" } else { "" }
+}
+
+priv fn gen_fence_stone(country: str) -> f64 {
+    if country == "france" { 0.52 } else if country == "belgium" { 0.35 }
+    else if country == "italy" { 0.66 } else if country == "germany" { 0.28 }
+    else if country == "luxembourg" { 0.78 } else if country == "netherlands" { 0.32 }
+    else if country == "morocco" { 0.82 } else if country == "algeria" { 0.78 }
+    else if country == "tunisia" { 0.8 } else if country == "libya" { 0.9 }
+    else if country == "egypt" { 0.7 } else { 0.5 }
+}
+
+priv fn gen_variation_factor(country: str, salt: u64) -> f64 {
+    if salt == 0 {
+        if country == "france" { 1.0 } else if country == "belgium" { 0.9 }
+        else if country == "italy" { 1.0 } else if country == "germany" { 1.15 }
+        else if country == "luxembourg" { 1.0 } else if country == "netherlands" { 0.7 }
+        else if country == "morocco" { 0.9 } else if country == "algeria" { 1.05 }
+        else if country == "tunisia" { 1.0 } else if country == "libya" { 0.55 }
+        else if country == "egypt" { 0.8 } else { 1.0 }
+    } else if salt == 1 {
+        if country == "france" { 1.0 } else if country == "belgium" { 0.9 }
+        else if country == "italy" { 1.0 } else if country == "germany" { 1.2 }
+        else if country == "luxembourg" { 1.05 } else if country == "netherlands" { 0.75 }
+        else if country == "morocco" { 0.8 } else if country == "algeria" { 0.85 }
+        else if country == "tunisia" { 0.8 } else if country == "libya" { 0.55 }
+        else if country == "egypt" { 0.75 } else { 1.0 }
+    } else if salt == 2 {
+        if country == "france" { 0.9 } else if country == "belgium" { 0.75 }
+        else if country == "italy" { 1.8 } else if country == "germany" { 0.7 }
+        else if country == "luxembourg" { 1.2 } else if country == "netherlands" { 0.25 }
+        else if country == "morocco" { 1.0 } else if country == "algeria" { 1.25 }
+        else if country == "tunisia" { 1.1 } else if country == "libya" { 1.7 }
+        else if country == "egypt" { 0.8 } else { 1.0 }
+    } else {
+        if country == "france" { 1.0 } else if country == "belgium" { 0.9 }
+        else if country == "italy" { 1.0 } else if country == "germany" { 0.85 }
+        else if country == "luxembourg" { 0.85 } else if country == "netherlands" { 0.9 }
+        else if country == "morocco" { 0.25 } else if country == "algeria" { 0.25 }
+        else if country == "tunisia" { 0.25 } else if country == "libya" { 0.1 }
+        else if country == "egypt" { 0.15 } else { 1.0 }
+    }
+}
+
+priv fn gen_tree_kind(name: str) -> u64 {
+    if name == "oak" { 11 } else if name == "beech" { 12 } else if name == "birch" { 13 }
+    else if name == "pine" { 14 } else if name == "palm" { 24 } else if name == "fruitTree" { 19 }
+    else if name == "cypress" { 25 } else if name == "olive" { 26 } else if name == "acacia" { 27 }
+    else { 1 }
+}
+
+priv fn gen_orchard_kind(country: str) -> u64 {
+    if country == "italy" || country == "morocco" || country == "algeria" || country == "tunisia" { 26 }
+    else if country == "libya" || country == "egypt" { 24 }
+    else { 19 }
+}
+
+priv fn gen_variation_tree(country: str, index: u64) -> u64 {
+    if country == "france" {
+        return if index % 3 == 0 { 11 } else if index % 3 == 1 { 12 } else { 13 }
+    }
+    if country == "belgium" { return if index % 3 == 2 { 14 } else if index % 3 == 1 { 12 } else { 11 } }
+    if country == "italy" {
+        return match index % 5 { 0 => 14, 1 => 25, 2 => 26, 3 => 14, _ => 25 }
+    }
+    if country == "germany" { return if index % 4 == 0 || index % 4 == 2 { 14 } else if index % 4 == 1 { 12 } else { 11 } }
+    if country == "luxembourg" { return if index % 3 == 0 { 12 } else if index % 3 == 1 { 11 } else { 14 } }
+    if country == "netherlands" { return if index % 3 == 0 { 11 } else if index % 3 == 1 { 13 } else { 12 } }
+    if country == "morocco" { return match index % 5 { 0 => 24, 1 => 26, 2 => 27, 3 => 14, _ => 24 } }
+    if country == "algeria" { return match index % 5 { 0 => 26, 1 => 25, 2 => 14, 3 => 24, _ => 26 } }
+    if country == "tunisia" { return match index % 5 { 0 => 26, 1 => 25, 2 => 24, 3 => 26, _ => 14 } }
+    if country == "libya" { return match index % 4 { 0 => 24, 1 => 27, 2 => 26, _ => 24 } }
+    if country == "egypt" { return match index % 4 { 0 => 24, 1 => 27, 2 => 26, _ => 24 } }
+    11
+}
+
+priv fn gen_forest_tree(country: str) -> u64 {
+    if country == "france" || country == "belgium" || country == "netherlands" { 12 }
+    else if country == "italy" { 25 } else if country == "germany" { 14 }
+    else if country == "luxembourg" { 14 } else if country == "morocco" { 26 }
+    else if country == "algeria" { 25 } else if country == "tunisia" { 14 }
+    else if country == "libya" || country == "egypt" { 27 } else { 12 }
+}
+
+priv fn gen_lot_fence_stone(country: str) -> bool {
+    country == "italy" || country == "luxembourg" || country == "morocco" ||
+        country == "algeria" || country == "tunisia" || country == "libya" || country == "egypt"
+}
+
+priv fn gen_terrace_edges(country: str) -> bool {
+    country == "italy" || country == "netherlands" || gen_is_north_africa(country)
+}
+
+priv fn gen_crop_count(country: str) -> u64 {
+    if country == "france" { 4 } else if country == "belgium" || country == "germany" ||
+        country == "luxembourg" || country == "netherlands" { 3 }
+    else if country == "morocco" || country == "tunisia" { 3 }
+    else if country == "algeria" { 4 } else { 2 }
+}
+
+priv fn gen_crop(country: str, index: u64) -> u64 {
+    // 0 corn, 1 wheat, 2 ploughed, 3 pasture, 4 orchard
+    if country == "france" { return match index % 4 { 0 => 0, 1 => 1, 2 => 2, _ => 3 } }
+    if country == "belgium" { return match index % 3 { 0 => 1, 1 => 3, _ => 2 } }
+    if country == "italy" { return match index % 3 { 0 => 1, 1 => 2, _ => 3 } }
+    if country == "germany" || country == "luxembourg" { return match index % 3 { 0 => 1, 1 => 2, _ => 3 } }
+    if country == "netherlands" { return match index % 3 { 0 => 3, 1 => 1, _ => 2 } }
+    if country == "morocco" { return match index % 3 { 0 => 1, 1 => 2, _ => 4 } }
+    if country == "algeria" { return match index % 4 { 0 => 1, 1 => 2, 2 => 4, _ => 3 } }
+    if country == "tunisia" { return match index % 3 { 0 => 1, 1 => 2, _ => 4 } }
+    if country == "libya" { return if index % 2 == 0 { 2 } else { 1 } }
+    if country == "egypt" { return match index % 3 { 0 => 1, 1 => 2, _ => 4 } }
+    1
+}
+
+priv fn gen_season_for_seed(seed: u32) -> str {
+    let state = derive_rng(seed, 0x53454153)
+    let index = (random(mut state) * 4.0).to_u64()
+    if index == 0 { "spring" } else if index == 1 { "summer" } else if index == 2 { "autumn" } else { "winter" }
+}
+
+priv fn gen_weather(seed: u32, country: str, season: str) -> str {
+    if gen_is_north_africa(country) {
+        let weather_rng = derive_rng(seed, 0x57454154)
+        let roll = random(mut weather_rng)
+        let clear: f64 = if country == "morocco" { 0.56 } else if country == "algeria" { 0.6 }
+            else if country == "tunisia" { 0.66 } else if country == "libya" { 0.84 } else { 0.8 }
+        if season == "summer" {
+            return if roll < clear { "clear" } else if roll < clear + 0.13 { "lightFog" } else { "lightRain" }
+        }
+        if season == "spring" {
+            return if roll < clear - 0.14 { "clear" } else if roll < clear { "lightRain" }
+                else if roll < clear + 0.16 { "lightFog" } else { "fog" }
+        }
+        if season == "autumn" {
+            return if roll < clear - 0.2 { "clear" } else if roll < clear - 0.04 { "lightRain" }
+                else if roll < clear + 0.1 { "rain" } else if roll < clear + 0.21 { "lightFog" } else { "fog" }
+        }
+        return if roll < clear - 0.2 { "clear" } else if roll < clear { "lightFog" }
+            else if roll < clear + 0.15 { "fog" } else { "heavyFog" }
+    }
+    if season == "winter" {
+        let snow_rng = derive_rng(seed, 0x534e4f57)
+        let roll = random(mut snow_rng)
+        if roll < 0.18 { return "clear" }
+        if roll < 0.26 { return "lightFog" }
+        if roll < 0.34 { return "fog" }
+        if roll < 0.4 { return "heavyFog" }
+        return if roll < 0.65 { "lightSnow" } else if roll < 0.87 { "snow" } else { "heavySnow" }
+    }
+    let season_rng = derive_rng(seed, 0x57454154)
+    let roll = random(mut season_rng)
+    if season == "summer" && roll >= 0.82 { return "clear" }
+    if country == "italy" {
+        if roll < 0.55 { return "clear" }
+        if roll < 0.67 { return "lightRain" }
+        if roll < 0.78 { return "rain" }
+        if roll < 0.86 { return "heavyRain" }
+        if roll < 0.93 { return "lightFog" }
+        return if roll < 0.98 { "fog" } else { "heavyFog" }
+    }
+    if country == "netherlands" {
+        if roll < 0.22 { return "clear" }
+        if roll < 0.45 { return "lightRain" }
+        if roll < 0.65 { return "rain" }
+        if roll < 0.8 { return "heavyRain" }
+        if roll < 0.9 { return "lightFog" }
+        return if roll < 0.96 { "fog" } else { "heavyFog" }
+    }
+    if roll < 0.32 { return "clear" }
+    if roll < 0.45 { return "lightRain" }
+    if roll < 0.61 { return "rain" }
+    if roll < 0.74 { return "heavyRain" }
+    if roll < 0.82 { return "lightFog" }
+    if roll < 0.92 { return "fog" }
+    "heavyFog"
+}
+
+priv fn gen_abs_i(v: i64) -> i64 {
+    if v < 0 { -v } else { v }
+}
+
+@overflow(wrap)
+priv fn gen_mul_u32(a: u32, b: u32) -> u32 {
+    a * b
+}
+
+priv fn gen_balanced_row(mut rng: u32, minRow: u64, maxRow: u64, mut counts: Vec<u64>, weights: Vec<f64>) -> u64 {
+    let span = maxRow - minRow + 1
+    let starts: Vec<u64> = [minRow, minRow + (span.to_f64() / 3.0).to_u64(), minRow + (span.to_f64() * 2.0 / 3.0).to_u64()]
+    let ends: Vec<u64> = [minRow + (span.to_f64() / 3.0).to_u64() - 1,
+        minRow + (span.to_f64() * 2.0 / 3.0).to_u64() - 1, minRow + span - 1]
+    let least = std.num.min(counts[0].to_f64() / weights[0],
+        std.num.min(counts[1].to_f64() / weights[1], counts[2].to_f64() / weights[2]))
+    let choices: Vec<u64> = []
+    for i in 0..3 {
+        if counts[i].to_f64() / weights[i] <= least + 1e-9 { choices.push(i) }
+    }
+    let band = choices[gen_int(mut rng, 0, choices.len() - 1)]
+    counts[band] += 1
+    let low = starts[band]
+    let high = std.num.max(starts[band], ends[band])
+    gen_int(mut rng, low, high)
+}
+
+priv fn gen_band_weights(seed: u32, salt: u32) -> Vec<f64> {
+    let rng = derive_rng(seed, salt)
+    let a = 0.82 + random(mut rng) * 0.36
+    let b = 0.82 + random(mut rng) * 0.36
+    let c = 0.82 + random(mut rng) * 0.36
+    [a, b, c]
+}
+
+priv fn gen_scaled_column(mut rng: u32, min: u64, max: u64, cols: u64) -> u64 {
+    let scale = cols.to_f64() / (960.0 / 24.0)
+    let scaled = gen_round(gen_int(mut rng, min, max).to_f64() * scale)
+    std.num.max(3, std.num.min(cols - 4, scaled.to_u64()))
+}
+
+priv fn river_centre_y(seed: u32, x: f64, cy: f64) -> f64 {
+    let phase = (derive_rng(seed, 0x2e1a9e).to_u64() % 628).to_f64() / 100.0
+    let angle = (x / 520.0) * 6.283185307179586 + phase
+    cy + std.f64.sin(angle) * 26.0
+}
+
+priv fn river_centre_x(seed: u32, y: f64, cy: f64) -> f64 {
+    let phase = (derive_rng(seed, 0x2e1a9e).to_u64() % 628).to_f64() / 100.0
+    let angle = (y / 520.0) * 6.283185307179586 + phase
+    cy + std.f64.sin(angle) * 26.0
+}
+
+priv fn river_along_at_point(river: RiverZone, x: f64, y: f64) -> f64 {
+    if river.orientation == 1 { return y }
+    if river.orientation == 2 {
+        let slope = if river.diagonalSlope < 0 { -1.0 } else { 1.0 }
+        return (x + slope * y) / 1.4142135623730951
+    }
+    x
+}
+
+priv fn river_point_at(river: RiverZone, seed: u32, along: f64) -> Point {
+    if river.orientation == 1 {
+        return Point { x: river_centre_x(seed, along, river.cy), y: along }
+    }
+    if river.orientation != 2 {
+        return Point { x: along, y: river_centre_y(seed, along, river.cy) }
+    }
+    let slope: f64 = if river.diagonalSlope < 0 { -1.0 } else { 1.0 }
+    let centre_along = (river.cx + slope * river.cy) / 1.4142135623730951
+    let distance = along - centre_along
+    let phase = (derive_rng(seed, 0x2e1a9e).to_u64() % 628).to_f64() / 100.0
+    let angle = (along / 520.0) * 6.283185307179586 + phase
+    let offset = std.f64.sin(angle) * 26.0 * 0.42
+    Point {
+        x: river.cx + distance / 1.4142135623730951 - slope * offset / 1.4142135623730951,
+        y: river.cy + slope * distance / 1.4142135623730951 + offset / 1.4142135623730951
+    }
+}
+
+priv fn river_width_at(river: RiverZone, seed: u32, along: f64) -> f64 {
+    let phase = gen_mul_u32(seed ^ 0x52495657u32, 0x9e3779b9u32).to_f64() / 4294967296.0 * 6.283185307179586
+    let centre_along: f64 = if river.orientation == 1 { river.cy }
+        else if river.orientation == 2 {
+            let slope = if river.diagonalSlope < 0 { -1.0 } else { 1.0 }
+            (river.cx + slope * river.cy) / 1.4142135623730951
+        } else { river.cx }
+    let normalized = (along - centre_along) / std.num.max(1.0, river.halfLength)
+    let variation = std.f64.sin(normalized * 3.141592653589793 * 2.2 + phase) * 0.48
+        + std.f64.sin(normalized * 3.141592653589793 * 5.1 + phase * 1.73) * 0.32
+        + std.f64.sin(normalized * 3.141592653589793 * 9.4 - phase * 0.61) * 0.2
+    river.halfWidth * (1.0 + variation * 0.34)
+}
+
+priv fn river_width_at_point(river: RiverZone, seed: u32, x: f64, y: f64) -> f64 {
+    river_width_at(river, seed, river_along_at_point(river, x, y))
+}
+
+priv fn river_path_points(river: RiverZone, seed: u32, width: f64, height: f64, spacing: f64) -> Vec<Point> {
+    let start: f64 = 0.0
+    let end: f64 = 0.0
+    if river.orientation == 1 {
+        start = -80.0
+        end = height + 80.0
+    } else if river.orientation == 2 {
+        let corners: Vec<Point> = [Point { x: 0.0, y: 0.0 }, Point { x: width, y: 0.0 },
+            Point { x: 0.0, y: height }, Point { x: width, y: height }]
+        let projections: Vec<f64> = []
+        for corner in corners { projections.push(river_along_at_point(river, corner.x, corner.y)) }
+        let lo = std.num.min(std.num.min(projections[0], projections[1]), std.num.min(projections[2], projections[3]))
+        let hi = std.num.max(std.num.max(projections[0], projections[1]), std.num.max(projections[2], projections[3]))
+        let margin = std.num.max(160.0, river.halfWidth * 2.0 + 52.0 + 40.0)
+        start = lo - margin
+        end = hi + margin
+    } else {
+        start = -80.0
+        end = width + 80.0
+    }
+    let samples = std.f64.ceil((end - start) / spacing).to_u64()
+    let result: Vec<Point> = []
+    for index in 0..=samples {
+        let along = start + (end - start) * index.to_f64() / samples.to_f64()
+        result.push(river_point_at(river, seed, along))
+    }
+    result
+}
+
+priv fn river_crossing_at_x(river: RiverZone, seed: u32, width: f64, height: f64, x: f64) -> Point {
+    let points = river_path_points(river, seed, width, height, 8.0)
+    let best = points[0]
+    let best_d = gen_abs(points[0].x - x)
+    for i in 1..points.len() {
+        let d = gen_abs(points[i].x - x)
+        if d < best_d {
+            best_d = d
+            best = points[i]
+        }
+    }
+    best
+}
+
+priv fn river_crossing_at_y(river: RiverZone, seed: u32, width: f64, height: f64, y: f64) -> Point {
+    let points = river_path_points(river, seed, width, height, 8.0)
+    let best = points[0]
+    let best_d = gen_abs(points[0].y - y)
+    for i in 1..points.len() {
+        let d = gen_abs(points[i].y - y)
+        if d < best_d {
+            best_d = d
+            best = points[i]
+        }
+    }
+    best
+}
+
+priv fn gen_bridge_type(mut rng: u32, country: str) -> str {
+    let index = gen_int(mut rng, 0, 5)
+    if country == "netherlands" {
+        return match index { 0 => "timber", 1 => "timber", 2 => "bailey", 3 => "pontoon", 4 => "pontoon", _ => "stone" }
+    }
+    if gen_is_north_africa(country) {
+        return match index { 0 => "stone", 1 => "timber", 2 => "timber", 3 => "bailey", 4 => "stone", _ => "pontoon" }
+    }
+    if country == "italy" {
+        return match index { 0 => "stone", 1 => "stone", 2 => "stone", 3 => "timber", 4 => "bailey", _ => "pontoon" }
+    }
+    match index { 0 => "timber", 1 => "stone", 2 => "stone", 3 => "bailey", 4 => "bailey", _ => "pontoon" }
+}
+
+priv fn polyline_distance(points: Vec<Point>, x: f64, y: f64) -> f64 {
+    let distance: f64 = 1e20
+    for index in 1..points.len() {
+        let a = points[index - 1]
+        let b = points[index]
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let t = std.num.clamp(((x - a.x) * dx + (y - a.y) * dy) / std.num.max(1.0, dx * dx + dy * dy), 0.0, 1.0)
+        let nd = std.f64.sqrt((x - a.x - t * dx) * (x - a.x - t * dx) + (y - a.y - t * dy) * (y - a.y - t * dy))
+        if nd < distance { distance = nd }
+    }
+    distance
+}
+
+priv fn main_river_distance(seed: u32, x: f64, y: f64, river: RiverZone) -> f64 {
+    if river.orientation == 1 { return gen_abs(x - river_centre_x(seed, y, river.cy)) }
+    if river.orientation != 2 { return gen_abs(y - river_centre_y(seed, x, river.cy)) }
+    let along = river_along_at_point(river, x, y)
+    let centre = river_point_at(river, seed, along)
+    std.f64.sqrt((x - centre.x) * (x - centre.x) + (y - centre.y) * (y - centre.y))
+}
+
+priv fn river_near(seed: u32, x: f64, y: f64, river: RiverZone, clearance: f64) -> bool {
+    if main_river_distance(seed, x, y, river) <= river_width_at_point(river, seed, x, y) + clearance { return true }
+    for branch in river.branches {
+        if polyline_distance(branch.points, x, y) <= branch.halfWidth + clearance { return true }
+    }
+    false
+}
+
+priv fn river_main_tangent(river: RiverZone, seed: u32, along: f64) -> Point {
+    let before = river_point_at(river, seed, along - 6.0)
+    let after = river_point_at(river, seed, along + 6.0)
+    let dx = after.x - before.x
+    let dy = after.y - before.y
+    let length = std.num.max(1.0, std.f64.sqrt(dx * dx + dy * dy))
+    Point { x: dx / length, y: dy / length }
+}
+
+priv fn make_river_branches(river: RiverZone, seed: u32, width: f64, height: f64, mut rng: u32, count: u64) -> Vec<RiverBranch> {
+    let corners: Vec<Point> = [Point { x: 0.0, y: 0.0 }, Point { x: width, y: 0.0 },
+        Point { x: 0.0, y: height }, Point { x: width, y: height }]
+    let projections: Vec<f64> = []
+    for corner in corners { projections.push(river_along_at_point(river, corner.x, corner.y)) }
+    let lo = std.num.min(std.num.min(projections[0], projections[1]), std.num.min(projections[2], projections[3])) + 80.0
+    let hi = std.num.max(std.num.max(projections[0], projections[1]), std.num.max(projections[2], projections[3])) - 80.0
+    let branches: Vec<RiverBranch> = []
+    for _index in 0..count {
+        let start = Point { x: 0.0, y: 0.0 }
+        let end = Point { x: 0.0, y: 0.0 }
+        let found = false
+        for _attempt in 0..12 {
+            let along = gen_range(mut rng, lo, hi)
+            let centre = river_point_at(river, seed, along)
+            if centre.x < 48.0 || centre.x > width - 48.0 || centre.y < 48.0 || centre.y > height - 48.0 { continue }
+            let side = gen_int(mut rng, 0, 3)
+            if side == 0 {
+                start = Point { x: 0.0, y: gen_range(mut rng, height * 0.14, height * 0.86) }
+            } else if side == 1 {
+                start = Point { x: width, y: gen_range(mut rng, height * 0.14, height * 0.86) }
+            } else if side == 2 {
+                start = Point { x: gen_range(mut rng, width * 0.14, width * 0.86), y: 0.0 }
+            } else {
+                start = Point { x: gen_range(mut rng, width * 0.14, width * 0.86), y: height }
+            }
+            let branch_half = river.halfWidth * gen_range(mut rng, 0.38, 0.56)
+            let tangent = river_main_tangent(river, seed, along)
+            let normal = Point { x: -tangent.y, y: tangent.x }
+            let bank = gen_sign((start.x - centre.x) * normal.x + (start.y - centre.y) * normal.y)
+            let bank_side: i64 = if bank == 0 { 1 } else { bank }
+            let join_offset = river_width_at_point(river, seed, centre.x, centre.y) * 0.45
+            end = Point { x: centre.x + normal.x * bank_side.to_f64() * join_offset,
+                y: centre.y + normal.y * bank_side.to_f64() * join_offset }
+            let distance = std.f64.sqrt((end.x - start.x) * (end.x - start.x) + (end.y - start.y) * (end.y - start.y))
+            if distance < 180.0 { continue }
+            let control1 = Point { x: start.x + (end.x - start.x) * 0.42, y: start.y + (end.y - start.y) * 0.42 }
+            let join_raw = Point { x: tangent.x - normal.x * bank_side.to_f64() * 0.72,
+                y: tangent.y - normal.y * bank_side.to_f64() * 0.72 }
+            let join_length = std.num.max(1.0, std.f64.sqrt(join_raw.x * join_raw.x + join_raw.y * join_raw.y))
+            let join_tangent = Point { x: join_raw.x / join_length, y: join_raw.y / join_length }
+            let control2_len = std.num.min(110.0, distance * 0.24)
+            let control2 = Point { x: end.x - join_tangent.x * control2_len, y: end.y - join_tangent.y * control2_len }
+            let samples = std.f64.ceil(distance / 10.0).to_u64()
+            let points: Vec<Point> = []
+            for sample in 0..=samples {
+                let t = sample.to_f64() / samples.to_f64()
+                let inverse = 1.0 - t
+                let i3 = inverse * inverse * inverse
+                let i2t = 3.0 * inverse * inverse * t
+                let it2 = 3.0 * inverse * t * t
+                let t3 = t * t * t
+                points.push(Point {
+                    x: i3 * start.x + i2t * control1.x + it2 * control2.x + t3 * end.x,
+                    y: i3 * start.y + i2t * control1.y + it2 * control2.y + t3 * end.y
+                })
+            }
+            branches.push(RiverBranch { points, halfWidth: branch_half })
+            found = true
+            if found { break }
+        }
+    }
+    branches
+}
+
+priv fn generate_zones(seed: u32, irregular_mud: bool, country: str, profile: GenProfile) -> GenZones {
+    let cell = profile.cell.to_f64()
+    let width = profile.width
+    let height = profile.height
+    let rows = profile.rows
+    let rng = derive_rng(seed, 0x5a17e2)
+    let top = 3u64
+    let bottom = rows - 4
+    let min_row = top + 4
+    let max_row = bottom - 6
+    let river_chance = if country == "" { 0.62 } else { gen_river_chance(country) }
+    let has_river = random(mut rng) < river_chance
+    let zones = GenZones {}
+    zones.hasRiver = has_river
+    if has_river {
+        let orientation_roll = random(mut rng)
+        let orientation: u64 = if orientation_roll < 0.24 { 2 } else if orientation_roll < 0.52 { 1 } else { 0 }
+        let slope_roll = random(mut rng)
+        let diagonal_slope: i64 = if slope_roll < 0.5 { -1 } else { 1 }
+        let center: f64 = 0.0
+        if orientation == 1 {
+            let layout_rng = derive_rng(seed, 0x4c41594f)
+            let setting = gen_setting_for_seed(seed, country)
+            let village = setting == 2 || setting == 5
+            let archetype: u64 = if setting == 4 { 2 } else if setting == 3 { 3 } else if setting == 0 { 0 } else { 1 }
+            let variant = gen_int(mut layout_rng, 0, 2)
+            let cols = profile.cols
+            let main_col: u64 = if village {
+                if variant == 1 { gen_scaled_column(mut layout_rng, 17, 22, cols) }
+                else { gen_scaled_column(mut layout_rng, 10, 14, cols) }
+            } else if archetype == 2 { gen_scaled_column(mut layout_rng, 29, 33, cols) }
+            else { gen_scaled_column(mut layout_rng, 16, 23, cols) }
+            let main_x = (main_col.to_f64() + 0.5) * cell
+            let road_half = if village { 12.0 } else { 10.0 }
+            let roundabout_clearance = if village { 38.0 } else { 0.0 }
+            let maximum_bank = 26.0 * (if country == "netherlands" { 1.15 } else { 1.0 }) * 1.34
+            let minimum_gap = maximum_bank + 26.0 + road_half + roundabout_clearance + 12.0
+            let left_low = 8.5 * cell
+            let left_high = main_x - minimum_gap
+            let right_low = main_x + minimum_gap
+            let right_high = (cols.to_f64() - 8.0 + 0.5) * cell
+            let ranges: Vec<Point> = []
+            if left_high > left_low { ranges.push(Point { x: left_low, y: left_high }) }
+            if right_high > right_low { ranges.push(Point { x: right_low, y: right_high }) }
+            let total_length: f64 = if ranges.len() == 2 { (ranges[0].y - ranges[0].x) + (ranges[1].y - ranges[1].x) }
+                else if ranges.len() == 1 { ranges[0].y - ranges[0].x } else { 0.0 }
+            let position_rng = derive_rng(seed, 0x56524956)
+            let pick = random(mut position_rng) * total_length
+            let chosen_range = if ranges.len() > 0 { ranges[ranges.len() - 1] }
+                else { Point { x: 8.5 * cell, y: (cols.to_f64() - 8.0 + 0.5) * cell } }
+            // The source walks the filtered ranges in order, subtracting earlier widths.
+            let remaining = pick
+            let chosen = chosen_range
+            for range in ranges {
+                if remaining <= range.y - range.x { chosen = range; break }
+                remaining -= range.y - range.x
+            }
+            center = gen_range(mut position_rng, chosen.x, chosen.y)
+        } else if orientation == 0 {
+            let row = gen_int(mut rng, min_row, max_row)
+            center = (std.num.max(min_row, std.num.min(max_row, row)).to_f64() + 0.5) * cell
+        } else {
+            center = height / 2.0
+        }
+        let river = RiverZone {}
+        river.cy = if orientation == 1 { height / 2.0 } else { center }
+        river.cx = if orientation == 1 { center } else { width / 2.0 }
+        river.halfLength = if orientation == 2 {
+            std.f64.sqrt(width * width + height * height) / 2.0 + 80.0
+        } else if orientation == 1 { height / 2.0 + 80.0 } else { width / 2.0 + 80.0 }
+        river.halfWidth = gen_range(mut rng, 54.0, 72.0) / 2.0 * (if country == "netherlands" { 1.15 } else { 1.0 })
+        river.orientation = orientation
+        river.diagonalSlope = diagonal_slope
+        let branch_roll = random(mut rng)
+        if branch_roll < 0.64 {
+            let count_roll = random(mut rng)
+            let count: u64 = if count_roll < 0.68 { 1 } else { 2 }
+            river.branches = make_river_branches(river, seed, width, height, mut rng, count)
+        }
+        zones.river = river
+    }
+    let area_scale = (width * height) / (960.0 * 720.0)
+    let base_patches: u64 = if has_river { gen_int(mut rng, 4, 6) } else { gen_int(mut rng, 5, 8) }
+    let patch_count = std.num.max(1, gen_round(base_patches.to_f64() * area_scale).to_u64())
+    let row_span = std.num.max(1, max_row - min_row - 1)
+    let window_size = std.num.max(3, std.num.min(8,
+        std.f64.floor(row_span.to_f64() / std.num.max(1, patch_count).to_f64()).to_u64() * 2))
+    let mud: Vec<Mud> = []
+    for i in 0..patch_count {
+        let half_length = gen_range(mut rng, 52.0, 84.0)
+        let aspect = gen_range(mut rng, 0.72, 0.95)
+        let half_width = half_length * aspect
+        let raw_start = min_row.to_f64() + std.f64.floor(i.to_f64() * (row_span - window_size).to_f64()
+            / std.num.max(1, patch_count - 1).to_f64())
+        let start = std.num.min(max_row - 1, raw_start.to_u64())
+        let band_low = std.num.max(min_row, std.num.min(max_row - 1, start))
+        let band_high = std.num.max(band_low, std.num.min(max_row - 1, start + window_size))
+        for attempt in 0..200 {
+            let on_right = (i + attempt) % 2 == 0
+            let low = half_length + cell
+            let high = width - half_length - cell
+            let midpoint = (low + high) / 2.0
+            let cx = if on_right { gen_range(mut rng, midpoint, high) } else { gen_range(mut rng, low, midpoint) }
+            let row = gen_int(mut rng, band_low, band_high)
+            let cy = (row.to_f64() + 0.5) * cell
+            if has_river && river_near(seed, cx, cy, zones.river, 40.0) { continue }
+            let crowding = false
+            for other in mud {
+                if gen_abs(other.cx - cx) < (other.halfLength + half_length) * 2.0 &&
+                    gen_abs(other.cy - cy) < (other.halfWidth + half_width) * 1.35 {
+                    crowding = true
+                }
+            }
+            if crowding { continue }
+            let shape_seed = if irregular_mud {
+                derive_rng(seed, 0x4d554400u32 + i.to_u32())
+            } else { 0u32 }
+            mud.push(Mud { cx, cy, halfWidth: half_width, halfLength: half_length, shapeSeed: shape_seed })
+            break
+        }
+    }
+    zones.mud = mud
+    if has_river {
+        let bridges_count: u64 = if random(mut rng) < 0.58 { 2 } else { 1 }
+        let fractions: Vec<f64> = if bridges_count == 1 {
+            let a = gen_range(mut rng, 0.43, 0.57)
+            [a]
+        } else {
+            let a = gen_range(mut rng, 0.27, 0.33)
+            let b = gen_range(mut rng, 0.67, 0.73)
+            [a, b]
+        }
+        let bridges: Vec<RiverBridge> = []
+        let rapids: Vec<RiverRapid> = []
+        let river = zones.river
+        for fraction in fractions {
+            let vertical = river.orientation == 1
+            if river.orientation == 2 {
+                let corners: Vec<Point> = [Point { x: 0.0, y: 0.0 }, Point { x: width, y: 0.0 },
+                    Point { x: 0.0, y: height }, Point { x: width, y: height }]
+                let projections: Vec<f64> = []
+                for corner in corners { projections.push(river_along_at_point(river, corner.x, corner.y)) }
+                let lo = std.num.min(std.num.min(projections[0], projections[1]), std.num.min(projections[2], projections[3]))
+                let hi = std.num.max(std.num.max(projections[0], projections[1]), std.num.max(projections[2], projections[3]))
+                let along = lo + (hi - lo) * fraction
+                let point = river_point_at(river, seed, along)
+                let kind = gen_bridge_type(mut rng, country)
+                let axis: u64 = if bridges.len() % 2 == 0 { 0 } else { 1 }
+                bridges.push(RiverBridge { x: point.x, y: point.y, axis, kind,
+                    halfWidth: 17.0, halfLength: river_width_at_point(river, seed, point.x, point.y) * 1.4142135623730951 + 10.0 })
+                continue
+            }
+            let along = (if vertical { height } else { width }) * fraction
+            let center = if vertical { river_centre_x(seed, along, river.cy) } else { river_centre_y(seed, along, river.cy) }
+            let x = if vertical { center } else { along }
+            let y = if vertical { along } else { center }
+            let kind = gen_bridge_type(mut rng, country)
+            bridges.push(RiverBridge { x, y, axis: if vertical { 0 } else { 1 }, kind,
+                halfWidth: 17.0, halfLength: river_width_at(river, seed, along) + 10.0 })
+        }
+        if river.orientation == 0 && country != "netherlands" {
+            for fraction in [0.14f64, 0.86] {
+                rapids.push(RiverRapid { cx: width * fraction, halfLength: width * 0.065 })
+            }
+        }
+        zones.bridges = bridges
+        zones.rapids = rapids
+    }
+    zones
+}
+
+priv fn gen_unique_sorted(values: Vec<f64>) -> Vec<f64> {
+    let result: Vec<f64> = []
+    for value in values {
+        let seen = false
+        for other in result { if other == value { seen = true } }
+        if !seen { result.push(value) }
+    }
+    for i in 0..result.len() {
+        for j in (i + 1)..result.len() {
+            if result[j] < result[i] {
+                let swap = result[i]
+                result[i] = result[j]
+                result[j] = swap
+            }
+        }
+    }
+    result
+}
+
+priv fn gen_unique_u64(values: Vec<u64>) -> Vec<u64> {
+    let result: Vec<u64> = []
+    for value in values {
+        let seen = false
+        for other in result { if other == value { seen = true } }
+        if !seen { result.push(value) }
+    }
+    result
+}
+
+priv fn gen_curve_horizontal(y: f64, amplitude: f64, x0: f64, x1: f64,
+    fixed: Vec<f64>, variant: u64) -> Vec<Point> {
+    let raw: Vec<f64> = [x0]
+    for x in fixed {
+        if x > x0 + 1.0 && x < x1 - 1.0 { raw.push(x) }
+    }
+    raw.push(x1)
+    let anchors = gen_unique_sorted(raw)
+    let lengths: Vec<f64> = []
+    for i in 1..anchors.len() { lengths.push(anchors[i] - anchors[i - 1]) }
+    let curve_section = 0u64
+    let longest = -1.0
+    for i in 0..lengths.len() {
+        if lengths[i] > longest {
+            longest = lengths[i]
+            curve_section = i
+        }
+    }
+    let direction: f64 = if variant % 2 == 0 { 1.0 } else { -1.0 }
+    let points: Vec<Point> = []
+    for section in 1..anchors.len() {
+        let start = anchors[section - 1]
+        let end = anchors[section]
+        let first: u64 = if section == 1 { 0 } else { 1 }
+        for i in first..=12 {
+            let t = i.to_f64() / 12.0
+            let sin_value = std.f64.sin(3.141592653589793 * t)
+            let bend = if section - 1 == curve_section {
+                direction * amplitude * sin_value * sin_value
+            } else { 0.0 }
+            points.push(Point { x: start + (end - start) * t, y: y + bend })
+        }
+    }
+    points
+}
+
+priv fn gen_curve_vertical(x: f64, anchors_in: Vec<f64>, amplitude: f64, variant: u64) -> Vec<Point> {
+    let anchors = gen_unique_sorted(anchors_in)
+    let lengths: Vec<f64> = []
+    for i in 1..anchors.len() { lengths.push(anchors[i] - anchors[i - 1]) }
+    let curve_section = 0u64
+    let longest = -1.0
+    for i in 0..lengths.len() {
+        if lengths[i] > longest {
+            longest = lengths[i]
+            curve_section = i
+        }
+    }
+    let direction: f64 = if variant % 2 == 0 { 1.0 } else { -1.0 }
+    let points: Vec<Point> = []
+    for section in 1..anchors.len() {
+        let y0 = anchors[section - 1]
+        let y1 = anchors[section]
+        if y1 - y0 < 1.0 { continue }
+        let first: u64 = if section == 1 { 0 } else { 1 }
+        for i in first..=12 {
+            let t = i.to_f64() / 12.0
+            let sin_value = std.f64.sin(3.141592653589793 * t)
+            let bend = if section - 1 == curve_section {
+                direction * amplitude * sin_value * sin_value
+            } else { 0.0 }
+            points.push(Point { x: x + bend, y: y0 + (y1 - y0) * t })
+        }
+    }
+    points
+}
+
+priv fn gen_horizontal_route_anchors(seed: u32, zones: GenZones, y: f64, main_x: f64,
+    width: f64, height: f64) -> Vec<f64> {
+    let result: Vec<f64> = [main_x]
+    if zones.hasRiver {
+        if zones.river.orientation == 1 {
+            result.push(river_centre_x(seed, y, zones.river.cy))
+        } else if zones.river.orientation == 2 {
+            let crossing = river_crossing_at_y(zones.river, seed, width, height, y)
+            result.push(crossing.x)
+        }
+    }
+    result
+}
+
+priv fn gen_vertical_route_anchors(seed: u32, zones: GenZones, x: f64, route: Vec<f64>,
+    width: f64, height: f64) -> Vec<f64> {
+    let result = route.clone()
+    if zones.hasRiver {
+        let crossing: Option<f64> = if zones.river.orientation == 0 {
+            .Some(river_centre_y(seed, x, zones.river.cy))
+        } else if zones.river.orientation == 2 {
+            .Some(river_crossing_at_x(zones.river, seed, width, height, x).y)
+        } else { .None }
+        if crossing is .Some(y) {
+            let low = route[0]
+            let high = route[0]
+            for value in route {
+                if value < low { low = value }
+                if value > high { high = value }
+            }
+            if y > low + 1.0 && y < high - 1.0 { result.push(y) }
+        }
+    }
+    result
+}
+
+priv fn distance_to_road(road: Road, point: Point) -> f64 {
+    let nearest: f64 = 1e20
+    for i in 1..road.points.len() {
+        let a = road.points[i - 1]
+        let b = road.points[i]
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let t = std.num.clamp(((point.x - a.x) * dx + (point.y - a.y) * dy) / std.num.max(1.0, dx * dx + dy * dy), 0.0, 1.0)
+        let x = point.x - a.x - t * dx
+        let y = point.y - a.y - t * dy
+        let d = std.f64.sqrt(x * x + y * y)
+        if d < nearest { nearest = d }
+    }
+    nearest
+}
+
+priv fn zone_is_river_at(zones: GenZones, seed: u32, x: f64, y: f64) -> bool {
+    zones.hasRiver && river_near(seed, x, y, zones.river, 0.0)
+}
+
+priv fn zone_is_bridge_at(zones: GenZones, seed: u32, x: f64, y: f64) -> bool {
+    if !zone_is_river_at(zones, seed, x, y) { return false }
+    for bridge in zones.bridges {
+        if bridge.axis == 1 {
+            if gen_abs(x - bridge.x) <= bridge.halfWidth && gen_abs(y - bridge.y) <= bridge.halfLength { return true }
+        } else {
+            if gen_abs(y - bridge.y) <= bridge.halfWidth && gen_abs(x - bridge.x) <= bridge.halfLength { return true }
+        }
+    }
+    false
+}
+
+priv fn zone_is_rapids_at(zones: GenZones, seed: u32, x: f64, y: f64) -> bool {
+    if !zones.hasRiver || zones.river.orientation != 0 { return false }
+    if !zone_is_river_at(zones, seed, x, y) { return false }
+    for rapid in zones.rapids {
+        if gen_abs(x - rapid.cx) <= rapid.halfLength { return true }
+    }
+    false
+}
+
+priv fn mud_patch_distance(patch: Mud, x: f64, y: f64) -> f64 {
+    let dx = (x - patch.cx) / patch.halfLength
+    let dy = (y - patch.cy) / patch.halfWidth
+    let radius = std.f64.sqrt(dx * dx + dy * dy)
+    if patch.shapeSeed == 0 || radius == 0.0 || radius > 1.0 { return radius }
+    let angle = std.f64.atan2(dy, dx)
+    let phase = patch.shapeSeed.to_f64() / 4294967295.0 * 6.283185307179586
+    let boundary = std.num.min(0.99, 0.82 + std.f64.sin(angle * 3.0 + phase) * 0.1
+        + std.f64.sin(angle * 5.0 - phase * 1.7) * 0.065
+        + std.f64.sin(angle * 9.0 + phase * 0.4) * 0.025)
+    radius / boundary
+}
+
+priv fn zone_is_mud_at(zones: GenZones, x: f64, y: f64) -> bool {
+    for patch in zones.mud {
+        if mud_patch_distance(patch, x, y) <= 1.0 { return true }
+    }
+    false
+}
+
+priv fn zone_is_road_at(zones: GenZones, x: f64, y: f64) -> bool {
+    for road in zones.roads {
+        if distance_to_road(road, Point { x, y }) <= road.halfWidth + 3.0 { return true }
+    }
+    false
+}
+
+priv fn mark_zones(mut kinds: Vec<u64>, blocked: Vec<u64>, zones: GenZones, seed: u32,
+    cols: u64, rows: u64, cell: f64, mark_building_cells: bool) {
+    for row in 0..rows {
+        for col in 0..cols {
+            let index = row * cols + col
+            if blocked[index] == 1 { continue }
+            let x = (col.to_f64() + 0.5) * cell
+            let y = (row.to_f64() + 0.5) * cell
+            if zone_is_bridge_at(zones, seed, x, y) { kinds[index] = 10 }
+            else if zone_is_rapids_at(zones, seed, x, y) { kinds[index] = 9 }
+            else if zone_is_river_at(zones, seed, x, y) { kinds[index] = 5 }
+            else if zone_is_road_at(zones, x, y) { kinds[index] = 15 }
+            else if zone_is_mud_at(zones, x, y) { kinds[index] = 6 }
+            else if mark_building_cells && kinds[index] == 7 { kinds[index] = 3 }
+        }
+    }
+}
+
+priv fn gen_landscape(seed: u32, mut zones: GenZones, cols: u64, rows: u64, cell: u64,
+    country: str, enhanced: bool) -> GenLayout {
+    let cell_f = cell.to_f64()
+    let width = cols.to_f64() * cell_f
+    let height = rows.to_f64() * cell_f
+    let rng = derive_rng(seed, 0x4c41594f)
+    let setting = gen_setting_for_seed(seed, country)
+    let north_africa = gen_is_north_africa(country)
+    let row_scale = rows.to_f64() / 30.0
+    let deployment_y_min = height - 160.0
+    let field_bottom = std.f64.floor(deployment_y_min / cell_f).to_i64() - 1
+    let village = setting == 2 || setting == 5
+    let archetype: u64 = if village { 4 } else if setting == 3 { 3 } else if setting == 4 { 2 }
+        else if setting == 0 { if north_africa { 1 } else { 0 } } else { 1 }
+    let variant = gen_int(mut rng, 0, 2)
+    let main_col: u64 = if village {
+        if variant == 1 { gen_scaled_column(mut rng, 17, 22, cols) }
+        else { gen_scaled_column(mut rng, 10, 14, cols) }
+    } else if archetype == 2 { gen_scaled_column(mut rng, 29, 33, cols) }
+    else { gen_scaled_column(mut rng, 16, 23, cols) }
+    let main_x = (main_col.to_f64() + 0.5) * cell_f
+    let surface: str = if village && !north_africa { "cobble" } else { "dirt" }
+    let half_width: f64 = if village { 12.0 } else { 10.0 }
+    let dry_rows: Vec<i64> = []
+    let dry_count = std.num.max(16, rows.to_i64() - 15)
+    for i in 0..dry_count {
+        let row = i + 4
+        let dry = !zones.hasRiver || zones.river.orientation == 1 ||
+            gen_abs((row.to_f64() + 0.5) * cell_f - zones.river.cy) > zones.river.halfWidth + 26.0 + cell_f
+        if dry { dry_rows.push(row) }
+    }
+    let first_span = gen_int(mut rng, gen_round(8.0 * row_scale).to_u64(), gen_round(10.0 * row_scale).to_u64()).to_i64()
+    let first_row = nearest_dry_row(dry_rows, first_span, -1000000)
+    let second_span = gen_int(mut rng, gen_round(16.0 * row_scale).to_u64(), gen_round(18.0 * row_scale).to_u64()).to_i64()
+    let second_row = nearest_dry_row(dry_rows, second_span, first_row)
+    let fields: Vec<GenField> = []
+    let has_roundabout = village && random(mut rng) < 0.48
+    let roundabout_y = (first_row.to_f64() + 0.5) * cell_f
+    let second_road_y = (second_row.to_f64() + 0.5) * cell_f
+    let roundabout_radius = 38.0
+    if has_roundabout {
+        let amplitude1 = gen_range(mut rng, if enhanced { 8.0 } else { 4.0 }, if enhanced { 12.0 } else { 7.0 })
+        let anchors_top = gen_vertical_route_anchors(seed, zones, main_x, [0.0, roundabout_y - roundabout_radius], width, height)
+        zones.roads.push(Road { points: gen_curve_vertical(main_x, anchors_top, amplitude1, variant), halfWidth: half_width, surface: surface.clone() })
+        let amplitude2 = gen_range(mut rng, if enhanced { 8.0 } else { 4.0 }, if enhanced { 12.0 } else { 7.0 })
+        let anchors_bottom = gen_vertical_route_anchors(seed, zones, main_x, [roundabout_y + roundabout_radius, height], width, height)
+        zones.roads.push(Road { points: gen_curve_vertical(main_x, anchors_bottom, amplitude2, variant), halfWidth: half_width, surface: surface.clone() })
+        zones.roads.push(Road { points: [Point { x: 0.0, y: roundabout_y }, Point { x: main_x - roundabout_radius, y: roundabout_y }], halfWidth: half_width, surface: surface.clone() })
+        zones.roads.push(Road { points: [Point { x: main_x + roundabout_radius, y: roundabout_y }, Point { x: width, y: roundabout_y }], halfWidth: half_width, surface: surface.clone() })
+        let ring: Vec<Point> = []
+        for i in 0..=48 {
+            let angle = i.to_f64() / 48.0 * 6.283185307179586
+            ring.push(Point { x: main_x + std.f64.cos(angle) * roundabout_radius,
+                y: roundabout_y + std.f64.sin(angle) * roundabout_radius })
+        }
+        zones.roads.push(Road { points: ring, halfWidth: half_width, surface: surface.clone(), roundabout: true })
+    } else {
+        let amplitude = gen_range(mut rng, if enhanced { 8.0 } else { 4.0 }, if enhanced { 12.0 } else { 7.0 })
+        let anchors = gen_vertical_route_anchors(seed, zones, main_x, [0.0, roundabout_y, second_road_y, height], width, height)
+        zones.roads.push(Road { points: gen_curve_vertical(main_x, anchors, amplitude, variant), halfWidth: half_width, surface: surface.clone() })
+    }
+    if village && variant != 1 {
+        let second_col = gen_scaled_column(mut rng, 26, 29, cols)
+        let x = (second_col.to_f64() + 0.5) * cell_f
+        let amplitude = gen_range(mut rng, if enhanced { 8.0 } else { 4.0 }, if enhanced { 12.0 } else { 7.0 })
+        let anchors = gen_vertical_route_anchors(seed, zones, x, [0.0, roundabout_y, second_road_y, height], width, height)
+        zones.roads.push(Road { points: gen_curve_vertical(x, anchors, amplitude, variant), halfWidth: 10.0, surface: surface.clone() })
+    }
+    if !has_roundabout {
+        let amplitude = gen_range(mut rng, 12.0, 20.0)
+        let fixed = gen_horizontal_route_anchors(seed, zones, roundabout_y, main_x, width, height)
+        zones.roads.push(Road { points: gen_curve_horizontal(roundabout_y, amplitude, 0.0, width, fixed, variant), halfWidth: half_width, surface: surface.clone() })
+    }
+    if archetype != 2 && archetype != 3 {
+        let second_start = if village { 0.0 } else { main_x }
+        let amplitude = gen_range(mut rng, 8.0, 15.0)
+        let fixed = gen_horizontal_route_anchors(seed, zones, second_road_y, main_x, width, height)
+        zones.roads.push(Road { points: gen_curve_horizontal(second_road_y, amplitude, second_start, width, fixed, variant), halfWidth: 9.0, surface: surface.clone() })
+    }
+    if archetype == 3 && variant == 2 {
+        zones.roads.push(Road { points: [Point { x: 0.0, y: second_road_y }, Point { x: main_x, y: second_road_y }], halfWidth: 8.0, surface: surface.clone() })
+    }
+    if zones.hasRiver {
+        let old_bridges = zones.bridges.clone()
+        let crossings: Vec<RiverBridge> = []
+        let river = zones.river
+        let main_points = river_path_points(river, seed, width, height, 5.0)
+        for road in zones.roads {
+            for ri in 1..road.points.len() {
+                let a = road.points[ri - 1]
+                let b = road.points[ri]
+                let rdx = b.x - a.x
+                let rdy = b.y - a.y
+                let road_length = std.f64.sqrt(rdx * rdx + rdy * rdy)
+                if road_length < 0.01 { continue }
+                let channels_points: Vec<Vec<Point>> = [main_points.clone()]
+                let channel_fixed: Vec<f64> = []
+                for branch in river.branches {
+                    channels_points.push(branch.points.clone())
+                    channel_fixed.push(branch.halfWidth)
+                }
+                let channel_variable: Vec<bool> = [true]
+                for _branch in river.branches { channel_variable.push(false) }
+                for ci in 0..channels_points.len() {
+                    let channel = channels_points[ci]
+                    let fixed_width = if ci == 0 { 0.0 } else { channel_fixed[ci - 1] }
+                    for pi in 1..channel.len() {
+                        let c = channel[pi - 1]
+                        let d = channel[pi]
+                        let cdx = d.x - c.x
+                        let cdy = d.y - c.y
+                        let denominator = rdx * cdy - rdy * cdx
+                        if gen_abs(denominator) < 0.01 { continue }
+                        let t = ((c.x - a.x) * cdy - (c.y - a.y) * cdx) / denominator
+                        let u = ((c.x - a.x) * rdy - (c.y - a.y) * rdx) / denominator
+                        if t < 0.0 || t > 1.0 || u < 0.0 || u > 1.0 { continue }
+                        let sine = gen_abs(denominator) / (road_length * std.num.max(0.01, std.f64.sqrt(cdx * cdx + cdy * cdy)))
+                        if sine < 0.34 { continue }
+                        let x = a.x + rdx * t
+                        let y = a.y + rdy * t
+                        let axis: u64 = if gen_abs(rdx) >= gen_abs(rdy) { 0 } else { 1 }
+                        let duplicate = false
+                        for crossing in crossings {
+                            if crossing.axis == axis && std.f64.sqrt((crossing.x - x) * (crossing.x - x) + (crossing.y - y) * (crossing.y - y)) < 32.0 {
+                                duplicate = true
+                            }
+                        }
+                        if duplicate { continue }
+                        let river_half_width = if channel_variable[ci] {
+                            river_width_at_point(river, seed, x, y)
+                        } else { fixed_width }
+                        crossings.push(RiverBridge { x, y, axis, kind: "",
+                            halfWidth: 17.0, halfLength: std.num.min(60.0, river_half_width / sine + 10.0) })
+                    }
+                }
+            }
+        }
+        let new_bridges: Vec<RiverBridge> = []
+        for index in 0..crossings.len() {
+            let crossing = crossings[index].clone()
+            let kind = if index < old_bridges.len() {
+                old_bridges[index].kind
+            } else {
+                let type_rng = derive_rng(seed, 0x42520000u32 + index.to_u32())
+                gen_bridge_type(mut type_rng, country)
+            }
+            crossing.kind = kind
+            crossing.halfWidth = 17.0
+            new_bridges.push(crossing)
+        }
+        zones.bridges = new_bridges
+        let kept: Vec<RiverRapid> = []
+        for rapid in zones.rapids {
+            let hit = false
+            for bridge in zones.bridges {
+                if gen_abs(bridge.x - rapid.cx) < rapid.halfLength + 36.0 { hit = true }
+            }
+            if !hit { kept.push(rapid) }
+        }
+        zones.rapids = kept
+    }
+    if !village && archetype != 3 {
+        let x_ranges: Vec<Point> = [Point { x: 3.0, y: main_col.to_f64() - 2.0 },
+            Point { x: main_col.to_f64() + 2.0, y: cols.to_f64() - 3.0 }]
+        let y_ranges: Vec<Point> = []
+        if archetype == 2 {
+            for pair in [Point { x: 4.0, y: 7.0 }, Point { x: 9.0, y: 15.0 }, Point { x: 17.0, y: 22.0 }] {
+                y_ranges.push(Point { x: scale_y(pair.x, field_bottom), y: scale_y(pair.y, field_bottom) })
+            }
+        } else {
+            y_ranges.push(Point { x: 4.0, y: (first_row - 1).to_f64() })
+            y_ranges.push(Point { x: (first_row + 2).to_f64(), y: scale_y(21.0, field_bottom) })
+        }
+        let index = 0u64
+        for xr in x_ranges {
+            for yr in y_ranges {
+                if xr.y - xr.x < 3.0 || yr.y - yr.x < 3.0 { continue }
+                let crop: u64 = if setting == 1 && index % 2 == variant % 2 { 4 }
+                    else if country != "" {
+                        gen_crop(country, (index + variant) % gen_crop_count(country))
+                    } else if north_africa {
+                        if (index + variant) % 3 == 0 { 2 } else { 1 }
+                    } else if archetype == 0 && index % 2 == 0 { 3 }
+                    else if (index + variant) % 2 == 0 {
+                        if (index + variant) % 4 == 0 { 0 } else { 1 }
+                    } else { 2 }
+                let vertical = random(mut rng) < 0.5
+                fields.push(GenField { col: xr.x.to_i64(), row: yr.x.to_i64(), cols: (xr.y - xr.x).to_i64(),
+                    rows: (yr.y - yr.x).to_i64(), crop, vertical })
+                index += 1
+            }
+        }
+    }
+    GenLayout { archetype, roads: zones.roads.clone(), fields, lots: [], defensive: [] }
+}
+
+priv fn scale_y(row: f64, field_bottom: i64) -> f64 {
+    std.num.max(4.0, std.num.min(field_bottom.to_f64(), gen_round(row * field_bottom.to_f64() / 22.0)))
+}
+
+priv fn nearest_dry_row(rows: Vec<i64>, wanted: i64, avoid: i64) -> i64 {
+    let best = rows[0]
+    let best_distance = 1000000i64
+    for row in rows {
+        if gen_abs_i(row - avoid) < 4 && avoid != -1000000 { continue }
+        let distance = gen_abs_i(row - wanted)
+        if distance < best_distance {
+            best_distance = distance
+            best = row
+        }
+    }
+    best
+}
+
+priv fn gen_building_cols(kind: str) -> u64 {
+    if kind == "church" { 4 } else if kind == "castle" { 6 } else if kind == "hospital" { 4 }
+    else if kind == "school" { 4 } else if kind == "restaurant" || kind == "clinic" ||
+        kind == "generalStore" || kind == "bar" || kind == "windmill" { 3 }
+    else if kind == "barn" { 4 } else if kind == "caravanserai" { 5 } else { 2 }
+}
+
+priv fn gen_building_rows(kind: str) -> u64 {
+    if kind == "castle" { 5 } else if kind == "church" || kind == "school" || kind == "caravanserai" { 3 }
+    else if kind == "hospital" { 2 } else if kind == "barn" { 2 }
+    else if kind == "restaurant" || kind == "clinic" || kind == "generalStore" || kind == "bar" || kind == "windmill" { 2 }
+    else { 2 }
+}
+
+priv fn gen_building_health(kind: str) -> f64 {
+    if kind == "church" { 1400.0 } else if kind == "castle" { 2600.0 } else if kind == "hospital" { 900.0 }
+    else if kind == "house" { 500.0 } else if kind == "school" { 900.0 } else if kind == "restaurant" { 650.0 }
+    else if kind == "bakery" { 550.0 } else if kind == "clinic" { 700.0 } else if kind == "generalStore" { 650.0 }
+    else if kind == "bar" { 600.0 } else if kind == "barn" { 750.0 } else if kind == "windmill" { 700.0 }
+    else if kind == "caravanserai" { 1300.0 } else if kind == "pigeonTower" { 550.0 } else { 500.0 }
+}
+
+priv fn gen_castle_chance(country: str) -> f64 {
+    if country == "france" { 0.38 } else if country == "belgium" { 0.24 } else if country == "italy" { 0.3 }
+    else if country == "germany" { 0.4 } else if country == "luxembourg" { 0.32 } else if country == "netherlands" { 0.08 }
+    else if country == "morocco" { 0.28 } else if country == "algeria" { 0.24 } else if country == "tunisia" { 0.26 }
+    else if country == "libya" { 0.3 } else if country == "egypt" { 0.18 } else { 0.0 }
+}
+
+priv fn gen_name_count(kind: str, country: str, language: str, village: bool) -> u64 {
+    if country == "" {
+        if kind == "house" { return if village { 4 } else { 3 } }
+        if kind == "pigeonTower" { return 2 }
+        return 3
+    }
+    if kind == "castle" || kind == "house" { 3 } else { 2 }
+}
+
+priv fn gen_generic_name(kind: str, index: u64) -> str {
+    if kind == "church" {
+        return match index % 3 { 0 => "Église Saint-Michel", 1 => "Église Notre-Dame", _ => "Chapelle Sainte-Anne" }
+    }
+    if kind == "castle" {
+        return match index % 3 { 0 => "Château de la Motte", 1 => "Forteresse du Vieux Pont", _ => "Château des Prés" }
+    }
+    if kind == "hospital" {
+        return match index % 3 { 0 => "Hôpital Saint-Jean", 1 => "Hôtel-Dieu", _ => "Clinique de la Croix" }
+    }
+    if kind == "house" {
+        return match index % 6 { 0 => "Ferme Dupont", 1 => "Maison Lambert", 2 => "Boulangerie Marchand",
+            3 => "Mairie", 4 => "Auberge du Pont", _ => "Grange Moreau" }
+    }
+    if kind == "school" {
+        return match index % 3 { 0 => "École Jean Moulin", 1 => "École communale", _ => "École du village" }
+    }
+    if kind == "restaurant" {
+        return match index % 3 { 0 => "Restaurant de la Gare", 1 => "Auberge du Marché", _ => "Le Relais" }
+    }
+    if kind == "bakery" {
+        return match index % 3 { 0 => "Boulangerie Marchand", 1 => "Le Fournil", _ => "Boulangerie du village" }
+    }
+    if kind == "clinic" {
+        return match index % 3 { 0 => "Cabinet médical", 1 => "Clinique Saint-Jean", _ => "Clinique du village" }
+    }
+    if kind == "generalStore" {
+        return match index % 3 { 0 => "Épicerie Dupont", 1 => "Magasin Général", _ => "Coopérative du village" }
+    }
+    if kind == "bar" {
+        return match index % 3 { 0 => "Le Bistrot", 1 => "Café des Sports", _ => "Bar du village" }
+    }
+    if kind == "barn" {
+        return match index % 3 { 0 => "Grange Moreau", 1 => "Grange du Moulin", _ => "Grange des Prés" }
+    }
+    if kind == "windmill" {
+        return match index % 3 { 0 => "The Old Windmill", 1 => "North Mill", _ => "Polder Mill" }
+    }
+    if kind == "caravanserai" {
+        return match index % 3 { 0 => "The Caravanserai", 1 => "Merchant Inn", _ => "Fondouk" }
+    }
+    if kind == "pigeonTower" {
+        return match index % 2 { 0 => "The Pigeon Tower", _ => "Old Dovecote" }
+    }
+    "Maison"
+}
+
+priv fn gen_french_name(kind: str, index: u64) -> str {
+    if kind == "church" {
+        return match index % 2 { 0 => "Église Saint-Michel", _ => "Église Notre-Dame" }
+    }
+    if kind == "hospital" {
+        return match index % 2 { 0 => "Hôpital Saint-Jean", _ => "Hôtel-Dieu" }
+    }
+    if kind == "castle" {
+        return match index % 3 { 0 => "Château de la Motte", 1 => "Château du Vieux Pont", _ => "Forteresse des Prés" }
+    }
+    if kind == "house" {
+        return match index % 3 { 0 => "Maison Lambert", 1 => "Maison Dupont", _ => "Maison Lefèvre" }
+    }
+    if kind == "school" {
+        return match index % 2 { 0 => "École communale", _ => "École du village" }
+    }
+    if kind == "restaurant" {
+        return match index % 2 { 0 => "Auberge du Pont", _ => "Restaurant de la Gare" }
+    }
+    if kind == "bakery" {
+        return match index % 2 { 0 => "Boulangerie Marchand", _ => "Le Fournil" }
+    }
+    if kind == "clinic" {
+        return match index % 2 { 0 => "Cabinet médical", _ => "Clinique Saint-Jean" }
+    }
+    if kind == "generalStore" {
+        return match index % 2 { 0 => "Épicerie Dupont", _ => "Magasin général" }
+    }
+    if kind == "bar" {
+        return match index % 2 { 0 => "Café du Marché", _ => "Le Bistrot" }
+    }
+    if kind == "barn" {
+        return match index % 2 { 0 => "Grange du Moulin", _ => "Grange des Prés" }
+    }
+    if kind == "windmill" {
+        return match index % 2 { 0 => "Moulin du Vent", _ => "Moulin de la Plaine" }
+    }
+    if kind == "caravanserai" {
+        return match index % 2 { 0 => "Caravansérail du Pont", _ => "Fondouk du Marché" }
+    }
+    if kind == "pigeonTower" {
+        return match index % 2 { 0 => "Colombier du Château", _ => "Pigeonnier du Village" }
+    }
+    "Maison"
+}
+
+priv fn gen_local_name(language: str, kind: str, index: u64) -> str {
+    if language == "french" { return gen_french_name(kind, index) }
+    if language == "dutch" {
+        if kind == "church" { return match index % 2 { 0 => "Sint-Martinuskerk", _ => "Dorpskerk" } }
+        if kind == "hospital" { return match index % 2 { 0 => "Sint-Jozefziekenhuis", _ => "Gasthuis" } }
+        if kind == "castle" { return match index % 3 { 0 => "Kasteel De Motte", 1 => "Kasteel aan de Maas", _ => "Oud Kasteel" } }
+        if kind == "house" { return match index % 3 { 0 => "Huis De Vries", 1 => "Huis Janssen", _ => "Huis Van Dijk" } }
+        if kind == "school" { return match index % 2 { 0 => "Dorpsschool", _ => "Sint-Jozefschool" } }
+        if kind == "restaurant" { return match index % 2 { 0 => "Herberg De Brug", _ => "Restaurant Het Station" } }
+        if kind == "bakery" { return match index % 2 { 0 => "Bakkerij Janssen", _ => "Dorpsbakkerij" } }
+        if kind == "clinic" { return match index % 2 { 0 => "Dokterspraktijk", _ => "Dorpskliniek" } }
+        if kind == "generalStore" { return match index % 2 { 0 => "Kruidenierswinkel", _ => "De Dorpswinkel" } }
+        if kind == "bar" { return match index % 2 { 0 => "Café De Markt", _ => "Herberg De Molen" } }
+        if kind == "barn" { return match index % 2 { 0 => "Schuur De Molen", _ => "Boerenschuur" } }
+        if kind == "windmill" { return match index % 2 { 0 => "Molen De Vries", _ => "Poldermolen" } }
+        if kind == "caravanserai" { return match index % 2 { 0 => "Karavanserai aan de Weg", _ => "Reizigersherberg" } }
+        if kind == "pigeonTower" { return match index % 2 { 0 => "Duiventoren", _ => "Duifhuis" } }
+    }
+    if language == "italian" {
+        if kind == "church" { return match index % 2 { 0 => "Chiesa di San Michele", _ => "Chiesa di Santa Maria" } }
+        if kind == "hospital" { return match index % 2 { 0 => "Ospedale San Giovanni", _ => "Ospedale del paese" } }
+        if kind == "castle" { return match index % 3 { 0 => "Castello della Rocca", 1 => "Castello sul Ponte", _ => "Rocca Vecchia" } }
+        if kind == "house" { return match index % 3 { 0 => "Casa Rossi", 1 => "Casa Bianchi", _ => "Casa Moretti" } }
+        if kind == "school" { return match index % 2 { 0 => "Scuola comunale", _ => "Scuola del paese" } }
+        if kind == "restaurant" { return match index % 2 { 0 => "Trattoria del Ponte", _ => "Osteria della Piazza" } }
+        if kind == "bakery" { return match index % 2 { 0 => "Panificio Rossi", _ => "Forno del paese" } }
+        if kind == "clinic" { return match index % 2 { 0 => "Ambulatorio medico", _ => "Clinica San Marco" } }
+        if kind == "generalStore" { return match index % 2 { 0 => "Alimentari Bianchi", _ => "Emporio del paese" } }
+        if kind == "bar" { return match index % 2 { 0 => "Bar della Piazza", _ => "Caffè Roma" } }
+        if kind == "barn" { return match index % 2 { 0 => "Fienile Rossi", _ => "Granaio del Mulino" } }
+        if kind == "windmill" { return match index % 2 { 0 => "Mulino a vento", _ => "Mulino della Piana" } }
+        if kind == "caravanserai" { return match index % 2 { 0 => "Caravanserraglio del Porto", _ => "Fondaco dei Mercanti" } }
+        if kind == "pigeonTower" { return match index % 2 { 0 => "Torre dei Piccioni", _ => "Colombaia" } }
+    }
+    if language == "german" {
+        if kind == "church" { return match index % 2 { 0 => "Sankt-Michaels-Kirche", _ => "Dorfkirche" } }
+        if kind == "hospital" { return match index % 2 { 0 => "Sankt-Johannes-Krankenhaus", _ => "Städtisches Krankenhaus" } }
+        if kind == "castle" { return match index % 3 { 0 => "Burg am Fluss", 1 => "Schloss Falkenstein", _ => "Alte Festung" } }
+        if kind == "house" { return match index % 3 { 0 => "Haus Müller", 1 => "Haus Schmidt", _ => "Haus Weber" } }
+        if kind == "school" { return match index % 2 { 0 => "Dorfschule", _ => "Volksschule" } }
+        if kind == "restaurant" { return match index % 2 { 0 => "Gasthaus zur Brücke", _ => "Gasthof am Markt" } }
+        if kind == "bakery" { return match index % 2 { 0 => "Bäckerei Müller", _ => "Dorfbäckerei" } }
+        if kind == "clinic" { return match index % 2 { 0 => "Arztpraxis", _ => "Landarztpraxis" } }
+        if kind == "generalStore" { return match index % 2 { 0 => "Kolonialwaren Schmidt", _ => "Dorfladen" } }
+        if kind == "bar" { return match index % 2 { 0 => "Zur alten Mühle", _ => "Schankstube am Markt" } }
+        if kind == "barn" { return match index % 2 { 0 => "Scheune Weber", _ => "Scheune am Hof" } }
+        if kind == "windmill" { return match index % 2 { 0 => "Windmühle am Deich", _ => "Alte Windmühle" } }
+        if kind == "caravanserai" { return match index % 2 { 0 => "Karawanserei am Tor", _ => "Fremdenhaus" } }
+        if kind == "pigeonTower" { return match index % 2 { 0 => "Taubenturm", _ => "Taubenhaus" } }
+    }
+    if language == "luxembourgish" {
+        if kind == "church" { return match index % 2 { 0 => "Duerfkierch", _ => "Michaelskierch" } }
+        if kind == "hospital" { return match index % 2 { 0 => "Spidol", _ => "Saint-Jean Spidol" } }
+        if kind == "castle" { return match index % 3 { 0 => "Buerg op der Héicht", 1 => "Schlass um Floss", _ => "Al Buerg" } }
+        if kind == "house" { return match index % 3 { 0 => "Haus Schmit", 1 => "Haus Weber", _ => "Haus Muller" } }
+        if kind == "school" { return match index % 2 { 0 => "Duerfschoul", _ => "Gemengeschoul" } }
+        if kind == "restaurant" { return match index % 2 { 0 => "Auberge du Pont", _ => "Restaurant de la Place" } }
+        if kind == "bakery" { return match index % 2 { 0 => "Bäckerei Schmit", _ => "Duerfbäckerei" } }
+        if kind == "clinic" { return match index % 2 { 0 => "Dokterpraxis", _ => "Clinique du village" } }
+        if kind == "generalStore" { return match index % 2 { 0 => "Duerfbuttek", _ => "Épicerie Schmit" } }
+        if kind == "bar" { return match index % 2 { 0 => "Café de la Place", _ => "Café beim Millen" } }
+        if kind == "barn" { return match index % 2 { 0 => "Scheier", _ => "Scheier beim Haff" } }
+        if kind == "windmill" { return match index % 2 { 0 => "Wandmillen", _ => "Al Millen" } }
+        if kind == "caravanserai" { return match index % 2 { 0 => "Karawanserei", _ => "Reebesch-Station" } }
+        if kind == "pigeonTower" { return match index % 2 { 0 => "Dauwetürm", _ => "Dauwehaus" } }
+    }
+    if language == "arabic" {
+        if kind == "church" { return match index % 2 { 0 => "مسجد سيدي بوقرين", _ => "المسجد الكبير" } }
+        if kind == "hospital" { return match index % 2 { 0 => "المستشفى المدني", _ => "مستشفى سيدي سليمان" } }
+        if kind == "castle" { return match index % 3 { 0 => "قصبة المدينة", 1 => "برج الساحل", _ => "قلعة الواحة" } }
+        if kind == "house" { return match index % 3 { 0 => "دار المدينة", 1 => "دار سيدي علي", _ => "بيت النخيل" } }
+        if kind == "school" { return match index % 2 { 0 => "مدرسة المدينة", _ => "مدرسة الكتّاب" } }
+        if kind == "restaurant" { return match index % 2 { 0 => "مقهى الساحة", _ => "مطعم الميناء" } }
+        if kind == "bakery" { return match index % 2 { 0 => "فرن الحي", _ => "مخبز المدينة" } }
+        if kind == "clinic" { return match index % 2 { 0 => "المستوصف", _ => "عيادة الحي" } }
+        if kind == "generalStore" { return match index % 2 { 0 => "سوق المدينة", _ => "دكان الحي" } }
+        if kind == "bar" { return match index % 2 { 0 => "مقهى المدينة", _ => "مقهى الواحة" } }
+        if kind == "barn" { return match index % 2 { 0 => "مخزن القصبة", _ => "مزرعة الواحة" } }
+        if kind == "windmill" { return match index % 2 { 0 => "طاحونة الهواء", _ => "طاحونة الواحة" } }
+        if kind == "caravanserai" { return match index % 2 { 0 => "خان القوافل", _ => "فندق المدينة" } }
+        if kind == "pigeonTower" { return match index % 2 { 0 => "برج الحمام", _ => "برج الطيور" } }
+    }
+    if language == "northAfricanFrench" {
+        if kind == "church" { return match index % 2 { 0 => "Mosquée Sidi Bou Saïd", _ => "Grande Mosquée de la Kasbah" } }
+        if kind == "hospital" { return match index % 2 { 0 => "Hôpital Saint-Louis", _ => "Hôpital civil" } }
+        if kind == "castle" { return match index % 3 { 0 => "Kasbah des Oudayas", 1 => "Bordj El Kébir", _ => "Kasbah de la Médina" } }
+        if kind == "house" { return match index % 3 { 0 => "Dar El Bahia", 1 => "Dar Sidi Yahia", _ => "Maison de la Médina" } }
+        if kind == "school" { return match index % 2 { 0 => "École de la Kasbah", _ => "Madrasa El Attarine" } }
+        if kind == "restaurant" { return match index % 2 { 0 => "Café Maure", _ => "Restaurant de la Place" } }
+        if kind == "bakery" { return match index % 2 { 0 => "Boulangerie du Souk", _ => "Four de la Médina" } }
+        if kind == "clinic" { return match index % 2 { 0 => "Dispensaire central", _ => "Cabinet médical" } }
+        if kind == "generalStore" { return match index % 2 { 0 => "Souk El Attarine", _ => "Épicerie de la Médina" } }
+        if kind == "bar" { return match index % 2 { 0 => "Café de la Kasbah", _ => "Café des Voyageurs" } }
+        if kind == "barn" { return match index % 2 { 0 => "Dépôt du Fondouk", _ => "Ferme des Oasis" } }
+        if kind == "windmill" { return match index % 2 { 0 => "Moulin à vent", _ => "Moulin de la Palmeraie" } }
+        if kind == "caravanserai" { return match index % 2 { 0 => "Caravansérail de la Kasbah", _ => "Fondouk des Voyageurs" } }
+        if kind == "pigeonTower" { return match index % 2 { 0 => "Pigeonnier de la Kasbah", _ => "Tour aux Pigeons" } }
+    }
+    if language == "northAfricanItalian" {
+        if kind == "church" { return match index % 2 { 0 => "Moschea di Tripoli", _ => "Moschea della Medina" } }
+        if kind == "hospital" { return match index % 2 { 0 => "Ospedale di Bengasi", _ => "Ospedale civile" } }
+        if kind == "castle" { return match index % 3 { 0 => "Kasbah di Tripoli", 1 => "Forti di Tobruch", _ => "Kasbah della Città Vecchia" } }
+        if kind == "house" { return match index % 3 { 0 => "Casa della Medina", 1 => "Casa del Souk", _ => "Villa di Bengasi" } }
+        if kind == "school" { return match index % 2 { 0 => "Scuola della Medina", _ => "Scuola di Tobruch" } }
+        if kind == "restaurant" { return match index % 2 { 0 => "Caffè della Piazza", _ => "Trattoria del Porto" } }
+        if kind == "bakery" { return match index % 2 { 0 => "Panificio del Souk", _ => "Forno della Medina" } }
+        if kind == "clinic" { return match index % 2 { 0 => "Ambulatorio della Medina", _ => "Dispensario del Port" } }
+        if kind == "generalStore" { return match index % 2 { 0 => "Souk dei Mercanti", _ => "Emporio della Città" } }
+        if kind == "bar" { return match index % 2 { 0 => "Caffè del Porto", _ => "Caffè della Medina" } }
+        if kind == "barn" { return match index % 2 { 0 => "Magazzino del Fondaco", _ => "Fattoria del Deserto" } }
+        if kind == "windmill" { return match index % 2 { 0 => "Mulino a vento", _ => "Mulino del Deserto" } }
+        if kind == "caravanserai" { return match index % 2 { 0 => "Caravanserraglio della Medina", _ => "Fondaco del Porto" } }
+        if kind == "pigeonTower" { return match index % 2 { 0 => "Torre dei Piccioni", _ => "Colombaia della Medina" } }
+    }
+    gen_generic_name(kind, index)
+}
+
+priv fn gen_pick_name(kind: str, country: str, language: str, village: bool, mut rng: u32) -> str {
+    let count = gen_name_count(kind, country, language, village)
+    let index = gen_int(mut rng, 0, count - 1)
+    if country == "" && kind == "house" {
+        if village {
+            return match index % 4 { 0 => "Maison Lambert", 1 => "Maison Dupont", 2 => "Maison Lefèvre", _ => "Maison Morel" }
+        }
+        return match index % 3 { 0 => "Ferme Dupont", 1 => "Maison du garde", _ => "Ferme Lambert" }
+    }
+    if country != "" { return gen_local_name(language, kind, index) }
+    gen_generic_name(kind, index)
+}
+
+priv fn gen_shuffle_spots(mut rng: u32, spots_in: Vec<GenSpot>) -> Vec<GenSpot> {
+    let spots = spots_in.clone()
+    let mut_len = spots.len()
+    while mut_len > 1 {
+        mut_len -= 1
+        let j = gen_int(mut rng, 0, mut_len)
+        let swap = spots[mut_len]
+        spots[mut_len] = spots[j]
+        spots[j] = swap
+    }
+    spots
+}
+
+priv fn gen_settlement_score(spot: GenSpot, placed: [GenBuilding], village: bool, seed: u32) -> f64 {
+    if placed.is_empty() { return 0.0 }
+    let spacing: f64 = if village { 5.0 + (seed % 3u32).to_f64() } else { 6.0 }
+    let best = 1e20
+    for other in placed {
+        let dx = other.col.to_f64() - spot.col.to_f64()
+        let dy = other.row.to_f64() - spot.row.to_f64()
+        let d = std.f64.sqrt(dx * dx + dy * dy)
+        let score = gen_abs(d - spacing)
+        if score < best { best = score }
+    }
+    best
+}
+
+priv fn gen_push_front(roster: Vec<str>, front: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    for kind in front { result.push(kind.clone()) }
+    for kind in roster { result.push(kind.clone()) }
+    result
+}
+
+priv fn place_buildings(seed: u32, cols: u64, rows: u64, mut blocked: Vec<u64>, mut kinds: Vec<u64>,
+    zones: GenZones, layout: GenLayout, reserved: Vec<u64>, country: str, clustered: bool) -> Vec<GenBuilding> {
+    let cell_f = 24.0
+    let rng = derive_rng(seed, 0x4c4f5453)
+    let setting = gen_setting_for_seed(seed, country)
+    let village = layout.archetype == 4
+    let area_scale = (cols * rows).to_f64() / 1200.0
+    let density_scale = std.f64.sqrt(area_scale)
+    let roster: Vec<str> = []
+    if village {
+        roster.push("church")
+        if setting == 5 {
+            for kind in ["school", "clinic", "generalStore", "bakery", "restaurant", "bar"] { roster.push(kind.clone()) }
+        } else {
+            roster.push("generalStore")
+            roster.push("bar")
+        }
+        if random(mut rng) < 0.45 { roster.push("hospital") }
+        let house_count = gen_round(gen_int(mut rng, 6, 10).to_f64() * density_scale).to_u64()
+        for _i in 0..house_count { roster.push("house") }
+    } else if layout.archetype == 3 {
+        roster.push("house")
+    } else {
+        let barn_count = if layout.archetype == 2 {
+            std.num.max(1, gen_round(density_scale).to_u64())
+        } else { std.num.max(2, gen_round(2.0 * density_scale).to_u64()) }
+        let house_count = barn_count
+        for _i in 0..barn_count { roster.push("barn") }
+        for _i in 0..house_count { roster.push("house") }
+    }
+    let windmill = false
+    let caravan = false
+    let pigeon = false
+    let castle = false
+    if clustered && country != "" {
+        if country == "netherlands" {
+            if random(mut rng) < 0.85 { windmill = true }
+        } else if country == "belgium" {
+            if random(mut rng) < 0.3 { windmill = true }
+        } else if country == "france" {
+            if random(mut rng) < 0.22 { windmill = true }
+        }
+        if gen_is_north_africa(country) {
+            let chance: f64 = if country == "egypt" { 0.72 } else { 0.55 }
+            if random(mut rng) < chance { caravan = true }
+        }
+        if country == "egypt" || country == "libya" || country == "morocco" {
+            if random(mut rng) < 0.6 { pigeon = true }
+        }
+        if random(mut rng) < gen_castle_chance(country) { castle = true }
+    }
+    let front: Vec<str> = []
+    if castle { front.push("castle") }
+    if pigeon { front.push("pigeonTower") }
+    if caravan { front.push("caravanserai") }
+    if windmill { front.push("windmill") }
+    let roster = gen_push_front(roster, front)
+    let placed: Vec<GenBuilding> = []
+    let deployment_y_min = rows.to_f64() * cell_f - 160.0
+    let limit = std.f64.floor(deployment_y_min / cell_f).to_i64() - 5
+    let building_top = 3u64
+    let building_bottom = std.num.min(limit, rows.to_i64() - 4)
+    let band_counts: Vec<u64> = [0, 0, 0]
+    let band_weights = gen_band_weights(seed, 0x44495354)
+    let language = if country == "" { "" } else { gen_sector_info(country, derive_rng(seed, 0x43414d50).to_u64() % 6).language }
+    for kind in roster {
+        let size_cols = gen_building_cols(kind)
+        let size_rows = gen_building_rows(kind)
+        let size_cols_f = size_cols.to_f64()
+        let size_rows_f = size_rows.to_f64()
+        let candidates: Vec<GenSpot> = []
+        for road in layout.roads {
+            let path_distance: f64 = 0.0
+            let next_sample: f64 = 0.0
+            for i in 1..road.points.len() {
+                let a = road.points[i - 1]
+                let b = road.points[i]
+                let dx = b.x - a.x
+                let dy = b.y - a.y
+                let length = std.f64.sqrt(dx * dx + dy * dy)
+                if length < 0.001 { continue }
+                while next_sample <= path_distance + length {
+                    let t = (next_sample - path_distance) / length
+                    let point = Point { x: a.x + dx * t, y: a.y + dy * t }
+                    for side_i in 0..2 {
+                        let side: f64 = if side_i == 0 { -1.0 } else { 1.0 }
+                        for setback_i in 0..2 {
+                            let setback = setback_i.to_f64()
+                            let tangent_x = dx / length
+                            let tangent_y = dy / length
+                            let normal_x = -tangent_y * side
+                            let normal_y = tangent_x * side
+                            let half_building_width = size_cols_f * cell_f / 2.0
+                            let half_building_height = size_rows_f * cell_f / 2.0
+                            let frontage_distance = road.halfWidth + gen_abs(normal_x) * half_building_width
+                                + gen_abs(normal_y) * half_building_height + setback * cell_f + 2.0
+                            let center = Point { x: point.x + normal_x * frontage_distance,
+                                y: point.y + normal_y * frontage_distance }
+                            candidates.push(GenSpot {
+                                col: std.f64.floor((center.x - half_building_width) / cell_f).to_i64(),
+                                row: std.f64.floor((center.y - half_building_height) / cell_f).to_i64()
+                            })
+                        }
+                    }
+                    next_sample += cell_f
+                }
+                path_distance += length
+            }
+        }
+        let band_candidates: Vec<Vec<GenSpot>> = [[], [], []]
+        for spot in candidates {
+            let center_row = spot.row.to_f64() + size_rows_f / 2.0
+            let band_f = std.f64.floor((center_row - building_top.to_f64()) * 3.0
+                / std.num.max(1.0, (building_bottom - building_top.to_i64()).to_f64()))
+            let band = std.num.clamp(band_f.to_i64(), 0, 2).to_u64()
+            band_candidates[band].push(spot)
+        }
+        for band_i in 0..3 {
+            let band = gen_shuffle_spots(mut rng, band_candidates[band_i].clone())
+            if clustered {
+                // Stable insertion sort by settlement score, matching JS sort.
+                let sorted: Vec<GenSpot> = []
+                let scores: Vec<f64> = []
+                for spot in band {
+                    let score = gen_settlement_score(spot, placed.view_of(), village, seed)
+                    sorted.push(spot)
+                    scores.push(score)
+                    let p = sorted.len() - 1
+                    let q = p
+                    while q > 0 && scores[q] < scores[q - 1] {
+                        let tmp_spot = sorted[q]
+                        sorted[q] = sorted[q - 1]
+                        sorted[q - 1] = tmp_spot
+                        let tmp_score = scores[q]
+                        scores[q] = scores[q - 1]
+                        scores[q - 1] = tmp_score
+                        q -= 1
+                    }
+                }
+                band_candidates[band_i] = sorted
+            } else {
+                band_candidates[band_i] = band
+            }
+        }
+        let loads: Vec<f64> = [band_counts[0].to_f64() / band_weights[0],
+            band_counts[1].to_f64() / band_weights[1], band_counts[2].to_f64() / band_weights[2]]
+        let lowest_load = std.num.min(loads[0], std.num.min(loads[1], loads[2]))
+        let preferred_order: Vec<u64> = [0, 1, 2]
+        for i in 0..3 {
+            for j in (i + 1)..3 {
+                if loads[preferred_order[j]] < loads[preferred_order[i]] {
+                    let swap = preferred_order[i]
+                    preferred_order[i] = preferred_order[j]
+                    preferred_order[j] = swap
+                }
+            }
+        }
+        let tie_count = (if loads[0] <= lowest_load + 1e-9 { 1u64 } else { 0 })
+            + (if loads[1] <= lowest_load + 1e-9 { 1u64 } else { 0 })
+            + (if loads[2] <= lowest_load + 1e-9 { 1u64 } else { 0 })
+        let preferred_count = std.num.max(1, tie_count)
+        let ordered_bands: Vec<u64> = []
+        for i in 0..preferred_count { ordered_bands.push(preferred_order[i]) }
+        for i in 0..3 {
+            let already = false
+            for value in ordered_bands { if value == preferred_order[i] { already = true } }
+            if !already { ordered_bands.push(preferred_order[i]) }
+        }
+        let placed_band: Option<u64> = .None
+        let cols_i = cols.to_i64()
+        for band_index in ordered_bands {
+            for spot in band_candidates[band_index] {
+                let col = spot.col
+                let row = spot.row
+                if col < 3 || col + size_cols.to_i64() > cols_i - 3 || row < 3 ||
+                    row + size_rows.to_i64() > building_bottom { continue }
+                let overlap = false
+                for other in placed {
+                    if col < other.col.to_i64() + other.cols.to_i64() + 1 &&
+                        col + size_cols.to_i64() + 1 > other.col.to_i64() &&
+                        row < other.row.to_i64() + other.rows.to_i64() + 1 &&
+                        row + size_rows.to_i64() + 1 > other.row.to_i64() { overlap = true }
+                }
+                if overlap { continue }
+                let left = col.to_f64() * cell_f
+                let top = row.to_f64() * cell_f
+                let right = (col + size_cols.to_i64()).to_f64() * cell_f
+                let bottom_y = (row + size_rows.to_i64()).to_f64() * cell_f
+                let perimeter: Vec<Point> = [
+                    Point { x: left, y: (top + bottom_y) / 2.0 },
+                    Point { x: right, y: (top + bottom_y) / 2.0 },
+                    Point { x: (left + right) / 2.0, y: top },
+                    Point { x: (left + right) / 2.0, y: bottom_y }
+                ]
+                let nearest_road: f64 = 1e20
+                for candidate_road in layout.roads {
+                    for point in perimeter {
+                        let d = distance_to_road(candidate_road, point)
+                        if d < nearest_road { nearest_road = d }
+                    }
+                }
+                if nearest_road > cell_f * 1.5 { continue }
+                let clear = true
+                for r in 0..size_rows {
+                    for c in 0..size_cols {
+                        let rr = row + r.to_i64()
+                        let cc = col + c.to_i64()
+                        let index = rr.to_u64() * cols + cc.to_u64()
+                        let x = (cc.to_f64() + 0.5) * cell_f
+                        let y = (rr.to_f64() + 0.5) * cell_f
+                        if blocked[index] != 0 || reserved[index] != 0 ||
+                            (zones.hasRiver && river_near(seed, x, y, zones.river, cell_f)) { clear = false }
+                    }
+                }
+                if !clear { continue }
+                let name = gen_pick_name(kind, country, language, village, mut rng)
+                placed.push(GenBuilding { kind: kind.clone(), name, col: col.to_u64(), row: row.to_u64(),
+                    cols: size_cols, rows: size_rows })
+                placed_band = .Some(band_index)
+                for r in 0..size_rows {
+                    for c in 0..size_cols {
+                        let index = (row + r.to_i64()).to_u64() * cols + (col + c.to_i64()).to_u64()
+                        blocked[index] = 1
+                        kinds[index] = 7
+                    }
+                }
+                break
+            }
+            if placed_band is .Some(_) { break }
+        }
+        if placed_band is .Some(band_index) {
+            band_counts[band_index] += 1
+        }
+    }
+    placed
+}
+
+priv fn gen_flush_road_run(mut zones: GenZones, seed: u32, mut run: Vec<Point>,
+    road_half: f64, country: str) {
+    if run.is_empty() { return }
+    let points = std.mem.take(mut run)
+    let all_bridge = true
+    for point in points {
+        if !zone_is_bridge_at(zones, seed, point.x, point.y) { all_bridge = false }
+    }
+    if all_bridge { return }
+    let min_x = points[0].x
+    let max_x = points[0].x
+    let min_y = points[0].y
+    let max_y = points[0].y
+    for point in points {
+        if point.x < min_x { min_x = point.x }
+        if point.x > max_x { max_x = point.x }
+        if point.y < min_y { min_y = point.y }
+        if point.y > max_y { max_y = point.y }
+    }
+    let axis: u64 = if max_x - min_x >= max_y - min_y { 0 } else { 1 }
+    let x = (min_x + max_x) / 2.0
+    let y = (min_y + max_y) / 2.0
+    let half_length = (if axis == 0 { max_x - min_x } else { max_y - min_y }) / 2.0 + 12.0
+    let half_width = (if axis == 0 { max_y - min_y } else { max_x - min_x }) / 2.0 + road_half + 4.0
+    let found = false
+    for i in 0..zones.bridges.len() {
+        let bridge = zones.bridges[i].clone()
+        if !found && bridge.axis == axis &&
+            gen_abs((if axis == 0 { bridge.x - x } else { bridge.y - y })) <= bridge.halfLength + half_length &&
+            gen_abs((if axis == 0 { bridge.y - y } else { bridge.x - x })) <= bridge.halfWidth + half_width {
+            let along_low = std.num.min((if axis == 0 { bridge.x } else { bridge.y }) - bridge.halfLength,
+                (if axis == 0 { x } else { y }) - half_length)
+            let along_high = std.num.max((if axis == 0 { bridge.x } else { bridge.y }) + bridge.halfLength,
+                (if axis == 0 { x } else { y }) + half_length)
+            let across_low = std.num.min((if axis == 0 { bridge.y } else { bridge.x }) - bridge.halfWidth,
+                (if axis == 0 { y } else { x }) - half_width)
+            let across_high = std.num.max((if axis == 0 { bridge.y } else { bridge.x }) + bridge.halfWidth,
+                (if axis == 0 { y } else { x }) + half_width)
+            let updated = bridge.clone()
+            updated.x = if axis == 0 { (along_low + along_high) / 2.0 } else { (across_low + across_high) / 2.0 }
+            updated.y = if axis == 1 { (along_low + along_high) / 2.0 } else { (across_low + across_high) / 2.0 }
+            updated.halfLength = (along_high - along_low) / 2.0
+            updated.halfWidth = (across_high - across_low) / 2.0
+            zones.bridges[i] = updated
+            found = true
+        }
+    }
+    if !found {
+        zones.bridges.push(RiverBridge { x, y, axis, kind: if country == "netherlands" { "pontoon" } else { "timber" },
+            halfLength: half_length, halfWidth: half_width })
+    }
+}
+
+priv fn fit_road_bridges(seed: u32, mut zones: GenZones, layout: GenLayout, country: str) {
+    if !zones.hasRiver { return }
+    for road in layout.roads {
+        let run: Vec<Point> = []
+        for i in 1..road.points.len() {
+            let a = road.points[i - 1]
+            let b = road.points[i]
+            let steps = std.num.max(1, std.f64.ceil(std.f64.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)) / 2.0).to_u64())
+            for step in 0..steps {
+                let point = Point { x: a.x + (b.x - a.x) * step.to_f64() / steps.to_f64(),
+                    y: a.y + (b.y - a.y) * step.to_f64() / steps.to_f64() }
+                if zone_is_river_at(zones, seed, point.x, point.y) { run.push(point) }
+                else { gen_flush_road_run(mut zones, seed, mut run, road.halfWidth, country) }
+            }
+        }
+        gen_flush_road_run(mut zones, seed, mut run, road.halfWidth, country)
+    }
+    for bi in 0..zones.bridges.len() {
+        let bridge = zones.bridges[bi].clone()
+        for road in layout.roads {
+            for i in 1..road.points.len() {
+                let a = road.points[i - 1]
+                let b = road.points[i]
+                let dx = b.x - a.x
+                let dy = b.y - a.y
+                let axis: u64 = if gen_abs(dx) >= gen_abs(dy) { 0 } else { 1 }
+                if axis == bridge.axis { continue }
+                let steps = std.num.max(1, std.f64.ceil(std.f64.sqrt(dx * dx + dy * dy) / 4.0).to_u64())
+                for step in 0..=steps {
+                    let x = a.x + dx * step.to_f64() / steps.to_f64()
+                    let y = a.y + dy * step.to_f64() / steps.to_f64()
+                    let along = if bridge.axis == 0 { x - bridge.x } else { y - bridge.y }
+                    let across = if bridge.axis == 0 { y - bridge.y } else { x - bridge.x }
+                    if gen_abs(along) <= bridge.halfLength && gen_abs(across) <= bridge.halfWidth {
+                        zones.bridges[bi].junction = true
+                        zones.bridges[bi].kind = "pontoon"
+                        break
+                    }
+                }
+            }
+        }
+    }
+    for a in 0..zones.bridges.len() {
+        for b in 0..zones.bridges.len() {
+            if a == b { continue }
+            let bridge_a = zones.bridges[a].clone()
+            let bridge_b = zones.bridges[b].clone()
+            let ax = if bridge_a.axis == 0 { bridge_a.halfLength } else { bridge_a.halfWidth }
+            let ay = if bridge_a.axis == 1 { bridge_a.halfLength } else { bridge_a.halfWidth }
+            let bx = if bridge_b.axis == 0 { bridge_b.halfLength } else { bridge_b.halfWidth }
+            let by = if bridge_b.axis == 1 { bridge_b.halfLength } else { bridge_b.halfWidth }
+            if gen_abs(bridge_a.x - bridge_b.x) >= ax + bx || gen_abs(bridge_a.y - bridge_b.y) >= ay + by { continue }
+            zones.bridges[a].junction = true
+            zones.bridges[a].kind = "pontoon"
+            zones.bridges[b].junction = true
+            zones.bridges[b].kind = "pontoon"
+        }
+    }
+}
+
+priv fn nearest_road_point(layout: GenLayout, point: Point) -> Point {
+    let best = point
+    let distance = 1e20
+    for road in layout.roads {
+        for i in 1..road.points.len() {
+            let a = road.points[i - 1]
+            let b = road.points[i]
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let t = std.num.clamp(((point.x - a.x) * dx + (point.y - a.y) * dy) / std.num.max(1.0, dx * dx + dy * dy), 0.0, 1.0)
+            let candidate = Point { x: a.x + dx * t, y: a.y + dy * t }
+            let d = std.f64.sqrt((candidate.x - point.x) * (candidate.x - point.x)
+                + (candidate.y - point.y) * (candidate.y - point.y))
+            if d < distance {
+                best = candidate
+                distance = d
+            }
+        }
+    }
+    best
+}
+
+priv fn plan_lots(seed: u32, cols: u64, rows: u64, cell: u64, blocked: [u64],
+    reserved: [u64], buildings: [GenBuilding], layout: GenLayout, zones: GenZones) -> Vec<GenLot> {
+    let cell_f = cell.to_f64()
+    let deployment_y_min = rows.to_f64() * cell_f - 160.0
+    let used = Vec.filled<bool>(cols * rows, false)
+    let lots: Vec<GenLot> = []
+    for building in buildings {
+        let center = Point { x: (building.col.to_f64() + building.cols.to_f64() / 2.0) * cell_f,
+            y: (building.row.to_f64() + building.rows.to_f64() / 2.0) * cell_f }
+        let road = nearest_road_point(layout, center)
+        let horizontal = gen_abs(road.x - center.x) > gen_abs(road.y - center.y)
+        let raw_side = if horizontal { gen_sign(road.x - center.x) } else { gen_sign(road.y - center.y) }
+        let side: i64 = if raw_side == 0 { 1 } else { raw_side }
+        let back = if horizontal { (Point { x: (-side).to_f64(), y: 0.0 }) }
+            else { (Point { x: 0.0, y: (-side).to_f64() }) }
+        let directions: Vec<Point> = [back,
+            Point { x: back.y, y: back.x },
+            Point { x: -back.y, y: -back.x }]
+        let placed = false
+        for direction in directions {
+            if placed { break }
+            for depth_i in 0..2 {
+                if placed { break }
+                let depth: i64 = if depth_i == 0 { 3 } else { 2 }
+                let lot_cols: i64 = if direction.x != 0.0 { depth } else { building.cols.to_i64() }
+                let lot_rows: i64 = if direction.y != 0.0 { depth } else { building.rows.to_i64() }
+                let col: i64 = if direction.x < 0.0 { building.col.to_i64() - lot_cols }
+                    else if direction.x > 0.0 { building.col.to_i64() + building.cols.to_i64() } else { building.col.to_i64() }
+                let row: i64 = if direction.y < 0.0 { building.row.to_i64() - lot_rows }
+                    else if direction.y > 0.0 { building.row.to_i64() + building.rows.to_i64() } else { building.row.to_i64() }
+                let cells: Vec<u64> = []
+                let valid = true
+                for r in 0..lot_rows {
+                    if !valid { break }
+                    for c in 0..lot_cols {
+                        if !valid { break }
+                        let rr = row + r
+                        let cc = col + c
+                        if cc < 3 || cc >= cols.to_i64() - 3 || rr < 3 || rr >= rows.to_i64() - 4 {
+                            valid = false
+                            break
+                        }
+                        let index = rr.to_u64() * cols + cc.to_u64()
+                        let x = (cc.to_f64() + 0.5) * cell_f
+                        let y = (rr.to_f64() + 0.5) * cell_f
+                        let occupied = false
+                        for other in buildings {
+                            if cc >= other.col.to_i64() && cc < other.col.to_i64() + other.cols.to_i64() &&
+                                rr >= other.row.to_i64() && rr < other.row.to_i64() + other.rows.to_i64() {
+                                occupied = true
+                            }
+                        }
+                        if rr.to_f64() * cell_f >= deployment_y_min - cell_f || reserved[index] != 0 ||
+                            blocked[index] != 0 || used[index] || occupied ||
+                            (zones.hasRiver && river_near(seed, x, y, zones.river, 0.0)) {
+                            valid = false
+                            break
+                        }
+                        cells.push(index)
+                    }
+                }
+                if !valid { continue }
+                for index in cells { used[index] = true }
+                let use_kind: u64 = if building.kind == "church" { 2 }
+                    else if building.kind == "barn" || building.kind == "windmill" || building.kind == "caravanserai" { 1 }
+                    else { 0 }
+                lots.push(GenLot { col, row, cols: lot_cols, rows: lot_rows, use: use_kind })
+                placed = true
+                break
+            }
+        }
+    }
+    lots
+}
+
+priv fn add_defensive_positions(seed: u32, cols: u64, rows: u64, cell: u64,
+    mut kinds: Vec<u64>, mut blocked: Vec<u64>, reserved: [u64], lot_cells: [bool],
+    buildings: [GenBuilding], zones: GenZones) -> Vec<Point> {
+    let cell_f = cell.to_f64()
+    let width = cols.to_f64() * cell_f
+    let height = rows.to_f64() * cell_f
+    let deployment_y_min = height - 160.0
+    let rng = derive_rng(seed, 0x44454650)
+    let targets: Vec<Point> = []
+    for bridge in zones.bridges {
+        targets.push(Point { x: bridge.x + if bridge.axis == 1 { cell_f * 3.0 } else { 0.0 },
+            y: bridge.y + bridge.halfLength + cell_f * 2.0 })
+    }
+    targets.push(Point { x: width * 0.18, y: deployment_y_min - cell_f * 4.0 })
+    targets.push(Point { x: width * 0.56, y: deployment_y_min - cell_f * 5.0 })
+    let positions: Vec<Point> = []
+    let target_count = std.num.min(5, targets.len())
+    for ti in 0..target_count {
+        let target = targets[ti]
+        for _attempt in 0..160 {
+            let col = std.f64.floor((target.x + gen_range(mut rng, -168.0, 168.0)) / cell_f).to_i64()
+            let row = std.f64.floor((target.y + gen_range(mut rng, -96.0, 96.0)) / cell_f).to_i64()
+            if col < 5 || col >= cols.to_i64() - 6 || row < 5 { continue }
+            let limit_f = std.num.min((rows.to_i64() - 6).to_f64(), deployment_y_min / cell_f - 1.0)
+            if row.to_f64() >= limit_f { continue }
+            let px = (col.to_f64() + 0.5) * cell_f
+            let py = (row.to_f64() + 1.5) * cell_f
+            let too_close = false
+            for pos in positions {
+                if std.f64.sqrt((pos.x - px) * (pos.x - px) + (pos.y - py) * (pos.y - py)) < cell_f * 5.0 {
+                    too_close = true
+                }
+            }
+            if too_close { continue }
+            let clear = true
+            let dr_lo: i64 = -2
+            let dr_hi: i64 = 2
+            let dc_lo: i64 = -2
+            let dc_hi: i64 = 3
+            for dr in dr_lo..=dr_hi {
+                for dc in dc_lo..=dc_hi {
+                    let rr = row + dr
+                    let cc = col + dc
+                    if cc < 0 || rr < 0 || cc >= cols.to_i64() || rr >= rows.to_i64() { clear = false; continue }
+                    let index = rr.to_u64() * cols + cc.to_u64()
+                    if reserved[index] != 0 || lot_cells[index] || blocked[index] != 0 { clear = false }
+                    let x = (cc.to_f64() + 0.5) * cell_f
+                    let y = (rr.to_f64() + 0.5) * cell_f
+                    if zones.hasRiver && river_near(seed, x, y, zones.river, 0.0) { clear = false }
+                    for building in buildings {
+                        if cc >= building.col.to_i64() - 1 && cc <= building.col.to_i64() + building.cols.to_i64() &&
+                            rr >= building.row.to_i64() - 1 && rr <= building.row.to_i64() + building.rows.to_i64() {
+                            clear = false
+                        }
+                    }
+                }
+            }
+            if !clear { continue }
+            let cover_hi: i64 = 1
+            for dc in dc_lo..=cover_hi {
+                let index = row.to_u64() * cols + (col + dc).to_u64()
+                kinds[index] = 8
+                blocked[index] = 1
+            }
+            for dr in dr_lo..=dr_hi {
+                let index = (row + dr).to_u64() * cols + (col + 3).to_u64()
+                kinds[index] = 20
+            }
+            positions.push(Point { x: (col.to_f64() + 0.5) * cell_f, y: (row.to_f64() + 1.5) * cell_f })
+            break
+        }
+    }
+    positions
+}
+
+@derive(Copy)
+priv struct GenHill {
+    x: f64
+    y: f64
+    rx: f64
+    ry: f64
+    angle: f64
+}
+
+priv fn gen_smooth(value: f64) -> f64 {
+    let t = std.num.clamp(value, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn gen_f32v(value: f64) -> f64 { value.to_f32().to_f64() }
+
+priv fn generate_elevation(seed: u32, cols: u64, rows: u64, cell: u64, country: str,
+    zones: GenZones, layout: GenLayout, buildings: [GenBuilding], lots: [GenLot],
+    defensive: [Point]) -> Elevation {
+    let cell_f = cell.to_f64()
+    let half = cell_f / 2.0
+    let ecols = cols * 2 + 1
+    let erows = rows * 2 + 1
+    let heights = Vec.filled<f64>(ecols * erows, 0.0)
+    let distance = Vec.filled<f64>(ecols * erows, 10000.0)
+    let rng = derive_rng(seed, 0x48494c4c)
+    let width = cols.to_f64() * cell_f
+    let height = rows.to_f64() * cell_f
+    let deployment_y_min = height - 160.0
+    let scale_x = width / 960.0
+    let scale_y = height / 720.0
+    let hill_scale = std.f64.sqrt(scale_x * scale_y)
+    let topography = if country == "" { "" } else { gen_topography(country) }
+    let hill_count: u64 = if country == "" { 4 }
+        else if topography == "polder" { 1 } else if topography == "delta" { 2 }
+        else if topography == "dunes" { 6 }
+        else if topography == "forestHills" || topography == "ridges" || topography == "highRidges" ||
+            topography == "atlasFoothills" || topography == "tellRidges" { 5 } else { 4 }
+    let hills: Vec<GenHill> = []
+    for i in 0..hill_count {
+        let fi = i.to_f64()
+        if topography == "polder" {
+            hills.push(GenHill { x: width * 0.5, y: height * 0.52, rx: width * 0.58, ry: height * 0.28, angle: 0.04 })
+        } else if topography == "delta" {
+            let x = width * (if i == 0 { 0.34 } else { 0.66 })
+            let y = height * (if i == 0 { 0.48 } else { 0.58 })
+            let rx = width * 0.26
+            let ry = height * 0.12
+            let angle = gen_range(mut rng, -0.3, 0.3)
+            hills.push(GenHill { x, y, rx, ry, angle })
+        } else {
+            let x = gen_range(mut rng, if i % 2 == 1 { 480.0 } else { 170.0 },
+                if i % 2 == 1 { 790.0 } else { 450.0 }) * scale_x
+            let y = gen_range(mut rng, 150.0 + fi * 65.0, 245.0 + fi * 65.0) * scale_y
+            if topography == "dunes" {
+                let rx = gen_range(mut rng, 170.0, 270.0) * hill_scale
+                let ry = gen_range(mut rng, 55.0, 92.0) * hill_scale
+                let angle = gen_range(mut rng, -0.35, 0.35)
+                hills.push(GenHill { x, y, rx, ry, angle })
+            } else if topography == "ridges" || topography == "highRidges" || topography == "atlasFoothills" ||
+                topography == "tellRidges" || topography == "djebel" {
+                let narrow: f64 = if topography == "djebel" { gen_range(mut rng, 60.0, 92.0) }
+                    else if topography == "highRidges" { gen_range(mut rng, 68.0, 105.0) }
+                    else { gen_range(mut rng, 80.0, 125.0) }
+                let rx = narrow * hill_scale
+                let ry = gen_range(mut rng, 165.0, 245.0) * hill_scale
+                let angle = gen_range(mut rng, -0.55, 0.55)
+                hills.push(GenHill { x, y, rx, ry, angle })
+            } else if topography == "lowRidges" {
+                let rx = gen_range(mut rng, 130.0, 185.0) * hill_scale
+                let ry = gen_range(mut rng, 95.0, 140.0) * hill_scale
+                let angle = gen_range(mut rng, -3.141592653589793, 3.141592653589793)
+                hills.push(GenHill { x, y, rx, ry, angle })
+            } else if topography == "forestHills" {
+                let rx = gen_range(mut rng, 115.0, 170.0) * hill_scale
+                let ry = gen_range(mut rng, 95.0, 150.0) * hill_scale
+                let angle = gen_range(mut rng, -3.141592653589793, 3.141592653589793)
+                hills.push(GenHill { x, y, rx, ry, angle })
+            } else {
+                let rx = gen_range(mut rng, 130.0, 195.0) * hill_scale
+                let ry = gen_range(mut rng, 95.0, 140.0) * hill_scale
+                let angle = gen_range(mut rng, -3.141592653589793, 3.141592653589793)
+                hills.push(GenHill { x, y, rx, ry, angle })
+            }
+        }
+    }
+    for pos in defensive {
+        hills.push(GenHill { x: pos.x, y: pos.y + 18.0, rx: 90.0, ry: 72.0, angle: 1.5707963267948966 })
+    }
+    let relief = if country == "" { 1.0 } else { gen_relief(country) }
+    for row in 0..erows {
+        for col in 0..ecols {
+            let x = col.to_f64() * half
+            let y = row.to_f64() * half
+            let index = row * ecols + col
+            let flat = x <= 72.0 || x >= width - 72.0 || y <= 72.0 || y >= deployment_y_min - 16.0
+            if !flat {
+                for offset in [Point { x: 0.0, y: 0.0 }, Point { x: -12.0, y: 0.0 },
+                    Point { x: 12.0, y: 0.0 }, Point { x: 0.0, y: -12.0 }, Point { x: 0.0, y: 12.0 }] {
+                    if zone_is_river_at(zones, seed, x + offset.x, y + offset.y) { flat = true }
+                }
+            }
+            if !flat {
+                for road in layout.roads {
+                    if distance_to_road(road, Point { x, y }) <= road.halfWidth + 12.0 { flat = true }
+                }
+            }
+            if !flat {
+                for building in buildings {
+                    if x >= building.col.to_f64() * cell_f - 6.0 && x <= (building.col + building.cols).to_f64() * cell_f + 6.0 &&
+                        y >= building.row.to_f64() * cell_f - 6.0 && y <= (building.row + building.rows).to_f64() * cell_f + 6.0 {
+                        flat = true
+                    }
+                }
+            }
+            if !flat {
+                for lot in lots {
+                    if x >= lot.col.to_f64() * cell_f && x <= (lot.col + lot.cols).to_f64() * cell_f &&
+                        y >= lot.row.to_f64() * cell_f && y <= (lot.row + lot.rows).to_f64() * cell_f {
+                        flat = true
+                    }
+                }
+            }
+            if flat {
+                distance[index] = 0.0
+                continue
+            }
+            let hill_height = 0.0
+            for hill in hills {
+                let dx = (x - hill.x) / hill.rx
+                let dy = (y - hill.y) / hill.ry
+                let radius = std.f64.sqrt(dx * dx + dy * dy)
+                let approach = gen_smooth((std.f64.cos(std.f64.atan2(dy, dx) - hill.angle) - 0.7) / 0.3)
+                let feather = 0.22 + approach * 0.35
+                let h = 0.0
+                for edge in [1.0f64, 0.7, 0.4] {
+                    h += 20.0 * gen_smooth((edge - radius) / feather)
+                }
+                if h > hill_height { hill_height = h }
+            }
+            heights[index] = gen_f32v(hill_height * relief)
+        }
+    }
+    for row in 0..erows {
+        for col in 0..ecols {
+            let i = row * ecols + col
+            if col > 0 { distance[i] = gen_f32v(std.num.min(distance[i], distance[i - 1] + half)) }
+            if row > 0 { distance[i] = gen_f32v(std.num.min(distance[i], distance[i - ecols] + half)) }
+        }
+    }
+    let row_back = erows
+    while row_back > 0 {
+        row_back -= 1
+        let col_back = ecols
+        while col_back > 0 {
+            col_back -= 1
+            let i = row_back * ecols + col_back
+            if col_back + 1 < ecols { distance[i] = gen_f32v(std.num.min(distance[i], distance[i + 1] + half)) }
+            if row_back + 1 < erows { distance[i] = gen_f32v(std.num.min(distance[i], distance[i + ecols] + half)) }
+            heights[i] = gen_f32v(heights[i] * gen_smooth(distance[i] / 48.0))
+        }
+    }
+    let step = half * 0.95
+    for row in 0..erows {
+        for col in 1..ecols {
+            let i = row * ecols + col
+            heights[i] = gen_f32v(std.num.min(heights[i], heights[i - 1] + step))
+        }
+        let col_back = ecols - 1
+        while col_back > 0 {
+            col_back -= 1
+            let i = row * ecols + col_back
+            heights[i] = gen_f32v(std.num.min(heights[i], heights[i + 1] + step))
+        }
+    }
+    for col in 0..ecols {
+        for row in 1..erows {
+            let i = row * ecols + col
+            heights[i] = gen_f32v(std.num.min(heights[i], heights[i - ecols] + step))
+        }
+        let row_back = erows - 1
+        while row_back > 0 {
+            row_back -= 1
+            let i = row_back * ecols + col
+            heights[i] = gen_f32v(std.num.min(heights[i], heights[i + ecols] + step))
+        }
+    }
+    Elevation { cols: ecols, rows: erows, cell: cell / 2, heights }
+}
+
+priv fn gen_campaign_season(country: str, maps_cleared: u64) -> str {
+    // The playable French sectors start in summer. Other countries keep their
+    // opening campaign season until the campaign system is ported.
+    if country == "france" { "summer" }
+    else if country == "belgium" || country == "germany" || country == "luxembourg" ||
+        country == "netherlands" || country == "morocco" || country == "algeria" ||
+        country == "tunisia" || country == "libya" { "autumn" }
+    else if country == "italy" || country == "egypt" { "summer" }
+    else { "summer" }
+}
+
+priv fn gen_weather_rain(weather: str) -> f64 {
+    if weather == "lightRain" { 0.3 } else if weather == "rain" { 0.65 }
+    else if weather == "heavyRain" { 1.0 } else { 0.0 }
+}
+
+priv fn gen_weather_movement(weather: str) -> f64 {
+    if weather == "lightRain" { 0.95 } else if weather == "rain" { 0.85 }
+    else if weather == "heavyRain" { 0.7 } else if weather == "lightFog" { 0.97 }
+    else if weather == "fog" { 0.9 } else if weather == "heavyFog" { 0.82 }
+    else if weather == "lightSnow" { 0.92 } else if weather == "snow" { 0.78 }
+    else if weather == "heavySnow" { 0.6 } else { 1.0 }
+}
+
+priv fn gen_weather_visibility(weather: str) -> f64 {
+    if weather == "lightRain" { 0.94 } else if weather == "rain" { 0.84 }
+    else if weather == "heavyRain" { 0.7 } else if weather == "lightFog" { 0.88 }
+    else if weather == "fog" { 0.68 } else if weather == "heavyFog" { 0.48 }
+    else if weather == "lightSnow" { 0.9 } else if weather == "snow" { 0.74 }
+    else if weather == "heavySnow" { 0.5 } else { 1.0 }
+}
+
+priv fn gen_mod_i(value: i64, modulus: i64) -> i64 {
+    let result = value % modulus
+    if result < 0 { result + modulus } else { result }
+}
+
+priv fn gen_stamp(mut kinds: Vec<u64>, mut blocked: Vec<u64>, reserved: [u64],
+    building_buffer: [u64], has_river: bool, river: RiverZone, seed: u32, top: u64, bottom: u64,
+    cols: u64, rows: u64, cell: f64, col: i64, row: i64, kind: u64) {
+    if col < 0 || col >= cols.to_i64() || row < top.to_i64() || row >= bottom.to_i64() { return }
+    let index = row.to_u64() * cols + col.to_u64()
+    if reserved[index] != 0 || building_buffer[index] != 0 || blocked[index] != 0 { return }
+    let x = (col.to_f64() + 0.5) * cell
+    let y = (row.to_f64() + 0.5) * cell
+    if has_river && river_near(seed, x, y, river, 0.0) { return }
+    blocked[index] = if is_foliage_kind(kind) || kind == 22 { 0 } else { 1 }
+    kinds[index] = kind
+}
+
+priv fn gen_fence_kind(mut rng: u32, archetype: u64, country: str) -> u64 {
+    let roll = random(mut rng)
+    if archetype == 0 {
+        if roll < 0.58 { return 1 } else if roll < 0.8 { return 23 } else { return 8 }
+    }
+    if country != "" {
+        return if roll < gen_fence_stone(country) { 8 } else { 23 }
+    }
+    if gen_is_north_africa(country) { return if roll < 0.82 { 8 } else { 23 } }
+    if country == "netherlands" { return if roll < 0.68 { 23 } else { 8 } }
+    if roll < 0.5 { 23 } else { 8 }
+}
+
+priv fn gen_tree_count(country: str, archetype: u64) -> u64 {
+    if country == "" { return if archetype == 3 { 4 } else { 3 } }
+    if country == "france" || country == "belgium" || country == "luxembourg" || country == "netherlands" { return 3 }
+    if country == "germany" || country == "libya" || country == "egypt" { return 4 }
+    return 5
+}
+
+priv fn gen_pick_tree(mut rng: u32, country: str, archetype: u64) -> u64 {
+    let count = gen_tree_count(country, archetype)
+    let index = gen_int(mut rng, 0, count - 1)
+    if country != "" { return gen_variation_tree(country, index) }
+    if archetype == 3 {
+        return match index { 0 => 14, 1 => 14, 2 => 12, _ => 11 }
+    }
+    match index % 3 { 0 => 11, 1 => 12, _ => 13 }
+}
+
+priv fn gen_grove_shape(index: u64) -> Vec<GenSpot> {
+    match index {
+        0 => [GenSpot { col: 0, row: 0 }, GenSpot { col: 1, row: 0 }, GenSpot { col: 0, row: 1 },
+            GenSpot { col: 1, row: 1 }, GenSpot { col: 2, row: 1 }]
+        1 => [GenSpot { col: 0, row: 0 }, GenSpot { col: 1, row: 0 }, GenSpot { col: 2, row: 0 },
+            GenSpot { col: 1, row: 1 }, GenSpot { col: 2, row: 1 }, GenSpot { col: 3, row: 1 }]
+        2 => [GenSpot { col: 0, row: 0 }, GenSpot { col: 0, row: 1 }, GenSpot { col: 1, row: 1 },
+            GenSpot { col: 2, row: 1 }, GenSpot { col: 2, row: 2 }, GenSpot { col: 3, row: 2 }]
+        3 => [GenSpot { col: 0, row: 0 }, GenSpot { col: 1, row: 0 }, GenSpot { col: 2, row: 0 },
+            GenSpot { col: 0, row: 1 }, GenSpot { col: 1, row: 1 }, GenSpot { col: 1, row: 2 },
+            GenSpot { col: 2, row: 2 }]
+        _ => [GenSpot { col: 1, row: 0 }, GenSpot { col: 2, row: 0 }, GenSpot { col: 0, row: 1 },
+            GenSpot { col: 1, row: 1 }, GenSpot { col: 2, row: 1 }, GenSpot { col: 3, row: 1 },
+            GenSpot { col: 2, row: 2 }]
+    }
+}
+
+priv fn gen_undergrowth_shape(index: u64) -> Vec<GenSpot> {
+    match index {
+        0 => [GenSpot { col: 0, row: 0 }, GenSpot { col: 1, row: 0 }, GenSpot { col: 0, row: 1 }]
+        1 => [GenSpot { col: 0, row: 0 }, GenSpot { col: 1, row: 0 }, GenSpot { col: 2, row: 0 },
+            GenSpot { col: 1, row: 1 }]
+        _ => [GenSpot { col: 0, row: 0 }, GenSpot { col: 0, row: 1 }, GenSpot { col: 1, row: 1 },
+            GenSpot { col: 2, row: 1 }]
+    }
+}
+
+priv fn gen_unique_i64(values: Vec<i64>) -> Vec<i64> {
+    let result: Vec<i64> = []
+    for value in values {
+        let seen = false
+        for other in result.clone() { if other == value { seen = true } }
+        if !seen { result.push(value) }
+    }
+    result
+}
+
+priv fn gen_building_floors(kind: str, variant: i64, country: str) -> u64 {
+    if gen_is_north_africa(country) {
+        if kind == "barn" || kind == "church" { return 1 }
+        if kind == "castle" { return 2 }
+        return (1 + variant % 2).to_u64()
+    }
+    if kind == "windmill" || kind == "pigeonTower" || kind == "caravanserai" { return 2 }
+    if kind == "barn" { return 1 }
+    if kind == "castle" || kind == "hospital" || kind == "school" { return 3 }
+    (2 + variant % 2).to_u64()
+}
+
+priv fn gen_make_building(spec: GenBuilding, index: u64, country: str) -> Building {
+    let cell_f = 24.0
+    let variant = gen_abs_i(spec.col.to_i64() + spec.row.to_i64())
+    let floors = gen_building_floors(spec.kind, variant, country)
+    let civic = spec.kind == "castle" || spec.kind == "hospital" || spec.kind == "school"
+    let special = spec.kind == "windmill" || spec.kind == "pigeonTower" || spec.kind == "caravanserai"
+    let roof_style: str = if gen_is_north_africa(country) || special { "flat" }
+        else if civic || variant % 2 == 0 { "flat" } else { "pitched" }
+    let rooftop: bool = if gen_is_north_africa(country) { spec.kind != "church" }
+        else if special { spec.kind != "windmill" }
+        else { roof_style == "flat" }
+    let balcony: bool = if gen_is_north_africa(country) {
+        country == "algeria" && floors > 1 && spec.kind != "barn" && spec.kind != "church" &&
+            spec.kind != "castle" && spec.kind != "caravanserai" && spec.kind != "pigeonTower" && spec.kind != "windmill"
+    } else if special { false }
+        else { spec.kind != "barn" && spec.kind != "church" && spec.kind != "castle" && floors > 1 }
+    let health = gen_building_health(spec.kind)
+    Building {
+        id: index,
+        kind: spec.kind.clone(),
+        pos: Point { x: spec.col.to_f64() * cell_f, y: spec.row.to_f64() * cell_f },
+        cols: spec.cols,
+        rows: spec.rows,
+        floors,
+        rooftopAccess: rooftop,
+        roofStyle: roof_style,
+        health,
+        maxHealth: health,
+        destroyed: false,
+        name: spec.name.clone(),
+        balcony
+    }
+}
+
+priv fn generate_terrain_grid(seed: u32, with_buildings: bool, country: str,
+    size: str, season: str) -> Grid {
+    let resolved_size: str = if size != "" { size.clone() }
+        else if country != "" { gen_sector_size(country, seed) } else { "small" }
+    let profile = gen_profile(resolved_size)
+    let cols = profile.cols
+    let rows = profile.rows
+    let cell = profile.cell
+    let cell_f = cell.to_f64()
+    let actual_season: str = if season != "" { season.clone() }
+        else if country == "" { gen_season_for_seed(seed) } else { gen_campaign_season(country, 0) }
+    let top: u64 = 3
+    let bottom = rows - 4
+    let area_scale = (cols * rows).to_f64() / 1200.0
+    let density_scale = std.f64.sqrt(area_scale)
+    let zones = generate_zones(seed, true, country, profile)
+    let layout = gen_landscape(seed, mut zones, cols, rows, cell, country, true)
+    fit_road_bridges(seed, mut zones, layout, country)
+    let kinds = Vec.filled<u64>(cols * rows, 0)
+    let blocked = Vec.filled<u64>(cols * rows, 0)
+    let reserved = Vec.filled<u64>(cols * rows, 0)
+    let lanes: Vec<u64> = [1, cols - 2]
+    let rng = derive_rng(seed, 0x56454745)
+    for row in 0..rows {
+        for col in 0..cols {
+            let index = row * cols + col
+            let point = Point { x: (col.to_f64() + 0.5) * cell_f, y: (row.to_f64() + 0.5) * cell_f }
+            let road = false
+            for road_path in layout.roads {
+                if distance_to_road(road_path, point) <= road_path.halfWidth + cell_f * 0.25 { road = true }
+            }
+            if road { kinds[index] = 15 }
+            let lane = false
+            for lane_col in lanes {
+                if gen_abs_i(col.to_i64() - lane_col.to_i64()) <= 1 { lane = true }
+            }
+            if road || row < top || row >= bottom || lane { reserved[index] = 1 }
+        }
+    }
+    let buildings = if with_buildings {
+        place_buildings(seed, cols, rows, mut blocked, mut kinds, zones, layout,
+            reserved, country, true)
+    } else { [] }
+    let lots = plan_lots(seed, cols, rows, cell, blocked.view_of(), reserved.view_of(),
+        buildings.view_of(), layout, zones)
+    let mut_layout = layout.clone()
+    mut_layout.lots = lots.clone()
+    let layout = mut_layout
+    let building_buffer = Vec.filled<u64>(cols * rows, 0)
+    for lot in lots {
+        for r in 0..lot.rows {
+            for c in 0..lot.cols {
+                let row = lot.row + r
+                let col = lot.col + c
+                let index = row.to_u64() * cols + col.to_u64()
+                building_buffer[index] = 1
+            }
+        }
+    }
+    for building in buildings {
+        let row_start = building.row.to_i64() - 1
+        let col_start = building.col.to_i64() - 1
+        for row in row_start..=(building.row + building.rows).to_i64() {
+            for col in col_start..=(building.col + building.cols).to_i64() {
+                if row < 0 || col < 0 || row >= rows.to_i64() || col >= cols.to_i64() { continue }
+                let index = row.to_u64() * cols + col.to_u64()
+                building_buffer[index] = 1
+                if building.kind == "barn" && blocked[index] == 0 && kinds[index] == 0 && reserved[index] == 0 {
+                    kinds[index] = 18
+                }
+            }
+        }
+    }
+    // Field parcels and crop colours.
+    for field_index in 0..layout.fields.len() {
+        let field = layout.fields[field_index]
+        let orchard_rng = derive_rng(seed, 0x4f524300u32 + field_index.to_u32())
+        let spacing = gen_int(mut orchard_rng, 3, 5).to_i64()
+        let row_offset = gen_int(mut orchard_rng, 0, (spacing - 1).to_u64()).to_i64()
+        let col_offset = gen_int(mut orchard_rng, 0, (spacing - 1).to_u64()).to_i64()
+        for row in field.row..(field.row + field.rows) {
+            for col in field.col..(field.col + field.cols) {
+                if row < 0 || col < 0 || row >= rows.to_i64() || col >= cols.to_i64() { continue }
+                let index = row.to_u64() * cols + col.to_u64()
+                if blocked[index] != 0 || reserved[index] != 0 || building_buffer[index] != 0 { continue }
+                kinds[index] = if field.crop == 4 { 17 } else { 16 }
+                let row_phase = gen_mod_i(row - field.row + row_offset, spacing)
+                let col_phase = gen_mod_i(col - field.col + col_offset + row % 2, spacing)
+                if field.crop == 4 && row_phase == 0 && col_phase == 0 {
+                    gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                        seed, top, bottom, cols, rows, cell_f, col, row, gen_orchard_kind(country))
+                }
+            }
+        }
+    }
+    // Field boundaries, cross fences and bocage hedges.
+    if layout.archetype == 0 || layout.archetype == 1 || layout.archetype == 2 {
+        let field_bottom = std.f64.floor(((rows.to_f64() * cell_f - 160.0) / cell_f)).to_i64() - 1
+        let boundary_rows: Vec<i64> = []
+        if layout.archetype == 2 {
+            for row in [7.0f64, 15.0, 22.0] {
+                boundary_rows.push(std.num.max(4.0, std.num.min(field_bottom.to_f64(),
+                    gen_round(row * field_bottom.to_f64() / 22.0))).to_i64())
+            }
+        } else {
+            for field in layout.fields { boundary_rows.push(field.row + field.rows) }
+            boundary_rows = {
+                let uniq: Vec<i64> = []
+                for value in boundary_rows {
+                    let seen = false
+                    for other in uniq.clone() { if other == value { seen = true } }
+                    if !seen { uniq.push(value) }
+                }
+                uniq
+            }
+        }
+        for row in boundary_rows {
+            let gate = gen_int(mut rng, 5, cols - 6).to_i64()
+            let run_kind = gen_fence_kind(mut rng, layout.archetype, country)
+            let run_end = 3 + gen_int(mut rng, 7, 15).to_i64()
+            let kind = run_kind
+            let end = run_end
+            let col: i64 = 3
+            while col < cols.to_i64() - 3 {
+                if col >= end {
+                    kind = gen_fence_kind(mut rng, layout.archetype, country)
+                    end = col + gen_int(mut rng, 7, 15).to_i64()
+                }
+                if gen_abs_i(col - gate) > 1 {
+                    gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                        seed, top, bottom, cols, rows, cell_f, col, row, kind)
+                }
+                col += 1
+            }
+        }
+        if layout.archetype == 2 {
+            for field in layout.fields {
+                if random(mut rng) > 0.62 { continue }
+                let kind = gen_fence_kind(mut rng, layout.archetype, country)
+                for col in [field.col - 1, field.col + field.cols] {
+                    let gate_low = (field.row + 1).to_u64()
+                    let gate_high = std.num.max((field.row + 1), (field.row + field.rows - 2)).to_u64()
+                    let gate_row = gen_int(mut rng, gate_low, gate_high).to_i64()
+                    for row in field.row..(field.row + field.rows) {
+                        if gen_abs_i(row - gate_row) <= 1 { continue }
+                        gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                            seed, top, bottom, cols, rows, cell_f, col, row, kind)
+                    }
+                }
+            }
+        }
+        if layout.archetype == 0 {
+            for field in layout.fields {
+                for row in field.row..(field.row + field.rows) {
+                    let phase = gen_mod_i(row - field.row, 7)
+                    if phase == 3 || phase == 4 { continue }
+                    gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                        seed, top, bottom, cols, rows, cell_f, field.col - 1, row, 1)
+                    gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                        seed, top, bottom, cols, rows, cell_f, field.col + field.cols, row, 1)
+                }
+            }
+        }
+    }
+    let element_counts = Vec.filled<u64>(3, 0)
+    let element_weights = gen_band_weights(seed, 0x454c454d)
+    let base_groves: f64 = if layout.archetype == 3 {
+        if country == "netherlands" { 16.0 } else if country == "italy" { 20.0 }
+        else if gen_is_north_africa(country) { 13.0 } else { 26.0 }
+    } else if layout.archetype == 4 { 4.0 } else if gen_is_north_africa(country) { 2.0 } else { 3.0 }
+    let groves = gen_round(base_groves * gen_variation_factor(country, 0) * area_scale).to_u64()
+    for _grove in 0..groves {
+        let species = gen_pick_tree(mut rng, country, layout.archetype)
+        let shape = gen_grove_shape(gen_int(mut rng, 0, 4))
+        let rotation = gen_int(mut rng, 0, 3)
+        let rotated: Vec<GenSpot> = []
+        for spot in shape {
+            let dc = spot.col
+            let dr = spot.row
+            if rotation == 0 { rotated.push(GenSpot { col: dc, row: dr }) }
+            else if rotation == 1 { rotated.push(GenSpot { col: -dr, row: dc }) }
+            else if rotation == 2 { rotated.push(GenSpot { col: -dc, row: -dr }) }
+            else { rotated.push(GenSpot { col: dr, row: -dc }) }
+        }
+        let min_col = rotated[0].col
+        let max_col = rotated[0].col
+        let min_row = rotated[0].row
+        let max_row = rotated[0].row
+        for spot in rotated.clone() {
+            min_col = std.num.min(min_col, spot.col)
+            max_col = std.num.max(max_col, spot.col)
+            min_row = std.num.min(min_row, spot.row)
+            max_row = std.num.max(max_row, spot.row)
+        }
+        let max_col_arg = std.num.max(3, cols.to_i64() - 4 - (max_col - min_col)).to_u64()
+        let col = gen_int(mut rng, 3, max_col_arg).to_i64()
+        let max_row_i = std.num.max((top + 1).to_i64(), bottom.to_i64() - 3 - (max_row - min_row))
+        let row = gen_balanced_row(mut rng, top + 1, max_row_i.to_u64(),
+            mut element_counts, element_weights).to_i64()
+        for spot in rotated {
+            let target_col = col + spot.col - min_col
+            let target_row = row + spot.row - min_row
+            if target_row < 0 || target_col < 0 || target_row >= rows.to_i64() || target_col >= cols.to_i64() { continue }
+            let index = target_row.to_u64() * cols + target_col.to_u64()
+            if kinds[index] == 16 || kinds[index] == 17 { continue }
+            gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                seed, top, bottom, cols, rows, cell_f, target_col, target_row, species)
+        }
+    }
+    let base_under: f64 = if layout.archetype == 3 {
+        if country == "netherlands" { 28.0 } else if gen_is_north_africa(country) { 16.0 } else { 42.0 }
+    } else if layout.archetype == 4 { 9.0 } else if gen_is_north_africa(country) { 10.0 } else { 20.0 }
+    let undergrowth_patches = gen_round(base_under * gen_variation_factor(country, 1) * area_scale).to_u64()
+    for _patch in 0..undergrowth_patches {
+        let shape = gen_undergrowth_shape(gen_int(mut rng, 0, 2))
+        let col = gen_int(mut rng, 3, cols - 6).to_i64()
+        let row = gen_balanced_row(mut rng, top + 1, bottom - 2, mut element_counts,
+            element_weights).to_i64()
+        let shrub_chance: f64 = if layout.archetype == 3 { 0.68 } else { 0.48 }
+        let kind: u64 = if random(mut rng) < shrub_chance { 20 } else { 21 }
+        for offset in shape {
+            let target_col = col + offset.col
+            let target_row = row + offset.row
+            if target_row < 0 || target_col < 0 || target_row >= rows.to_i64() || target_col >= cols.to_i64() { continue }
+            let index = target_row.to_u64() * cols + target_col.to_u64()
+            if kinds[index] == 16 || kinds[index] == 17 { continue }
+            gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                seed, top, bottom, cols, rows, cell_f, target_col, target_row, kind)
+        }
+    }
+    let flower_base: f64 = if layout.archetype == 3 { 12.0 } else { 24.0 }
+    let flower_patches = gen_round(flower_base * density_scale * gen_variation_factor(country, 3)).to_u64()
+    for _patch in 0..flower_patches {
+        let col = gen_int(mut rng, 3, cols - 4).to_i64()
+        let row = gen_balanced_row(mut rng, top + 1, bottom - 1, mut element_counts,
+            element_weights).to_i64()
+        let index = row.to_u64() * cols + col.to_u64()
+        if kinds[index] == 16 || kinds[index] == 17 { continue }
+        gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+            seed, top, bottom, cols, rows, cell_f, col, row, 22)
+    }
+    let base_rocks: f64 = if gen_is_north_africa(country) { 12.0 } else if country == "italy" { 10.0 }
+        else if country == "netherlands" { 1.0 } else { 4.0 }
+    let rock_count = gen_round(base_rocks * gen_variation_factor(country, 2) * density_scale).to_u64()
+    for item in 0..rock_count + 5 {
+        let col = gen_int(mut rng, 3, cols - 4).to_i64()
+        let row = gen_balanced_row(mut rng, top + 1, bottom - 1, mut element_counts,
+            element_weights).to_i64()
+        let kind: u64 = if item < rock_count { 2 } else { 4 }
+        gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+            seed, top, bottom, cols, rows, cell_f, col, row, kind)
+    }
+    // Back lots, fence boundaries and defensive cover lines.
+    let lot_cells = Vec.filled<bool>(cols * rows, false)
+    for lot in layout.lots {
+        for r in 0..lot.rows {
+            for c in 0..lot.cols {
+                let row = lot.row + r
+                let col = lot.col + c
+                let index = row.to_u64() * cols + col.to_u64()
+                lot_cells[index] = true
+                kinds[index] = 18
+                let edge = col == lot.col || col == lot.col + lot.cols - 1 || row == lot.row || row == lot.row + lot.rows - 1
+                let gate = row == lot.row + lot.rows / 2 || col == lot.col + lot.cols / 2
+                if edge && !gate {
+                    let stone = lot.use == 2 || gen_lot_fence_stone(country)
+                    kinds[index] = if stone { 8 } else { 23 }
+                    blocked[index] = 1
+                }
+            }
+        }
+    }
+    let defensive = add_defensive_positions(seed, cols, rows, cell, mut kinds, mut blocked,
+        reserved.view_of(), lot_cells.view_of(), buildings.view_of(), zones)
+    let mut_layout2 = layout.clone()
+    mut_layout2.defensive = defensive.clone()
+    let layout = mut_layout2
+    if layout.archetype == 3 {
+        let corridor_end = std.num.min((bottom - 1).to_f64(), (rows.to_f64() * cell_f - 160.0) / cell_f - 1.0)
+        let row: u64 = top + 1
+        while row.to_f64() < corridor_end {
+            for col in 4..(cols - 4) {
+                let index = row * cols + col
+                if lot_cells[index] || kinds[index] != 0 { continue }
+                let point = Point { x: (col.to_f64() + 0.5) * cell_f, y: (row.to_f64() + 0.5) * cell_f }
+                let nearest: f64 = 1e20
+                for road in layout.roads {
+                    let d = distance_to_road(road, point)
+                    if d < nearest { nearest = d }
+                }
+                let seed_sum = (col + row * 3 + seed.to_u64()) % 5
+                if nearest > cell_f * 2.0 && nearest < cell_f * 4.0 && seed_sum < 2 {
+                    let tree: u64 = if country != "" { gen_forest_tree(country) }
+                        else if gen_is_north_africa(country) { if row % 2 == 1 { 24 } else { 14 } }
+                        else if country == "germany" { 14 } else { 12 }
+                    gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                        seed, top, bottom, cols, rows, cell_f, col.to_i64(), row.to_i64(), tree)
+                }
+            }
+            row += 1
+        }
+    }
+    if country != "" && gen_terrace_edges(country) {
+        for field in layout.fields {
+            for col in field.col..(field.col + field.cols) {
+                if gen_mod_i(col - field.col, 9) < 2 { continue }
+                let row = field.row + field.rows
+                if row < 0 || col < 0 || row >= rows.to_i64() || col >= cols.to_i64() { continue }
+                let index = row.to_u64() * cols + col.to_u64()
+                if lot_cells[index] { continue }
+                gen_stamp(mut kinds, mut blocked, reserved.view_of(), building_buffer.view_of(), zones.hasRiver, zones.river,
+                    seed, top, bottom, cols, rows, cell_f, col, row, if country == "netherlands" { 21 } else { 8 })
+            }
+        }
+    }
+    if gen_setting_for_seed(seed, country) == 1 {
+        let orchard_kind = gen_orchard_kind(country)
+        let has_orchard = false
+        for index in 0..kinds.len() { if kinds[index] == orchard_kind { has_orchard = true } }
+        if !has_orchard {
+            for index in 0..kinds.len() {
+                if kinds[index] == 17 && reserved[index] == 0 && blocked[index] == 0 {
+                    kinds[index] = orchard_kind
+                    break
+                }
+            }
+        }
+    }
+    mark_zones(mut kinds, blocked, zones, seed, cols, rows, cell_f, with_buildings)
+    let elevation = generate_elevation(seed, cols, rows, cell, country, zones,
+        layout, buildings.view_of(), lots.view_of(), layout.defensive.view_of())
+    let weather = gen_weather(seed, country, actual_season)
+    let building_list: Vec<Building> = []
+    for i in 0..buildings.len() {
+        building_list.push(gen_make_building(buildings[i].clone(), i + 1, country))
+    }
+    Grid {
+        cols, rows, cell, kinds, blocked, elevation,
+        buildings: building_list,
+        roads: layout.roads.clone(),
+        mud: zones.mud.clone(),
+        rainIntensity: gen_weather_rain(weather),
+        movementMult: gen_weather_movement(weather),
+        visibilityMult: gen_weather_visibility(weather)
+    }
+}
+
+priv fn generate_battlefield(seed: u32, country: str, size: str, season: str) -> Battlefield {
+    Battlefield { seed, grid: generate_terrain_grid(seed, true, country, size, season) }
+}
+
+@overflow(wrap)
+priv fn map_terrain_seed(base_seed: u32, map_number: u64) -> u32 {
+    if map_number <= 1 { base_seed }
+    else { map_number.to_u32() * 0x9e3779b1u32 + base_seed }
+}
+
+// END
