@@ -6,6 +6,12 @@
 #include <windows.h>
 #include <psapi.h>
 
+bool scene_open(SDL_Renderer *);
+bool scene_draw(SDL_Renderer *, float, float, float, float);
+void scene_close(void);
+static bool gpu_ready;
+static bool gpu_drawn;
+
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static SDL_Texture *title;
@@ -50,7 +56,7 @@ static bool make_title(void) {
     SDL_DestroySurface(text);
     SDL_DestroyTexture(help);
     SDL_Surface *hint = TTF_RenderText_Blended(hud_font,
-        "Click select   Shift add   Right-click move   R recruit   C call   P plan   Space pause   F speed   N restart   F5 save   F9 load",0,
+        "V view   Click select   Shift add   Right-click move   R recruit   C call   P plan   Space pause   F speed   N restart   F5 save   F9 load",0,
         (SDL_Color){195,211,186,255});
     if (!hint) return false;
     help = SDL_CreateTextureFromSurface(renderer,hint);
@@ -63,9 +69,18 @@ int ll_open(void) {
     smoke = GetEnvironmentVariableA("LASTLINE_SMOKE", NULL, 0) != 0;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) || !TTF_Init() || !MIX_Init())
         return report("initialize");
-    if (!SDL_CreateWindowAndRenderer("Last Line", 960, 800,
-            SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer))
-        return report("window");
+    window = SDL_CreateWindow("Last Line", 960, 800, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!window) return report("window");
+    SDL_SetHint(SDL_HINT_GPU_DRIVER, "direct3d12");
+    renderer = SDL_CreateGPURenderer(NULL, window);
+    if (renderer) {
+        gpu_ready = scene_open(renderer);
+        if (!gpu_ready) report("3D pipeline");
+    } else {
+        report("GPU renderer");
+        renderer = SDL_CreateRenderer(window, NULL);
+    }
+    if (!renderer) return report("renderer");
     SDL_SetRenderVSync(renderer, 1);
     SDL_SetRenderLogicalPresentation(renderer,960,800,SDL_LOGICAL_PRESENTATION_LETTERBOX);
     if (!make_title()) return report("font");
@@ -166,13 +181,22 @@ int ll_frame(void) {
         if (frame == 17) { action=1002; }
         if (frame == 18) {
             printf("HUD %s\n",hud_text);
-            return strstr(hud_text, "14 pts") && strstr(hud_text, "Loaded") ? 0 : -1;
+            if (!strstr(hud_text, "14 pts") || !strstr(hud_text, "Loaded") || !gpu_drawn) return -1;
+            action=118;
+        }
+        if (frame == 19) {
+            if (gpu_drawn) return -1;
+            action=118;
+        }
+        if (frame == 20) {
+            return gpu_drawn ? 0 : -1;
         }
     }
     if (smoke && SDL_GetTicks()-start >= 1100) {
         printf("renderer=%s clicks=%d\n",SDL_GetRendererName(renderer),clicks);
         return clicks == 2 ? 0 : -1;
     }
+    gpu_drawn = false;
     SDL_SetRenderDrawColor(renderer,31,43,39,255);
     SDL_RenderClear(renderer);
     if (smoke) {
@@ -194,6 +218,7 @@ void ll_face(float x, float y, float ax, float ay, float bx, float by, float lig
 
 void ll_present(void) {
     if (field_test && frame == 8) {
+        printf("3D scene=%d\n", (int)gpu_drawn);
         SDL_Surface *capture = SDL_RenderReadPixels(renderer,NULL);
         if (!capture || !SDL_SavePNG(capture,"deployment.png")) report("capture");
         SDL_DestroySurface(capture);
@@ -209,6 +234,7 @@ void ll_close(void) {
     SDL_DestroyTexture(help);
     SDL_DestroyTexture(hud);
     if (hud_font) TTF_CloseFont(hud_font);
+    scene_close();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     TTF_Quit();
@@ -227,6 +253,14 @@ Uint64 ll_peak_bytes(void) {
     PROCESS_MEMORY_COUNTERS counters;
     return K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters)
         ? counters.PeakWorkingSetSize : 0;
+}
+
+bool ll_gpu_ready(void) { return gpu_ready; }
+
+bool ll_scene(float tilt) {
+    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt);
+    if (!gpu_drawn) report("3D scene");
+    return gpu_drawn;
 }
 
 void ll_view(float x, float y, float scale) {

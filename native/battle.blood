@@ -931,6 +931,7 @@ priv fn simulate_first(mut sector: Sector, benchmark: bool, waves: u64) -> u8 ne
     if deploy(mut sector, mut d, Point { x: 340.0, y: 610.0 }).is_none() { return 1 }
     if !begin(mut b, mut d, sector) { return 1 }
     let timing = Timings {}
+    let scene = Scene {}
     let start = Desktop.ms()
     if benchmark && Desktop.open() == 0 {
         Desktop.close()
@@ -1101,7 +1102,7 @@ priv fn simulate_first(mut sector: Sector, benchmark: bool, waves: u64) -> u8 ne
             timing.tick_ms.push(end - before)
             if ticks % 5 == 0 || !b.active {
                 if Desktop.frame() != 1 { return 1 }
-                draw(sector, b, d, no_selection.view_of(), false, false, false, "")
+                draw(mut scene, sector, b, d, no_selection.view_of(), false, false, false, "")
                 Desktop.present()
                 let done = Desktop.ms()
                 if timing.first_frame_ms == 0.0 { timing.first_frame_ms = done - start }

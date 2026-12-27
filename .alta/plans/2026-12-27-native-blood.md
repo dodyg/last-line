@@ -18,7 +18,7 @@ The full port includes all modes, controls, content and accessibility settings. 
 ## 1. Prove the native target
 
 - [x] Verify the installed Windows compiler in PowerShell. Blood 0.0.25 (#02fef4fd) passed the generated package test. The default build produced an x64 executable (PE 8664) that ran successfully on this ARM64 desktop. Use PowerShell for all builds and tests and the matching skill at `%LOCALAPPDATA%\Programs\Blood\share\blood\skill\SKILL.md`.
-- [x] Installed the Visual Studio ARM64 C++ component. Both development and release builds ran on the desktop. The PE machine code was AA64. Blood 0.0.25 links directly from PowerShell. SDL 3.4.22, SDL_ttf 3.2.2 and SDL_mixer 3.2.6 are pinned by digest. The SDL renderer uses built-in Direct3D 11 shaders.
+- [x] Installed the Visual Studio ARM64 C++ component. Both development and release builds ran on the desktop. The PE machine code was AA64. Blood 0.0.25 links directly from PowerShell. SDL 3.4.22, SDL_ttf 3.2.2 and SDL_mixer 3.2.6 are pinned by digest. The initial SDL renderer used built-in Direct3D 11 shaders.
 - [x] Run `./native/smoke.ps1 -Release` for the native probe. It checks ARM64 binaries, renders shaded isometric faces and text, requests a resize, injects two clicks, starts WAV and Ogg playback and verifies the file round trip. Manual checks for monitor DPI transitions and audible mix quality remain with desktop QA. The projected faces are a probe. Depth-tested battlefield rendering remains in milestone 4.
 
 **Gate** — Windows ARM64 is an experimental cross target. If it fails, test Windows x64 under emulation on this machine, report the failing step and measured performance, and get approval before changing the shipping architecture. A successful compile alone cannot close this milestone.
@@ -63,6 +63,7 @@ The full port includes all modes, controls, content and accessibility settings. 
 
 - [ ] Replace fixture terrain with seeded generation, elevation, roads, water, bridges, navigation, regional structures, vegetation, animals and destructible cover. Compare map inventories, spawn points, reachability, line of sight and post-destruction paths across regions and sizes.
 - [ ] Port all roles, weapons, vehicles, AI, morale, suppression, casualties, formations, queued orders, building, mines, resupply, support, environment, weather, time of day, wave styles and scoring. Translate the corresponding tests as each subsystem lands. Verify interactions with multi-wave replays and the balance seed suite.
+- [x] Start the 3D battlefield with a Blood terrain mesh, road strips, static structures, trees, an SDL GPU depth pass and DXIL shaders. Project tactical markers onto elevation, test inverse picking and keep the overhead view on V.
 - [ ] Complete procedural 3D presentation using `src/render/BattleRenderer3D.ts` and `ASSETS.md` as references. Recreate architecture, animation, shadows, damage, particles, camera tools and tactical overlays. Preserve the source artwork and credits. Verify regional scenes, selection under occlusion and the largest battlefield under load.
 
 **Gate** — Play a full generated sector through the final wave and north exit, including a planned squad action, building destruction and a casualty. Reproduce the same results headlessly.

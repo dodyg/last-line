@@ -1,6 +1,6 @@
 namespace lastline
 
-priv fn field(grid: Grid) needs { Desktop } {
+priv fn overhead(grid: Grid) needs { Desktop } {
     for i in 0..grid.kinds.len() {
         let kind = grid.kinds[i]
         let p = center(i, grid)
@@ -31,26 +31,31 @@ priv fn field(grid: Grid) needs { Desktop } {
         }
     }
     for building in grid.buildings { draw_building(building) }
+}
+
+priv fn markings(grid: Grid, raised: bool) needs { Desktop } {
     for i in 0..grid.cols {
-        Desktop.rect(i.to_f32() * 24.0, height(grid).to_f32() - 160.0, 13.0, 2.0, 0xffdd8a)
-        Desktop.rect(i.to_f32() * 24.0, height(grid).to_f32() - 56.0, 13.0, 2.0, 0xff9574)
+        let x = i.to_f64() * 24.0 + 6.5
+        Desktop.rect(i.to_f32() * 24.0, projected(grid, Point { x, y: height(grid) - 160.0 }, raised).y.to_f32(), 13.0, 2.0, 0xffdd8a)
+        Desktop.rect(i.to_f32() * 24.0, projected(grid, Point { x, y: height(grid) - 56.0 }, raised).y.to_f32(), 13.0, 2.0, 0xff9574)
     }
 }
 
-priv fn draw_soldier(unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
+priv fn draw_soldier(grid: Grid, raised: bool, unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
     if unit.health <= 0.0 { return }
     let x = unit.pos.x.to_f32()
-    let y = unit.pos.y.to_f32()
+    let y = projected(grid, unit.pos, raised).y.to_f32()
     if unit.firing_at is .Some(target) {
+        let end_y = projected(grid, target, raised).y.to_f32()
         for step in 1..24 {
             let f = step.to_f32() / 24.0
-            Desktop.rect(x + (target.x.to_f32() - x) * f, y + (target.y.to_f32() - y) * f, 3.0, 2.0, 0xffdd87)
+            Desktop.rect(x + (target.x.to_f32() - x) * f, y + (end_y - y) * f, 3.0, 2.0, 0xffdd87)
         }
     }
     if selected {
         Desktop.rect(x - 12.0, y - 12.0, 24.0, 24.0, 0xffda72)
         for point in unit.route {
-            Desktop.rect(point.x.to_f32(), point.y.to_f32(), 4.0, 4.0, 0xffda72)
+            Desktop.rect(point.x.to_f32(), projected(grid, point, raised).y.to_f32(), 4.0, 4.0, 0xffda72)
         }
     }
     Desktop.rect(x - 8.0, y - 8.0, 18.0, 19.0, 0x272c23)
@@ -80,6 +85,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
     let saved_routes: Vec<Vec<Point>> = []
     let saved_running: Vec<bool> = []
     let camera = Camera {}
+    let scene = Scene {}
     let last = Desktop.ms()
     let last_save = last
     let last_right = -10000.0
@@ -143,6 +149,7 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             if load_snapshot(save) is .Some(snapshot) {
                 sector = snapshot.sector
                 camera = sector_camera(sector.grid)
+                scene.seed = 0
                 battle = snapshot.battle
                 d = snapshot.defense
                 saved_tick = battle.tick
@@ -190,7 +197,8 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
         let pointer = Point { x: Desktop.x(), y: Desktop.y() }
         update_camera(mut camera, now - last, key, pointer)
         let inside = pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0
-        let pos = world(camera, pointer)
+        if key == 118 { scene.enabled = !scene.enabled }
+        let pos = pick_ground(sector.grid, world(camera, pointer), scene.enabled && Desktop.gpu_ready())
         if key == 1 && inside && running {
             let clicked: Option<u64> = .None
             for unit in sector.initial.units {
@@ -254,20 +262,23 @@ priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malforme
             last_save = now
         }
         let visible_note = if now < note_until { note } else { "" }
-        draw(sector, battle, d, selected.view_of(), planning, paused, fast, visible_note)
+        draw(mut scene, sector, battle, d, selected.view_of(), planning, paused, fast, visible_note)
         Desktop.present()
     }
 }
 
-priv fn draw(sector: Sector, battle: Battle, d: Defense, selected: [u64], planning: bool, paused: bool, fast: bool, note: str) needs { Desktop } {
-    field(sector.grid)
+priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, selected: [u64], planning: bool, paused: bool, fast: bool, note: str) needs { Desktop } {
+    prepare_scene(mut scene, sector)
+    if scene.enabled { scene.enabled = Desktop.scene(tilt().to_f32()) }
+    if !scene.enabled { overhead(sector.grid) }
+    markings(sector.grid, scene.enabled)
     if battle.map_number == 1 && captured(d, sector) {
         Desktop.rect(0.0, 56.0, width(sector.grid).to_f32(), 3.0, 0x94ffce)
     }
-    for unit in sector.initial.units { draw_soldier(unit, selected_id(selected, unit.id), false) }
-    for enemy in battle.attackers { draw_soldier(enemy, false, true) }
+    for unit in sector.initial.units { draw_soldier(sector.grid, scene.enabled, unit, selected_id(selected, unit.id), false) }
+    for enemy in battle.attackers { draw_soldier(sector.grid, scene.enabled, enemy, false, true) }
     for g in battle.grenades {
-        if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, g.pos.y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
+        if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, projected(sector.grid, g.pos, scene.enabled).y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
     }
     let speed = if planning { "PLANNING" } else if paused { "PAUSED" } else if fast { "2x" } else { "1x" }
     let phase = if d.integrity == 0 { "DEFEAT" } else if captured(d, sector) {

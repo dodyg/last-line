@@ -30,6 +30,11 @@ try {
     Copy-Item first-sector.json,second-sector.json $out -Force
     $voices = '../src/assets/ww2/voices'
     Copy-Item "$voices/medic-call.wav","$voices/battlecries.ogg","$voices/SOURCES.md" $out -Force
+    $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+    $dxc = Get-ChildItem "$sdk/*/$Arch/dxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+    if (!$dxc) { throw "Windows SDK dxc.exe missing for $Arch" }
+    & $dxc.FullName -T vs_6_0 -E vertex -Fo "$out/vertex.dxil" scene.hlsl
+    & $dxc.FullName -T ps_6_0 -E fragment -Fo "$out/fragment.dxil" scene.hlsl
     $target = if ($Arch -eq 'arm64') {'aarch64'} else {'x86_64'}
     $mode = if ($Release) {'--release'} else {'--dev'}
     if ($Test) { blood test --engine vm; blood check; blood lint }
