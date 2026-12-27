@@ -46,7 +46,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Combat preview failed at check $LASTEXITCODE" }
         & $start.FileName --weather-preview (Join-Path $PSScriptRoot first-sector.json)
         if ($LASTEXITCODE -ne 0) { throw "Weather preview failed" }
-        $combat = 'units.png','wrecks.png','gunfire.png','explosion.png','smoke.png','damage.png'
+        & $start.FileName --building-preview (Join-Path $PSScriptRoot first-sector.json)
+        if ($LASTEXITCODE -ne 0) { throw "Building preview failed at check $LASTEXITCODE" }
+        $combat = 'units.png','wrecks.png','gunfire.png','explosion.png','smoke.png','damage.png',
+            'building-damaged.png','building-critical.png','building-ruin.png'
         if ((Get-FileHash -LiteralPath $combat | Sort-Object Hash -Unique).Count -ne $combat.Count) {
             throw "Combat preview frames are missing or identical"
         }

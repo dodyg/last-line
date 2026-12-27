@@ -227,7 +227,8 @@ static bool capture_frame(const char *name) {
 bool ll_capture_scene(int index) {
     static const char *names[] = {"units.png", "day.png", "dusk.png", "night.png",
         "dawn.png", "fog.png", "rain.png", "lightning.png",
-        "gunfire.png", "explosion.png", "smoke.png", "damage.png", "wrecks.png"};
+        "gunfire.png", "explosion.png", "smoke.png", "damage.png", "wrecks.png",
+        "building-damaged.png", "building-critical.png", "building-ruin.png"};
     return gpu_drawn && index >= 0 && index < (int)SDL_arraysize(names) && capture_frame(names[index]);
 }
 

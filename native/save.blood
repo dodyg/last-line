@@ -29,6 +29,13 @@ priv fn decode_snapshot(text: str) -> Option<Snapshot> {
         std.json.Bad { .. } => .None
     }
     if parsed is .Some(snapshot) && usable(snapshot) {
+        // Earlier version-one saves predate building maxHealth. Derive the
+        // baseline from current health so damage stages remain reproducible.
+        for i in 0..snapshot.sector.grid.buildings.len() {
+            if snapshot.sector.grid.buildings[i].maxHealth <= 0.0 {
+                snapshot.sector.grid.buildings[i].maxHealth = snapshot.sector.grid.buildings[i].health
+            }
+        }
         // Earlier version-one saves scheduled preparation after the last wave.
         if captured(snapshot.defense, snapshot.sector) { snapshot.defense.prep_ticks = 0 }
         return .Some(snapshot)

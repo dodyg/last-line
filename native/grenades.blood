@@ -74,6 +74,17 @@ priv fn projectiles(mut b: Battle, mut d: Defense, mut grid: Grid, mut allies: V
         if distance <= speed {
             b.grenades[i].exploded = true
             scorch(mut grid, g.goal)
+            // Structures take the blast before soldiers, matching the reference
+            // order. A collapse can move or kill occupants before the blast reaches
+            // their new position.
+            let collapsed = blast_buildings(mut grid, g.goal, 68.0, 62.0)
+            for index in collapsed {
+                let site = grid.buildings[index]
+                let centre = building_centre(grid, site)
+                b.losses += collapse_team(mut allies, mut grid, index, centre, true, b.tick, mut b.rng)
+                let collapse_value = collapse_team(mut b.attackers, mut grid, index, centre, false, b.tick, mut b.rng)
+                d.score += collapse_value
+            }
             blast_trees(mut grid, g.goal, 68.0, 62.0)
             b.losses += blast(mut allies, g.goal, mut grid, b.tick)
             let killed = blast(mut b.attackers, g.goal, mut grid, b.tick)

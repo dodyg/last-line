@@ -310,6 +310,24 @@ priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, fr
         * cover * stance_factor * foliage_target * foliage_line, 0.03, 0.95)
     let roll = random(mut rng)
     let hit = roll < chance
+    let wall = wall_between(shooter.pos, target, grid, shooter, targets[best])
+    if wall != std.u64.MAX {
+        // The wall stops the round and takes the structural damage instead of the
+        // target. Small arms only chip masonry unless the burst collapses it.
+        let wall_damage = weapon_damage(shooter, friendly) * (if hit { 1.0 } else { 0.6 }) * 0.1
+        shooter.last_hit = false
+        shooter.flash = 4
+        let collapsed = damage_building(mut grid, wall, wall_damage)
+        let killed_value: u64 = if collapsed {
+            let site = grid.buildings[wall]
+            let centre = building_centre(grid, site)
+            collapse_team(mut targets, mut grid, wall, centre, !friendly, tick, mut rng)
+        } else { 0 }
+        if shooter.burst_remaining > 0 { shooter.burst_remaining -= 1 }
+        shooter.shot_timer = weapon_interval(shooter, friendly)
+        if shooter.burst_remaining == 0 { shooter.cooldown = reload_ticks(shooter, friendly, grid, tick) }
+        return killed_value
+    }
     let tree_cell: Option<u64> = if hit && roll < chance * 0.92 { .None } else {
         tree_on_shot(grid, shooter.pos, target,
             surface(grid.elevation, shooter.pos).height + eye_height(grid, shooter),
@@ -1205,7 +1223,7 @@ priv fn wave_checkpoint(enemy: Soldier, grid: Grid, style: u64) -> Option<Point>
     let best: Option<Point> = .None
     let best_score: f64 = 1e20
     for site in grid.buildings {
-        if site.health <= 0.0 { continue }
+        if !building_standing(site) { continue }
         let x = site.pos.x + site.cols.to_f64() * grid.cell.to_f64() / 2.0
         let y = site.pos.y + (site.rows + 1).to_f64() * grid.cell.to_f64()
         if y < enemy.pos.y + 60.0 || y > limit { continue }

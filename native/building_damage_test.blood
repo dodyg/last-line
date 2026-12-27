@@ -1,0 +1,232 @@
+namespace lastline
+
+test "building damage advances stages and collapse reopens the footprint" {
+    let kinds = Vec.filled<u64>(48, 0)
+    let blocked = Vec.filled<u64>(48, 0)
+    for cell in [9u64, 10, 17, 18] {
+        kinds[cell] = 7
+        blocked[cell] = 1
+    }
+    blocked[20] = 1
+    let grid = Grid { cols: 8, rows: 6, cell: 24, kinds, blocked,
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 24.0, y: 24.0 }, cols: 2, rows: 2,
+            floors: 1, rooftopAccess: false, roofStyle: "flat", health: 200.0, maxHealth: 200.0 }] }
+    assert building_stage(grid.buildings[0]) == 0
+    assert !damage_building(mut grid, 0, 40.0)
+    assert grid.buildings[0].health == 160.0 && building_stage(grid.buildings[0]) == 1
+    assert grid.damage_revision == 1
+    assert !damage_building(mut grid, 0, 20.0)
+    assert grid.buildings[0].health == 140.0 && building_stage(grid.buildings[0]) == 2
+    assert grid.damage_revision == 2
+    assert !damage_building(mut grid, 0, 10.0)
+    assert grid.buildings[0].health == 130.0 && grid.damage_revision == 2
+    assert !damage_building(mut grid, 0, 80.0)
+    assert grid.buildings[0].health == 50.0 && building_stage(grid.buildings[0]) == 3
+    assert grid.damage_revision == 3
+    assert !damage_building(mut grid, 0, 30.0)
+    assert grid.buildings[0].health == 20.0 && building_stage(grid.buildings[0]) == 4
+    assert grid.damage_revision == 4
+    assert damage_building(mut grid, 0, 150.0)
+    assert grid.buildings[0].destroyed && grid.buildings[0].health == 0.0
+    assert building_stage(grid.buildings[0]) == 5 && grid.damage_revision == 5
+    for cell in [9u64, 10, 17, 18] { assert grid.blocked[cell] == 0 }
+    assert grid.blocked[20] == 1
+    assert snap(grid, center(9, grid), 0) is .Some(_)
+    assert !damage_building(mut grid, 0, 10.0)
+}
+
+test "blasts overlap buildings by footprint and collapse only reached structures" {
+    let blocked = Vec.filled<u64>(80, 0)
+    for cell in [22u64, 23, 32, 33] {
+        blocked[cell] = 1
+    }
+    let grid = Grid { cols: 10, rows: 8, cell: 24, kinds: Vec.filled<u64>(80, 0), blocked,
+        buildings: [
+            Building { id: 1, kind: "house", pos: Point { x: 48.0, y: 48.0 }, cols: 2, rows: 2,
+                floors: 1, rooftopAccess: false, roofStyle: "flat", health: 100.0, maxHealth: 100.0 },
+            Building { id: 2, kind: "house", pos: Point { x: 192.0, y: 144.0 }, cols: 2, rows: 2,
+                floors: 1, rooftopAccess: false, roofStyle: "pitched", health: 100.0, maxHealth: 100.0 }
+        ] }
+    let first = blast_buildings(mut grid, Point { x: 60.0, y: 70.0 }, 60.0, 20.0)
+    assert first.is_empty()
+    assert grid.buildings[0].health == 40.0 && grid.buildings[1].health == 100.0
+    let second = blast_buildings(mut grid, Point { x: 60.0, y: 70.0 }, 60.0, 20.0)
+    assert second.len() == 1 && second[0] == 0
+    assert grid.buildings[0].destroyed && grid.buildings[0].health == 0.0
+    assert grid.buildings[1].health == 100.0
+    assert grid.blocked[22] == 0 && grid.blocked[33] == 0
+}
+
+test "collapse evacuates occupants, wounds survivors and cancels approach orders" {
+    let blocked = Vec.filled<u64>(64, 0)
+    for cell in [9u64, 10, 17, 18] {
+        blocked[cell] = 1
+    }
+    let grid = Grid { cols: 8, rows: 8, cell: 24, kinds: Vec.filled<u64>(64, 0), blocked,
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 24.0, y: 24.0 }, cols: 2, rows: 2,
+            floors: 2, rooftopAccess: true, roofStyle: "flat", health: 100.0, maxHealth: 100.0 }] }
+    let team: Vec<Soldier> = [
+        Soldier { id: 1, pos: Point { x: 48.0, y: 48.0 }, health: 100.0, building_site: 1,
+            building_level: 1, building_roof: true, building_slot: 3, morale: 82.0, target_id: 9,
+            burst_remaining: 4, running: true, route: [Point { x: 120.0, y: 120.0 }],
+            firing_at: .Some(Point { x: 130.0, y: 130.0 }) },
+        Soldier { id: 2, pos: Point { x: 12.0, y: 12.0 }, health: 100.0,
+            order: .Some(Garrison { site: 0, entrance: Point { x: 12.0, y: 12.0 },
+                window: Point { x: 60.0, y: 60.0 }, climb: 30 }),
+            route: [Point { x: 36.0, y: 36.0 }] },
+        Soldier { id: 3, pos: Point { x: 180.0, y: 180.0 }, health: 100.0 }
+    ]
+    let rng: u32 = 2026
+    let expected_rng: u32 = 2026
+    let multiplier = 0.8 + 0.4 * random(mut expected_rng)
+    assert damage_building(mut grid, 0, 100.0)
+    let centre = building_centre(grid, grid.buildings[0])
+    let result = collapse_team(mut team, mut grid, 0, centre, true, 5, mut rng)
+    assert result == 0 && rng == expected_rng
+    assert team[0].health == 100.0 - 100.0 * multiplier
+    assert team[0].pinned && team[0].suppression == 30.0 && team[0].morale == 52.0
+    assert team[0].building_site == 0 && team[0].building_level == 0 && !team[0].building_roof
+    assert team[0].building_slot == 0 && team[0].order.is_none()
+    assert team[0].target_id == 0 && team[0].burst_remaining == 0 && !team[0].running
+    assert team[0].route.is_empty() && team[0].firing_at.is_none()
+    assert snap(grid, centre, 4) is .Some(at) && distance2(at, team[0].pos) == 0.0
+    assert team[1].health == 100.0 && team[1].pos.x == 12.0 && team[1].pos.y == 12.0
+    assert team[1].order.is_none() && team[1].route.is_empty() && !team[1].pinned
+    assert team[2].health == 100.0 && team[2].pos.x == 180.0 && !team[2].pinned
+}
+
+test "a wounded occupant dies once and enemy collapse deaths pay their kill value" {
+    let grid = Grid { cols: 8, rows: 8, cell: 24, kinds: Vec.filled<u64>(64, 0),
+        blocked: Vec.filled<u64>(64, 0),
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 24.0, y: 24.0 }, cols: 2, rows: 2,
+            floors: 1, rooftopAccess: false, roofStyle: "flat", health: 100.0, maxHealth: 100.0 }] }
+    let team: Vec<Soldier> = [Soldier { id: 4, role: 1, pos: Point { x: 48.0, y: 48.0 }, health: 40.0,
+        building_site: 1 }]
+    let rng: u32 = 2026
+    let expected_rng: u32 = 2026
+    let _ = random(mut expected_rng)
+    assert damage_building(mut grid, 0, 100.0)
+    let centre = building_centre(grid, grid.buildings[0])
+    assert collapse_team(mut team, mut grid, 0, centre, false, 1, mut rng) == 22
+    assert rng == expected_rng && team[0].health == 0.0 && team[0].building_site == 0
+    assert collapse_team(mut team, mut grid, 0, centre, false, 2, mut rng) == 0
+    assert rng == expected_rng
+}
+
+test "projectile blasts damage and collapse buildings before units are hit" {
+    let blocked = Vec.filled<u64>(80, 0)
+    for cell in [22u64, 23, 32, 33] { blocked[cell] = 1 }
+    let grid = Grid { cols: 10, rows: 8, cell: 24, kinds: Vec.filled<u64>(80, 0), blocked,
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 48.0, y: 48.0 }, cols: 2, rows: 2,
+            floors: 1, rooftopAccess: false, roofStyle: "flat", health: 100.0, maxHealth: 100.0 }] }
+    let b = Battle { rng: 2026, tick: 3,
+        grenades: [Grenade { pos: Point { x: 60.0, y: 60.0 }, goal: Point { x: 60.0, y: 60.0 } }] }
+    let d = Defense {}
+    let allies: Vec<Soldier> = []
+    projectiles(mut b, mut d, mut grid, mut allies)
+    assert grid.buildings[0].health == 32.0 && !grid.buildings[0].destroyed
+    assert grid.blocked[22] == 1
+    b.grenades.clear()
+    b.grenades.push(Grenade { pos: Point { x: 60.0, y: 60.0 }, goal: Point { x: 60.0, y: 60.0 } })
+    projectiles(mut b, mut d, mut grid, mut allies)
+    assert grid.buildings[0].destroyed && grid.buildings[0].health == 0.0
+    assert grid.blocked[22] == 0 && grid.blocked[33] == 0
+}
+
+test "saved simulations reproduce collapse casualties and persistent ruins" {
+    let kinds = Vec.filled<u64>(1200, 0)
+    let blocked = Vec.filled<u64>(1200, 0)
+    for cell in [82u64, 83, 122, 123] {
+        kinds[cell] = 7
+        blocked[cell] = 1
+    }
+    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds, blocked,
+        buildings: [Building { id: 7, name: "Maison", kind: "house", pos: Point { x: 48.0, y: 48.0 },
+            cols: 2, rows: 2, floors: 2, rooftopAccess: true, roofStyle: "pitched",
+            health: 300.0, maxHealth: 300.0 }] }
+    let unit = Soldier { id: 11, pos: Point { x: 72.0, y: 72.0 }, health: 100.0,
+        building_site: 1, building_level: 1 }
+    let snapshot = Snapshot { defense: Defense {}, battle: Battle { rng: 2026 },
+        sector: Sector { grid, initial: Deployment { units: [unit], points: 20, integrity: 20,
+            nextEntityId: 12, seed: 2026 }, waves: [] } }
+    let text = std.json.encode(snapshot)
+    let .Some(restored) = decode_snapshot(text) else {
+        assert false
+        return
+    }
+    assert restored.sector.grid.buildings[0].name == "Maison"
+    assert restored.sector.grid.buildings[0].maxHealth == 300.0
+    let _ = damage_building(mut snapshot.sector.grid, 0, 300.0)
+    let _ = damage_building(mut restored.sector.grid, 0, 300.0)
+    let centre = building_centre(snapshot.sector.grid, snapshot.sector.grid.buildings[0])
+    let _ = collapse_team(mut snapshot.sector.initial.units, mut snapshot.sector.grid, 0, centre,
+        true, 10, mut snapshot.battle.rng)
+    let restored_centre = building_centre(restored.sector.grid, restored.sector.grid.buildings[0])
+    let _ = collapse_team(mut restored.sector.initial.units, mut restored.sector.grid, 0,
+        restored_centre, true, 10, mut restored.battle.rng)
+    assert snapshot.sector.initial.units[0].health == restored.sector.initial.units[0].health
+    assert snapshot.sector.initial.units[0].pinned == restored.sector.initial.units[0].pinned
+    assert snapshot.battle.rng == restored.battle.rng
+    assert snapshot.sector.grid.buildings[0].destroyed && restored.sector.grid.buildings[0].destroyed
+    for cell in [82u64, 83, 122, 123] { assert restored.sector.grid.blocked[cell] == 0 }
+    let after = std.json.encode(Snapshot { defense: Defense {}, battle: Battle { rng: 1 },
+        sector: Sector { grid: snapshot.sector.grid.clone(), initial: Deployment { units: [],
+            points: 20, integrity: 20, nextEntityId: 12, seed: 2026 }, waves: [] } })
+    let .Some(persisted) = decode_snapshot(after) else {
+        assert false
+        return
+    }
+    assert persisted.sector.grid.buildings[0].destroyed &&
+        persisted.sector.grid.buildings[0].maxHealth == 300.0
+    assert persisted.sector.grid.buildings[0].name == "Maison"
+}
+
+test "shots stop at the first standing building outside occupied footprints" {
+    let grid = Grid { cols: 10, rows: 8, cell: 24, kinds: Vec.filled<u64>(80, 0),
+        blocked: Vec.filled<u64>(80, 0), buildings: [
+            Building { id: 1, kind: "house", pos: Point { x: 48.0, y: 48.0 }, cols: 2, rows: 2,
+                floors: 1, rooftopAccess: false, roofStyle: "flat", health: 100.0, maxHealth: 100.0 },
+            Building { id: 2, kind: "house", pos: Point { x: 144.0, y: 48.0 }, cols: 2, rows: 2,
+                floors: 1, rooftopAccess: false, roofStyle: "flat", health: 100.0, maxHealth: 100.0 }
+        ] }
+    let empty = Soldier { id: 1, pos: Point { x: 12.0, y: 60.0 }, health: 100.0 }
+    let target = Soldier { id: 2, pos: Point { x: 220.0, y: 60.0 }, health: 100.0 }
+    assert wall_between(empty.pos, target.pos, grid, empty, target) == 0
+    let inside_second = Soldier { id: 3, pos: Point { x: 168.0, y: 60.0 }, health: 100.0, building_site: 2 }
+    assert wall_between(empty.pos, inside_second.pos, grid, empty, inside_second) == 0
+    let inside_first = Soldier { id: 4, pos: Point { x: 60.0, y: 60.0 }, health: 100.0, building_site: 1 }
+    assert wall_between(inside_first.pos, target.pos, grid, inside_first, target) == 1
+    let _ = damage_building(mut grid, 0, 100.0)
+    assert wall_between(empty.pos, target.pos, grid, empty, target) == 1
+}
+
+test "older saved buildings derive maxHealth from current health" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds: Vec.filled<u64>(1200, 0),
+        blocked: Vec.filled<u64>(1200, 0),
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 48.0, y: 48.0 }, cols: 2, rows: 2,
+            floors: 1, rooftopAccess: false, roofStyle: "flat", health: 300.0 }] }
+    let snapshot = Snapshot { defense: Defense {}, battle: Battle { rng: 1 },
+        sector: Sector { grid, initial: Deployment { units: [], points: 20, integrity: 20,
+            nextEntityId: 2, seed: 1 }, waves: [] } }
+    let .Some(loaded) = decode_snapshot(std.json.encode(snapshot)) else {
+        assert false
+        return
+    }
+    assert loaded.sector.grid.buildings[0].maxHealth == 300.0
+    assert !loaded.sector.grid.buildings[0].destroyed
+}
+
+test "destroyed buildings add rubble to the terrain mesh instead of standing geometry" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [7], blocked: [1],
+        elevation: Elevation { cols: 2, rows: 2, cell: 24, heights: [0.0, 0.0, 0.0, 0.0] },
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 0.0, y: 0.0 }, cols: 1, rows: 1,
+            floors: 1, rooftopAccess: false, roofStyle: "pitched", health: 100.0, maxHealth: 100.0 }] }
+    let intact = terrain_mesh(grid)
+    assert !intact.is_empty()
+    assert !damage_building(mut grid, 0, 50.0)
+    let damaged = terrain_mesh(grid)
+    assert damaged.len() > intact.len()
+    assert damage_building(mut grid, 0, 200.0)
+    let ruin = terrain_mesh(grid)
+    assert !ruin.is_empty() && ruin.len() != damaged.len()
+}

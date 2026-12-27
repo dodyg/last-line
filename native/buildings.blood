@@ -11,9 +11,200 @@ priv struct Building {
     rooftopAccess: bool
     roofStyle: str
     health: f64
+    maxHealth: f64 = 0.0
+    destroyed: bool = false
+    name: str = ""
+}
+
+priv fn building_max_health(site: Building) -> f64 {
+    if site.maxHealth > 0.0 { site.maxHealth } else { site.health }
+}
+
+// Appearance stages use HP only, so saves reproduce the same damage geometry.
+priv fn building_stage(site: Building) -> u64 {
+    if site.destroyed || site.health <= 0.0 { return 5 }
+    let max = building_max_health(site)
+    let ratio = if max > 0.0 { site.health / max } else { 1.0 }
+    if ratio <= 0.15 { 4 } else if ratio <= 0.4 { 3 } else if ratio <= 0.7 { 2 }
+        else if ratio < 1.0 { 1 } else { 0 }
+}
+
+priv fn building_standing(site: Building) -> bool {
+    !site.destroyed && site.health > 0.0
+}
+
+priv fn building_centre(grid: Grid, site: Building) -> Point {
+    let cell = grid.cell.to_f64()
+    Point { x: site.pos.x + site.cols.to_f64() * cell * 0.5,
+        y: site.pos.y + site.rows.to_f64() * cell * 0.5 }
+}
+
+priv fn building_occupied_by(unit: Soldier, site: u64) -> bool {
+    unit.building_site == site + 1
+}
+
+priv fn building_order_for(unit: Soldier, site: u64) -> bool {
+    if unit.order is .Some(order) { order.site == site } else { false }
+}
+
+priv fn wall_between(from: Point, to: Point, grid: Grid, shooter: Soldier, target: Soldier) -> u64 {
+    let found = std.u64.MAX
+    let best: f64 = 1e20
+    let cell = grid.cell.to_f64()
+    for i in 0..grid.buildings.len() {
+        let site = grid.buildings[i]
+        if !building_standing(site) { continue }
+        // A shooter or target inside a footprint does not shoot its own wall.
+        if building_occupied_by(shooter, i) || building_occupied_by(target, i) { continue }
+        let w = site.cols.to_f64() * cell
+        let h = site.rows.to_f64() * cell
+        if box_entry(from, to, site.pos.x, site.pos.y, w, h) is .Some(entry) {
+            if entry < best {
+                best = entry
+                found = i
+            }
+        }
+    }
+    found
+}
+
+priv fn reopen_building_footprint(mut grid: Grid, site: Building) {
+    let cell = grid.cell.to_f64()
+    if cell <= 0.0 || grid.blocked.len() != grid.cols * grid.rows { return }
+    let col0 = std.f64.floor(site.pos.x / cell).to_i64()
+    let row0 = std.f64.floor(site.pos.y / cell).to_i64()
+    for r in 0..site.rows {
+        let row = row0 + r.to_i64()
+        if row < 0 || row >= grid.rows.to_i64() { continue }
+        for c in 0..site.cols {
+            let col = col0 + c.to_i64()
+            if col < 0 || col >= grid.cols.to_i64() { continue }
+            grid.blocked[row.to_u64() * grid.cols + col.to_u64()] = 0
+        }
+    }
+}
+
+// A structure that reaches zero health collapses and leaves walkable ground
+// behind. Callers apply the collapse damage to soldiers in the footprint.
+priv fn damage_building(mut grid: Grid, index: u64, amount: f64) -> bool {
+    if index >= grid.buildings.len() || amount <= 0.0 { return false }
+    let old = grid.buildings[index].clone()
+    if !building_standing(old) { return false }
+    let before = building_stage(old)
+    let site = old.clone()
+    site.health = std.num.max(0.0, old.health - amount)
+    if site.health <= 0.0 {
+        site.health = 0.0
+        site.destroyed = true
+    }
+    grid.buildings[index] = site.clone()
+    if site.destroyed { reopen_building_footprint(mut grid, site) }
+    let stage = building_stage(site)
+    let collapsed = site.destroyed
+    if stage != before { grid.damage_revision += 1 }
+    collapsed
+}
+
+priv fn blast_buildings(mut grid: Grid, pos: Point, damage: f64, radius: f64) -> Vec<u64> {
+    let collapsed: Vec<u64> = []
+    if damage <= 0.0 || radius < 0.0 { return collapsed }
+    let cell = grid.cell.to_f64()
+    for i in 0..grid.buildings.len() {
+        let site = grid.buildings[i].clone()
+        if !building_standing(site) { continue }
+        let w = site.cols.to_f64() * cell
+        let h = site.rows.to_f64() * cell
+        let nearest_x = std.num.clamp(pos.x, site.pos.x, site.pos.x + w)
+        let nearest_y = std.num.clamp(pos.y, site.pos.y, site.pos.y + h)
+        if distance2(pos, Point { x: nearest_x, y: nearest_y }) > radius * radius { continue }
+        if damage_building(mut grid, i, damage) { collapsed.push(i) }
+    }
+    collapsed
+}
+
+priv fn collapse_soldier(mut unit: Soldier, grid: Grid, site_index: u64, centre: Point,
+    friendly: bool, mut rng: u32) -> bool {
+    let occupied = building_occupied_by(unit, site_index)
+    let entering = building_order_for(unit, site_index)
+    if !occupied && !entering { return false }
+    unit.order = .None
+    unit.route.clear()
+    unit.target_id = 0
+    unit.burst_remaining = 0
+    unit.shot_timer = 0
+    unit.running = false
+    unit.run_pace = false
+    unit.firing_at = .None
+    if occupied {
+        unit.building_site = 0
+        unit.building_level = 0
+        unit.building_roof = false
+        unit.building_slot = 0
+    }
+    // Soldiers still approaching lose only their entry order; they are outside
+    // the fall zone and take no collapse damage.
+    if !occupied || unit.health <= 0.0 { return false }
+    let safe = if snap(grid, centre, 4) is .Some(point) { point } else { centre }
+    unit.pos = safe
+    let max_health = if friendly { 100.0 } else { enemy_health(unit.role) }
+    unit.health -= max_health * (0.8 + 0.4 * random(mut rng))
+    if unit.health <= 0.0 {
+        unit.health = 0.0
+        true
+    } else {
+        unit.suppression = 30.0
+        unit.pinned = true
+        unit.morale = std.num.max(0.0, unit.morale - 30.0)
+        false
+    }
+}
+
+// Returns friendly deaths or the score value of enemy deaths. RNG draws follow
+// building order and only happen for living occupants inside the footprint.
+priv fn collapse_team(mut team: Vec<Soldier>, mut grid: Grid, site_index: u64, centre: Point,
+    friendly: bool, tick: u64, mut rng: u32) -> u64 {
+    let result: u64 = 0
+    let dead_at: Vec<Point> = []
+    for i in 0..team.len() {
+        if collapse_soldier(mut team[i], grid, site_index, centre, friendly, mut rng) {
+            record_wreck(mut grid, team[i], tick)
+            dead_at.push(team[i].pos)
+            result += if friendly { 1 } else { kill_value(team[i].role) }
+        }
+    }
+    for at in dead_at {
+        for i in 0..team.len() {
+            if team[i].health > 0.0 && distance2(at, team[i].pos) <= 128.0 * 128.0 {
+                team[i].morale = std.num.max(0.0, team[i].morale - 10.0)
+            }
+        }
+    }
+    result
+}
+
+priv fn draw_rubble(site: Building) needs { Desktop } {
+    let x = site.pos.x.to_f32()
+    let y = site.pos.y.to_f32()
+    let w = site.cols.to_f32() * 24.0
+    let h = site.rows.to_f32() * 24.0
+    Desktop.rect(x + 4.0, y + 5.0, w, h, 0x474137)
+    Desktop.rect(x + 8.0, y + 9.0, w - 16.0, h - 16.0, 0x63594b)
+    for i in 0..10 {
+        let fx = (((site.id * 17 + i * 29 + 3) % 19).to_f32()) / 19.0
+        let fy = (((site.id * 23 + i * 31 + 5) % 17).to_f32()) / 17.0
+        let cw = 5.0 + ((site.id + i * 3) % 4).to_f32() * 2.0
+        let ch = 4.0 + ((site.id + i * 5) % 4).to_f32() * 1.5
+        let color: u32 = if i % 2 == 0 { 0x958770 } else if i % 3 == 0 { 0x5e5447 } else { 0x403b33 }
+        Desktop.rect(x + 5.0 + fx * (w - 15.0), y + 5.0 + fy * (h - 14.0), cw, ch, color)
+    }
+    Desktop.rect(x + w * 0.24, y + h * 0.42, w * 0.42, 3.0, 0x312821)
 }
 
 priv fn draw_building(site: Building) needs { Desktop } {
+    if !building_standing(site) {
+        draw_rubble(site)
+        return
+    }
     let x = site.pos.x.to_f32()
     let y = site.pos.y.to_f32()
     let w = site.cols.to_f32() * 24.0
@@ -65,8 +256,73 @@ priv fn draw_building(site: Building) needs { Desktop } {
         Desktop.rect(x + 16.0, top + 17.0, 4.0, 20.0, 0xf2d094)
         Desktop.rect(x + 11.0, top + 23.0, 14.0, 4.0, 0xf2d094)
     }
+    let stage = building_stage(site)
+    if stage >= 1 {
+        let damage: u32 = if stage >= 3 { 0x302d27 } else { 0x4c463c }
+        let patch = std.num.max(10.0, w * 0.18)
+        Desktop.rect(x + w * 0.22, top + h * 0.24, patch + stage.to_f32() * 2.0, h * 0.2, damage)
+        Desktop.rect(x + w * 0.56, top + h * 0.55, patch * 0.8, h * 0.2, damage)
+        if stage >= 3 {
+            Desktop.rect(x + w * 0.38, top + h * 0.34, w * 0.26, h * 0.32, 0x292722)
+        }
+        for i in 0..stage {
+            let fx = (((site.id * 13 + i * 17 + 5) % 11).to_f32()) / 11.0
+            Desktop.rect(x + 4.0 + fx * (w - 8.0), y + h - 4.0, 6.0 + i.to_f32() * 2.0, 5.0, 0x9a8b73)
+        }
+    }
 }
 
+
+
+priv fn preview_building_index(grid: Grid) -> u64 {
+    let best: u64 = 0
+    let best_distance: f64 = 1e20
+    for i in 0..grid.buildings.len() {
+        let site = grid.buildings[i]
+        if !building_standing(site) || site.kind == "castle" || site.kind == "church" { continue }
+        let d = distance2(building_centre(grid, site), Point { x: width(grid) * 0.5, y: height(grid) * 0.5 })
+        if d < best_distance {
+            best = i
+            best_distance = d
+        }
+    }
+    best
+}
+
+// Fixed visual fixture for building damage and collapse, isolated from saves.
+priv fn building_preview(mut sector: Sector) -> u8 needs { Desktop } {
+    prepare(mut sector)
+    if Desktop.frame() != 1 || sector.grid.buildings.is_empty() { return 1 }
+    let index = preview_building_index(sector.grid)
+    let site = sector.grid.buildings[index]
+    let centre = building_centre(sector.grid, site)
+    let zoom: f32 = 4.0
+    let view_w = 960.0 / zoom.to_f64()
+    let view_h = 720.0 / zoom.to_f64()
+    let vx = std.num.clamp(centre.x - view_w * 0.5, 0.0, std.num.max(0.0, width(sector.grid) - view_w))
+    let vy = std.num.clamp(centre.y - view_h * 0.5, 0.0, std.num.max(0.0, height(sector.grid) - view_h))
+    Desktop.view(vx.to_f32(), vy.to_f32(), zoom)
+    let scene = Scene {}
+    let b = Battle { rng: sector.initial.seed, tick: 10 }
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    let empty: Vec<u64> = []
+    let max = building_max_health(site)
+    let _first = damage_building(mut sector.grid, index, max * 0.3)
+    draw(mut scene, sector, b, d, zoom, empty.view_of(), false, true, false, "Building damage")
+    let ok = Desktop.capture_scene(13)
+    Desktop.present()
+    if !ok || Desktop.frame() != 1 { return 2 }
+    let _second = damage_building(mut sector.grid, index, max * 0.3)
+    draw(mut scene, sector, b, d, zoom, empty.view_of(), false, true, false, "Building critical")
+    let ok = Desktop.capture_scene(14)
+    Desktop.present()
+    if !ok || Desktop.frame() != 1 { return 3 }
+    let _collapse = damage_building(mut sector.grid, index, max)
+    draw(mut scene, sector, b, d, zoom, empty.view_of(), false, true, false, "Building ruin")
+    let ok = Desktop.capture_scene(15)
+    Desktop.present()
+    if ok { 0 } else { 4 }
+}
 
 
 @derive(std.Json)
@@ -160,7 +416,7 @@ priv fn seek_building(mut enemy: Soldier, grid: Grid, defenders: Vec<Soldier>, a
         if best_index == std.u64.MAX { break }
         used_sites.push(best_index)
         let site = grid.buildings[best_index]
-        if site.health <= 0.0 || distance2(site.pos, enemy.pos) > 145.0 * 145.0 { continue }
+        if !building_standing(site) || distance2(site.pos, enemy.pos) > 145.0 * 145.0 { continue }
         let roof = site.rooftopAccess && enemy.id % 2 == 0
         let level = site.floors - 1
         let target_level = if roof { site.floors } else { level }
@@ -244,7 +500,7 @@ priv fn seek_building(mut enemy: Soldier, grid: Grid, defenders: Vec<Soldier>, a
 
 priv fn update_building_order(mut enemy: Soldier, grid: Grid, tick: u64) -> bool {
     let .Some(order) = enemy.order else { return false }
-    if order.site >= grid.buildings.len() || grid.buildings[order.site].health <= 0.0 {
+    if order.site >= grid.buildings.len() || !building_standing(grid.buildings[order.site]) {
         enemy.order = .None
         enemy.route.clear()
         return false

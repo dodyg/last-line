@@ -45,7 +45,7 @@ priv fn building_on_segment(from: Point, to: Point, grid: Grid) -> Option<u64> {
     let best: f64 = 1e20
     let cell = grid.cell.to_f64()
     for site in grid.buildings {
-        if site.health <= 0.0 { continue }
+        if !building_standing(site) { continue }
         let w = site.cols.to_f64() * cell
         let h = site.rows.to_f64() * cell
         if box_entry(from, to, site.pos.x, site.pos.y, w, h) is .Some(entry) {
@@ -171,7 +171,7 @@ priv fn move_enemy_to_cover(mut enemy: Soldier, threats: Vec<Soldier>, grid: Gri
     let seen = Vec.filled<bool>(size, false)
     let cell = grid.cell.to_f64()
     for site in grid.buildings {
-        if site.health <= 0.0 { continue }
+        if !building_standing(site) { continue }
         let w = site.cols.to_f64() * cell
         let h = site.rows.to_f64() * cell
         let cx = site.pos.x + w / 2.0

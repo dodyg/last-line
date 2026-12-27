@@ -68,10 +68,11 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         provide { Desktop } {
             defer Desktop.close()
             if Desktop.open() == 0 { return 1 }
-            if args.len() == 2 && (args[0] == "--unit-preview" || args[0] == "--weather-preview" || args[0] == "--combat-preview") {
+            if args.len() == 2 && (args[0] == "--unit-preview" || args[0] == "--weather-preview" || args[0] == "--combat-preview" || args[0] == "--building-preview") {
                 let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
                 if args[0] == "--combat-preview" { return combat_preview(mut sector) }
                 if args[0] == "--weather-preview" { return weather_preview(mut sector) }
+                if args[0] == "--building-preview" { return building_preview(mut sector) }
                 return unit_preview(mut sector)
             }
             if !smoking {

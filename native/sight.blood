@@ -144,7 +144,7 @@ priv fn eye_height(grid: Grid, unit: Soldier) -> f64 {
     let stance: f64 = if unit.terrain_crawling || unit.stance == 2 { 4.0 } else if unit.stance == 1 { 8.0 } else { 12.0 }
     if unit.building_site > 0 && unit.building_site <= grid.buildings.len() {
         let site = grid.buildings[unit.building_site - 1]
-        if site.health > 0.0 {
+        if building_standing(site) {
             let cell = grid.cell.to_f64()
             let center = Point { x: site.pos.x + site.cols.to_f64() * cell / 2.0, y: site.pos.y + site.rows.to_f64() * cell / 2.0 }
             let position = if unit.building_roof { site.floors.to_f64() * 20.0 + 2.0 } else { unit.building_level.to_f64() * 20.0 }
