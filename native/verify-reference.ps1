@@ -770,3 +770,67 @@ for ($i = 0; $i -lt [Math]::Max($actual12.Length, $expected12.Count); $i++) {
     }
 }
 Write-Output "Matched $($expected12.Count) wave-twelve simulation milestones through tick $($finalRow12.tick)."
+
+
+# Thirteenth wave: Grinding Assault, a twenty-two-unit siege wave opening with
+# a sapper team and mixing infantry, specialists and support roles.
+$wave13 = @(& $exe --simulate-thirteen "$PSScriptRoot/first-sector.json")
+$approach13 = @{}
+foreach ($point in (Get-Content "$root/first-sector-wave13.approach.json" -Raw | ConvertFrom-Json)) {
+    $approach13["$($point.tick)/$($point.id)"] = $point
+}
+$seen13 = @{}
+foreach ($line in $wave13) {
+    if ($line -notmatch '^wave13 (\d+) (\d+) (friendly|enemy) ([\d.-]+) ([\d.-]+) ([\d.-]+)$') { continue }
+    $tick = [int]$Matches[1]
+    $key = "$tick/$($Matches[2])"
+    if (!$approach13.ContainsKey($key)) { continue }
+    $expectedPoint = $approach13[$key]
+    $actualX = [double]$Matches[4]
+    $actualY = [double]$Matches[5]
+    if ([Math]::Abs($actualX - [double]$expectedPoint.x) -gt 1e-9 -or
+        [Math]::Abs($actualY - [double]$expectedPoint.y) -gt 1e-9) {
+        throw "Wave-thirteen tick $tick unit $($Matches[2]) expected $($expectedPoint.x),$($expectedPoint.y) got $actualX,$actualY"
+    }
+    $seen13[$key] = $true
+}
+foreach ($key in $approach13.Keys) {
+    if (!$seen13.ContainsKey($key)) { throw "Missing wave-thirteen checkpoint $key" }
+}
+Write-Output "Verified $($approach13.Count) wave-thirteen formation records through tick 40194."
+
+$expected13 = [Collections.Generic.List[string]]::new()
+$grenades13 = 0
+$previousScore13 = 0
+$finalRow13 = $null
+foreach ($line in [IO.File]::ReadLines((Resolve-Path "$root/first-sector-wave13.jsonl"))) {
+    $row = $line | ConvertFrom-Json
+    $finalRow13 = $row
+    $shots = @($row.events | Where-Object { $_.type -eq 'shot' })
+    if ($shots.Count) {
+        $rng = [long]$row.rng -band 4294967295L
+        $expected13.Add("shot tick=$($row.tick) rng=$rng")
+        foreach ($event in $shots) {
+            $hit = if ($event.hit) { 'true' } else { 'false' }
+            $expected13.Add("fire tick=$($row.tick) $($event.shooterTeam) $($event.shooterId) $hit")
+        }
+    }
+    if ($row.score -ne $previousScore13) {
+        $expected13.Add("score tick=$($row.tick) score=$($row.score)")
+        $previousScore13 = $row.score
+    }
+    foreach ($event in $row.events) {
+        if ($event.type -eq 'grenadeThrown') {
+            $grenades13++
+            $expected13.Add("grenade tick=$($row.tick) count=$grenades13")
+        }
+    }
+}
+$expected13.Add("Native thirteen-wave tick=$($finalRow13.tick) points=$($finalRow13.points) integrity=$($finalRow13.integrity) score=$($finalRow13.score) cleared=$($finalRow13.wave)")
+$actual13 = @($wave13 | Where-Object { $_ -notmatch '^(checkpoint|approach|wave2|wave3|wave4|wave5|wave6|wave7|wave8|wave9|wave10|wave11|wave12|wave13) ' })
+for ($i = 0; $i -lt [Math]::Max($actual13.Length, $expected13.Count); $i++) {
+    if ($actual13[$i] -ne $expected13[$i]) {
+        throw "Wave-thirteen simulation event $i expected '$($expected13[$i])' got '$($actual13[$i])'"
+    }
+}
+Write-Output "Matched $($expected13.Count) wave-thirteen simulation milestones through tick $($finalRow13.tick)."
