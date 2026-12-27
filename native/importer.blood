@@ -1,0 +1,661 @@
+namespace lastline
+
+// Native file importer for the original browser game's origin. Accepts a raw
+// native snapshot, a raw reference (browser) snapshot JSON, or a bundle whose
+// members are the browser storage keys `lastline/save/v1`, `lastline/prefs/v1`,
+// `lastline/best/v1` and `lastline/deployed/v1` (string or object values).
+// Everything is validated into memory before any target file is replaced.
+
+priv struct ImportedData {
+    has_save: bool = false
+    save_json: str = ""
+    save_label: str = ""
+    has_prefs: bool = false
+    prefs: Preferences = Preferences {}
+    has_best: bool = false
+    best: BestRecord = BestRecord {}
+    has_deployed: bool = false
+    deployed: bool = false
+}
+
+priv struct ImportOutcome {
+    ok: bool = false
+    error: str = ""
+    format: u8 = 0
+    data: ImportedData = ImportedData {}
+}
+
+priv fn ts_plan_code(name: str) -> u64 {
+    if name == "infiltration" { 1 } else if name == "combined" { 2 } else if name == "diversion" { 3 }
+    else if name == "night" { 4 } else if name == "siege" { 5 } else if name == "final" { 6 } else { 0 }
+}
+
+priv fn ts_point(node: std.json.Cursor) -> Option<Point> fails { std.json.Bad } {
+    if !(node.kind()? is .Object) { return .None }
+    let .Some(x) = node.opt_f64("x")? else { return .None }
+    let .Some(y) = node.opt_f64("y")? else { return .None }
+    .Some(Point { x, y })
+}
+
+priv fn ts_role(node: std.json.Cursor, friendly: bool) -> Option<u64> fails { std.json.Bad } {
+    let .Some(name) = node.opt_str("role")? else { return .None }
+    if name == "rifleman" { return .Some(0) }
+    if friendly { return .None }
+    role_for_archetype(name)
+}
+
+priv fn ts_attribute_mult(node: std.json.Cursor, key: str) -> f64 fails { std.json.Bad } {
+    let .Some(attrs) = node.opt_field("attributes")? else { return 1.0 }
+    if !(attrs.kind()? is .Object) { return 1.0 }
+    let value = std.num.clamp(attrs.opt_f64(key)? ?? 50.0, 0.0, 100.0)
+    1.0 + (value - 50.0) * 0.004
+}
+
+priv fn ts_stance(node: std.json.Cursor) -> u64 fails { std.json.Bad } {
+    let stance = node.opt_str("stance")? ?? "standing"
+    if stance == "prone" { 2 } else if stance == "crouching" { 1 } else { 0 }
+}
+
+priv fn ts_path(node: std.json.Cursor) -> Vec<Point> fails { std.json.Bad } {
+    let route: Vec<Point> = []
+    let .Some(field) = node.opt_field("path")? else { return route }
+    if !(field.kind()? is .Array) { return route }
+    let iter = field
+    loop {
+        let .Some(elem) = iter.next_elem()? else { break }
+        if ts_point(elem)? is .Some(point) { route.push(point) }
+    }
+    route
+}
+
+priv fn ts_transport_passengers(node: std.json.Cursor) -> u64 fails { std.json.Bad } {
+    let .Some(transport) = node.opt_field("transport")? else { return 0 }
+    if !(transport.kind()? is .Object) { return 0 }
+    let .Some(passengers) = transport.opt_field("passengers")? else { return 0 }
+    if !(passengers.kind()? is .Array) { return 0 }
+    let iter = passengers
+    let count: u64 = 0
+    loop {
+        let .Some(_elem) = iter.next_elem()? else { break }
+        count += 1
+    }
+    count
+}
+
+// Convert one reference Unit into a native Soldier. Dead units return .None so
+// the caller can skip them; unsupported roles also return .None and fail the
+// import before anything is replaced.
+priv fn ts_soldier(node: std.json.Cursor, friendly: bool) -> Option<Soldier> fails { std.json.Bad } {
+    let .Some(id) = node.opt_u64("id")? else { return .None }
+    if node.opt_bool("dead")? ?? false { return .None }
+    let health = node.opt_f64("health")? ?? 0.0
+    if health <= 0.0 { return .None }
+    let .Some(role) = ts_role(node, friendly)? else { return .None }
+    let .Some(pos_node) = node.opt_field("pos")? else { return .None }
+    let .Some(pos) = ts_point(pos_node)? else { return .None }
+    if role == 5 && ts_transport_passengers(node)? > 0 { return .None }
+    let accuracy = node.opt_f64("accuracySkill")? ?? 0.92
+    let training = Training {
+        speed: ts_attribute_mult(node, "speed")?
+        agility: ts_attribute_mult(node, "agility")?
+        strength: ts_attribute_mult(node, "strength")?
+        endurance: ts_attribute_mult(node, "endurance")?
+        resolve: ts_attribute_mult(node, "resolve")?
+        stealth: ts_attribute_mult(node, "stealth")?
+        aim: accuracy * ts_attribute_mult(node, "marksmanship")?
+    }
+    let grenades = std.num.min(99, node.opt_u64("grenades")? ?? 4).to_u32()
+    let cooldown = std.num.min(100000, node.opt_u64("reloadTimer")? ?? 0).to_u32()
+    let shot_timer = std.num.min(100000, node.opt_u64("shotTimer")? ?? 0).to_u32()
+    let training_waves = std.num.min(100000, node.opt_u64("attributeTrainingWaves")? ?? 0).to_u32()
+    let unit = Soldier {
+        id
+        role
+        pos: pos
+        health
+        suppression: node.opt_f64("suppression")? ?? 0.0
+        pinned: node.opt_bool("pinned")? ?? false
+        running: node.opt_bool("running")? ?? false
+        crawling: node.opt_bool("crawling")? ?? false
+        stance: ts_stance(node)?
+        stamina: node.opt_f64("stamina")? ?? 1.0
+        morale: node.opt_f64("morale")? ?? 82.0
+        xp: (node.opt_f64("xp")? ?? 0.0).to_u64()
+        training_waves
+        weather_exposure: node.opt_f64("weatherExposure")? ?? 0.0
+        cohesion: node.opt_f64("cohesion")? ?? 0.0
+        fatigue: node.opt_f64("fatigue")? ?? 0.0
+        training
+        lane: node.opt_f64("laneX")? ?? pos.x
+        grenades
+        cooldown
+        shot_timer
+        burst_remaining: node.opt_u64("burstRemaining")? ?? 0
+        target_id: node.opt_u64("targetId")? ?? 0
+        route: ts_path(node)?
+    }
+    .Some(unit)
+}
+
+priv fn ts_array_len(node: std.json.Cursor) -> u64 fails { std.json.Bad } {
+    if !(node.kind()? is .Array) { return 0 }
+    let iter = node
+    let count: u64 = 0
+    loop {
+        let .Some(_elem) = iter.next_elem()? else { break }
+        count += 1
+    }
+    count
+}
+
+// Convert a reference SimSnapshot into the native snapshot shape. Supported
+// phases are preparation, advance (between waves or holding an objective) and
+// an active/spawning wave; mid-crossing and finished snapshots are rejected.
+priv fn convert_ts_inner(text: str, fixture: Sector) -> Option<Snapshot> fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(text)
+    let root = std.json.Cursor.new(bytes.view_of())
+    if !(root.kind()? is .Object) { return .None }
+    let .Some(schema) = root.opt_u64("schemaVersion")? else { return .None }
+    if schema == 0 || schema > 100 { return .None }
+    let phase = root.opt_str("phase")? ?? ""
+    if phase != "running" { return .None }
+    let .Some(seed64) = root.opt_u64("seed")? else { return .None }
+    if seed64 > 4294967295 { return .None }
+    let seed = seed64.to_u32()
+    let .Some(rng_node) = root.opt_field("rng")? else { return .None }
+    let .Some(rng_value) = rng_node.opt_u64("s")? else { return .None }
+    if rng_value > 4294967295 { return .None }
+    let ticks = root.opt_u64("ticks")? ?? 0
+    let points = root.opt_u64("points")? ?? 22
+    let integrity = root.opt_u64("integrity")? ?? 0
+    if integrity == 0 || integrity > 20 || points > 999 { return .None }
+    let score = root.opt_u64("score")? ?? 0
+    let country = campaign_country_index(root.opt_str("campaignCountry")? ?? "france")
+    if country == 255 { return .None }
+    let mode_name = root.opt_str("runMode")? ?? "campaign"
+    let run_mode: u8 = if mode_name == "campaign" { 0 } else if mode_name == "operation" { 1 }
+        else if mode_name == "assault" { 2 } else { 255 }
+    if run_mode == 255 { return .None }
+    let maps_cleared = root.opt_u64("mapsCleared")? ?? 0
+    let goal = campaign_goal(Campaign { run_mode })
+    if maps_cleared > goal { return .None }
+    let map_number = root.opt_u64("mapNumber")? ?? (maps_cleared + 1)
+    if map_number == 0 { return .None }
+    let base_seed = (root.opt_u64("baseTerrainSeed")? ?? seed64).to_u32()
+    let endless = root.opt_bool("endless")? ?? false
+    if root.opt_field("crossedUnits")? is .Some(crossed) {
+        if ts_array_len(crossed)? > 0 { return .None }
+    }
+    let .Some(sched) = root.opt_field("scheduler")? else { return .None }
+    if !(sched.kind()? is .Object) { return .None }
+    let sched_phase = sched.opt_str("phase")? ?? "prep"
+    if sched_phase == "crossing" { return .None }
+    if fixture.waves.is_empty() { return .None }
+    let prep_mode = sched_phase == "prep"
+    let advance_mode = sched_phase == "advance"
+    let active_mode = sched_phase == "spawning" || sched_phase == "active"
+    if !prep_mode && !advance_mode && !active_mode { return .None }
+    let wave_index = sched.opt_u64("waveIndex")? ?? 0
+    let prep_ticks = sched.opt_u64("prepTicksLeft")? ?? 0
+    let clean_streak = sched.opt_u64("cleanStreak")? ?? 0
+    let endless_cleared = sched.opt_u64("endlessWavesCleared")? ?? 0
+    let sched_plan = sched.opt_str("plan")? ?? "recon"
+    let plan_size = sched.opt_u64("planSize")? ?? 0
+    let spawn_timer = sched.opt_u64("spawnTimer")? ?? 0
+    let cleared = if advance_mode { wave_index + 1 } else { wave_index }
+    let waves = if operation_mode(Campaign { run_mode }) { operation_waves(Campaign { run_mode, maps_cleared }) }
+        else { fixture.waves.len() }
+    if !endless && cleared > waves { return .None }
+    if endless && cleared > 1000000 { return .None }
+    let sector_captured = root.opt_bool("sectorCaptured")? ?? false
+    let capture_ticks = root.opt_u64("captureTicks")? ?? 0
+    let sector_supply = root.opt_bool("sectorSupplyPending")? ?? false
+    let route_pending = root.opt_bool("routePending")? ?? false
+    let next_route_seed = (root.opt_u64("nextRouteSeed")? ?? 0).to_u32()
+    let route_chosen = next_route_seed != 0 && !route_pending
+    let next_entity = root.opt_u64("nextEntityId")? ?? 21
+    if next_entity == 0 || next_entity > 1000000000 { return .None }
+    let day_night = root.opt_u64("dayNightStartTick")? ?? 0
+
+    let country_code = campaign_country_code(country)
+    let season = campaign_season(country, maps_cleared, goal)
+    let grid = generate_terrain_grid(seed, true, country_code, gen_sector_size(country_code, seed), season)
+    if !valid_grid(grid, map_number) { return .None }
+    let built = grid
+    if root.opt_field("weather")? is .Some(weather_node) && weather_node.kind()? is .Str {
+        let weather = weather_node.as_str()?
+        if weather == "clear" || weather == "lightRain" || weather == "rain" || weather == "heavyRain" ||
+            weather == "lightFog" || weather == "fog" || weather == "heavyFog" ||
+            weather == "lightSnow" || weather == "snow" || weather == "heavySnow" {
+            apply_weather(mut built, weather)
+        }
+    }
+    if root.opt_u64("weatherChangeTick")? is .Some(change) && change >= weather_change_ticks() {
+        let arrival = change - weather_change_ticks()
+        built.arrival_tick = if arrival < ticks { arrival } else { ticks }
+    }
+    if day_night > 0 { built.day_night_start = day_night }
+    if root.opt_field("buildings")? is .Some(buildings) && buildings.kind()? is .Array {
+        let iter = buildings
+        loop {
+            let .Some(elem) = iter.next_elem()? else { break }
+            if !(elem.kind()? is .Object) { continue }
+            let .Some(id) = elem.opt_u64("id")? else { continue }
+            let health = elem.opt_f64("health")? ?? 0.0
+            let max_health = elem.opt_f64("maxHealth")? ?? 0.0
+            let destroyed = elem.opt_bool("destroyed")? ?? false
+            for i in 0..built.buildings.len() {
+                if built.buildings[i].id == id {
+                    if health > 0.0 || destroyed { built.buildings[i].health = health }
+                    if max_health > 0.0 { built.buildings[i].maxHealth = max_health }
+                    built.buildings[i].destroyed = destroyed
+                }
+            }
+        }
+    }
+
+    let friendly: Vec<Soldier> = []
+    let enemies: Vec<Soldier> = []
+    let .Some(units_node) = root.opt_field("units")? else { return .None }
+    if !(units_node.kind()? is .Array) { return .None }
+    let iter = units_node
+    loop {
+        let .Some(elem) = iter.next_elem()? else { break }
+        if !(elem.kind()? is .Object) { continue }
+        let team = elem.opt_str("team")? ?? ""
+        if team == "friendly" {
+            let .Some(unit) = ts_soldier(elem, true)? else { return .None }
+            friendly.push(move unit)
+        } else if team == "enemy" {
+            let .Some(unit) = ts_soldier(elem, false)? else { return .None }
+            enemies.push(move unit)
+        }
+    }
+    let recovering: Vec<Soldier> = []
+    if root.opt_field("personnel")? is .Some(personnel) && personnel.kind()? is .Object {
+        if personnel.opt_field("recovering")? is .Some(list) && list.kind()? is .Array {
+            let rec_iter = list
+            loop {
+                let .Some(elem) = rec_iter.next_elem()? else { break }
+                if !(elem.kind()? is .Object) { continue }
+                let .Some(unit) = ts_soldier(elem, true)? else { return .None }
+                recovering.push(move unit)
+            }
+        }
+    }
+    if friendly.len() + recovering.len() > roster_limit(built) { return .None }
+    if enemies.len() > 26 { return .None }
+
+    let queue: Vec<u64> = []
+    if active_mode {
+        if sched.opt_field("spawnQueue")? is .Some(spawn_node) && spawn_node.kind()? is .Array {
+            let roles: Vec<u64> = []
+            let spawn_iter = spawn_node
+            loop {
+                let .Some(elem) = spawn_iter.next_elem()? else { break }
+                if !(elem.kind()? is .Str) { return .None }
+                let name = elem.as_str()?
+                let .Some(role) = role_for_archetype(name) else { return .None }
+                roles.push(role)
+            }
+            let idx = roles.len()
+            while idx > 0 {
+                idx -= 1
+                queue.push(roles[idx])
+            }
+        }
+        if enemies.is_empty() && queue.is_empty() { return .None }
+    }
+    let interval = if endless {
+        let last = fixture.waves[fixture.waves.len() - 1]
+        std.num.max(endless_min_interval(), last.spawnIntervalSeconds * std.f64.pow(endless_interval_decay(), endless_cleared.to_f64()))
+    } else if wave_index < fixture.waves.len() { fixture.waves[wave_index].spawnIntervalSeconds } else { 2.0 }
+
+    let sector = Sector {
+        grid: move built
+        initial: Deployment { units: friendly, points: 22, integrity: 20, nextEntityId: next_entity, seed }
+        waves: fixture.waves.clone()
+    }
+    let d = Defense { points, integrity, score, cleared,
+        prep_ticks: if prep_mode { prep_ticks } else { 0 },
+        clean_streak,
+        campaign: Campaign { country, run_mode, base_seed, maps_cleared,
+            next_route_seed: if route_chosen { next_route_seed } else { 0 } }
+    }
+    d.campaign.route_chosen = route_chosen
+    d.campaign.sector_supply_pending = sector_supply
+    d.campaign.objective_done = sector_captured
+    d.campaign.capture_ticks = capture_ticks
+    d.campaign.endless = endless
+    d.campaign.endless_cleared = endless_cleared
+    if operation_mode(d.campaign) { campaign_set_target(mut d, sector) }
+    let b = Battle {
+        map_number
+        map_width: width(sector.grid)
+        tick: ticks
+        rng: rng_value.to_u32()
+        recovering
+        attackers: enemies
+        seed
+        interval_ticks: interval * 30.0
+    }
+    if active_mode {
+        b.active = true
+        b.wave_index = wave_index
+        b.plan = ts_plan_code(sched_plan)
+        b.plan_size = plan_size
+        b.queue = queue
+        b.delay = std.num.min(1000000, spawn_timer).to_u32()
+        let label = if endless { "Endless ${endless_cleared + 1}" }
+            else if wave_index < fixture.waves.len() { fixture.waves[wave_index].label.clone() } else { "Wave ${wave_index + 1}" }
+        b.wave_label = label
+    }
+    let snapshot = Snapshot { defense: d, battle: move b, sector: move sector }
+    if !usable(snapshot) { return .None }
+    .Some(snapshot)
+}
+
+priv fn node_text(node: std.json.Cursor) -> Option<str> fails { std.json.Bad } {
+    if node.kind()? is .Str { return .Some(node.as_str()?) }
+    if node.kind()? is .Object {
+        let raw = node.raw()?
+        let text: Option<str> = try {
+            .Some(std.text.from_utf8_slice(raw)?)
+        } catch {
+            std.Malformed { .. } => .None
+        }
+        return text
+    }
+    .None
+}
+
+priv fn bundle_string(root: std.json.Cursor, key: str) -> Option<str> fails { std.json.Bad } {
+    let .Some(node) = root.get_field(key)? else { return .None }
+    node_text(node)?
+}
+
+priv fn parse_bundle_inner(text: str, fixture: Sector) -> Option<ImportedData> fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(text)
+    let root = std.json.Cursor.new(bytes.view_of())
+    if !(root.kind()? is .Object) { return .None }
+    let data = ImportedData {}
+    let recognized = false
+    if bundle_string(root, "lastline/save/v1")? is .Some(save_text) {
+        let snapshot: Option<Snapshot> = if decode_snapshot(save_text) is .Some(native) {
+            .Some(native)
+        } else {
+            convert_ts_inner(save_text, fixture)?
+        }
+        let .Some(loaded) = snapshot else { return .None }
+        data.has_save = true
+        data.save_json = std.json.encode(loaded)
+        data.save_label = "tick ${loaded.battle.tick}, map ${loaded.battle.map_number}, ${loaded.defense.campaign.maps_cleared}/${campaign_goal(loaded.defense.campaign)} sectors, squad ${loaded.sector.initial.units.len()}"
+        recognized = true
+    }
+    if bundle_string(root, "lastline/prefs/v1")? is .Some(prefs_text) {
+        if !object_text(prefs_text) { return .None }
+        data.has_prefs = true
+        data.prefs = parse_prefs(prefs_text)
+        recognized = true
+    }
+    if bundle_string(root, "lastline/best/v1")? is .Some(best_text) {
+        if !object_text(best_text) { return .None }
+        data.has_best = true
+        data.best = parse_best(best_text)
+        recognized = true
+    }
+    if bundle_string(root, "lastline/deployed/v1")? is .Some(deployed_text) {
+        let trimmed = deployed_text.trim()
+        data.has_deployed = true
+        data.deployed = trimmed.len() > 0 && trimmed != "0" && trimmed != "false"
+        recognized = true
+    }
+    if !recognized { return .None }
+    .Some(data)
+}
+
+// Detect and validate a source file: a native snapshot, a reference snapshot,
+// or a storage bundle.
+priv fn import_source(text: str, fixture: Sector) -> ImportOutcome {
+    let outcome = ImportOutcome {}
+    if decode_snapshot(text) is .Some(snapshot) {
+        outcome.ok = true
+        outcome.format = 1
+        outcome.data.has_save = true
+        outcome.data.save_json = std.json.encode(snapshot)
+        outcome.data.save_label = "tick ${snapshot.battle.tick}, map ${snapshot.battle.map_number}, ${snapshot.defense.campaign.maps_cleared}/${campaign_goal(snapshot.defense.campaign)} sectors, squad ${snapshot.sector.initial.units.len()}"
+        return outcome
+    }
+    let converted: Option<Snapshot> = try {
+        convert_ts_inner(text, fixture)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if converted is .Some(snapshot) {
+        outcome.ok = true
+        outcome.format = 2
+        outcome.data.has_save = true
+        outcome.data.save_json = std.json.encode(snapshot)
+        outcome.data.save_label = "tick ${snapshot.battle.tick}, map ${snapshot.battle.map_number}, ${snapshot.defense.campaign.maps_cleared}/${campaign_goal(snapshot.defense.campaign)} sectors, squad ${snapshot.sector.initial.units.len()}"
+        return outcome
+    }
+    let bundled: Option<ImportedData> = try {
+        parse_bundle_inner(text, fixture)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if bundled is .Some(data) {
+        outcome.ok = true
+        outcome.format = 3
+        outcome.data = data
+        return outcome
+    }
+    outcome.error = "not a valid Last Line snapshot, reference save or storage bundle"
+    outcome
+}
+
+priv fn backup_original(path: str) -> bool needs { std.sys.Fs } {
+    let .Some(text) = read_text_optional(path) else { return true }
+    try {
+        std.sys.write_text("$path.pre-import", text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+// Human-readable summary of what importing would replace or add; originals are
+// named so the caller can inspect conflicts before applying.
+priv fn import_preview(data: ImportedData, target_save: str) -> str needs { std.sys.Fs } {
+    let lines: Vec<str> = []
+    if data.has_save {
+        if load_snapshot(target_save) is .Some(old) {
+            lines.push("save: replaces existing run (tick ${old.battle.tick}, map ${old.battle.map_number}) with ${data.save_label}")
+        } else {
+            lines.push("save: adds ${data.save_label}")
+        }
+    }
+    if data.has_prefs {
+        let existing = read_text_optional(profile_path(target_save, "prefs.json"))
+        if existing is .Some(text) {
+            if std.json.encode(parse_prefs(text)) == std.json.encode(data.prefs) {
+                lines.push("preferences: unchanged")
+            } else {
+                lines.push("preferences: replaces existing settings")
+            }
+        } else {
+            lines.push("preferences: adds settings")
+        }
+    }
+    if data.has_best {
+        let existing = load_best(target_save)
+        if std.json.encode(existing) == std.json.encode(data.best) {
+            lines.push("best score: unchanged")
+        } else {
+            lines.push("best score: ${existing.bestScore}/${existing.victories} becomes ${data.best.bestScore}/${data.best.victories}")
+        }
+    }
+    if data.has_deployed {
+        if data.deployed {
+            if load_deployed(target_save) {
+                lines.push("deployment unlock: unchanged")
+            } else {
+                lines.push("deployment unlock: unlocked")
+            }
+        } else {
+            lines.push("deployment unlock: not set in source, existing record kept")
+        }
+    }
+    let joined = ""
+    for line in lines {
+        if joined.len() > 0 { joined = "$joined\n" }
+        joined = "$joined$line"
+    }
+    joined
+}
+
+// Apply a validated import. Existing target records are copied to
+// `<file>.pre-import` before replacement, and the import source is never
+// modified.
+priv fn apply_import(data: ImportedData, target_save: str) -> bool needs { std.sys.Fs, Desktop } {
+    if data.has_save {
+        let .Some(snapshot) = decode_snapshot(data.save_json) else { return false }
+        if !backup_original(target_save) { return false }
+        if !write_snapshot(target_save, snapshot) { return false }
+    }
+    if data.has_prefs {
+        if !backup_original(profile_path(target_save, "prefs.json")) { return false }
+        if !save_prefs(target_save, data.prefs) { return false }
+    }
+    if data.has_best {
+        if !backup_original(profile_path(target_save, "best.json")) { return false }
+        if !save_best(target_save, data.best) { return false }
+    }
+    if data.has_deployed && data.deployed {
+        if !backup_original(profile_path(target_save, "deployed.json")) { return false }
+        if !mark_deployed(target_save) { return false }
+    }
+    true
+}
+
+// Load the embedded first-sector fixture for its authored wave table.
+priv fn import_fixture() -> Option<Sector> needs { Desktop } {
+    let bytes = Vec.filled<u8>(65536, 0)
+    let size = Desktop.load_sector(1, mut bytes.items.slice_mut(0, 65536))
+    if size == 0 { return .None }
+    let json = try { std.text.from_utf8_slice(bytes.view_of()[0..size])? } catch {
+        std.Malformed { .. } => return .None
+    }
+    let decoded: Option<Sector> = try {
+        .Some(std.json.decode<Sector>(json)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    decoded
+}
+
+// CLI: validate, preview and apply an import file to the target save path.
+priv fn import_file(source: str, target_save: str) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_text(source) catch {
+        std.sys.IoError { .. } => return 90
+        std.Malformed { .. } => return 90
+    }
+    let .Some(fixture) = import_fixture() else { return 91 }
+    let outcome = import_source(text, fixture)
+    if !outcome.ok {
+        std.sys.Stdio.write_out("Import failed: ${outcome.error}\n")?
+        return 1
+    }
+    let preview = import_preview(outcome.data, target_save)
+    if preview.len() > 0 {
+        std.sys.Stdio.write_out("$preview\n")?
+    }
+    if !apply_import(outcome.data, target_save) {
+        std.sys.Stdio.write_out("Import failed: could not write the imported records\n")?
+        return 2
+    }
+    std.sys.Stdio.write_out("Import complete; originals kept as *.pre-import\n")?
+    0
+}
+
+// CLI self-check: import a reference snapshot, advance it, save, reload and
+// compare with uninterrupted play; also round-trip a bundle and keep an
+// existing target's original record.
+priv fn import_check(fixture_path: str, dir: str) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let fixture = std.json.decode<Sector>(std.sys.Fs.read_text(fixture_path)?)?
+    let source = ts_fixture_snapshot()
+    let outcome = import_source(source, fixture)
+    if !outcome.ok || outcome.format != 2 || !outcome.data.has_save { return 1 }
+    let target = "$dir/save.json"
+    let .Some(imported) = decode_snapshot(outcome.data.save_json) else { return 2 }
+    if imported.battle.tick != 1680 || imported.defense.cleared != 1 || imported.defense.campaign.maps_cleared != 0 { return 3 }
+    if imported.sector.initial.units.len() != 4 || imported.battle.rng != 2967354770 { return 4 }
+    let unit = imported.sector.initial.units[0]
+    let aim_error = unit.training.aim - 0.8511176059840055 * 0.98
+    if aim_error > 1e-9 || aim_error < -1e-9 { return 6 }
+    let preview = import_preview(outcome.data, target)
+    if !preview.contains("save: adds") { return 7 }
+    if !apply_import(outcome.data, target) { return 8 }
+    let .Some(loaded) = load_snapshot(target) else { return 9 }
+    if std.json.encode(loaded) != outcome.data.save_json { return 10 }
+    // Advance the imported run: it begins the next wave and uses its RNG.
+    let run = loaded
+    if !begin(mut run.battle, mut run.defense, run.sector) { return 11 }
+    if run.battle.wave_index != 1 || run.defense.cleared != 1 { return 12 }
+    for _ in 0..120 { step(mut run.battle, mut run.defense, mut run.sector) }
+    // Save and reload, then compare the reloaded run with uninterrupted play.
+    if !save_current(target, run.defense, run.battle, run.sector) { return 13 }
+    let .Some(reloaded) = load_snapshot(target) else { return 14 }
+    for _ in 0..120 {
+        step(mut run.battle, mut run.defense, mut run.sector)
+        step(mut reloaded.battle, mut reloaded.defense, mut reloaded.sector)
+    }
+    let uninterrupted = Snapshot { defense: run.defense, battle: run.battle.clone(), sector: run.sector.clone() }
+    if std.json.encode(uninterrupted) != std.json.encode(reloaded) { return 15 }
+    if reloaded.battle.tick <= 1680 || reloaded.defense.cleared < 1 { return 16 }
+    // Importing again previews a replacement and preserves the previous file.
+    let second = import_preview(outcome.data, target)
+    if !second.contains("save: replaces existing run") { return 17 }
+    if !apply_import(outcome.data, target) { return 18 }
+    if read_text_optional("$target.pre-import") is .None { return 19 }
+    // Bundle: save + profile records, with existing prefs kept as .pre-import.
+    let bundle = ts_fixture_bundle()
+    let bundled = import_source(bundle, fixture)
+    if !bundled.ok || bundled.format != 3 || !bundled.data.has_prefs || !bundled.data.has_best { return 20 }
+    let bundle_preview = import_preview(bundled.data, target)
+    if !bundle_preview.contains("preferences: adds settings") { return 21 }
+    if !apply_import(bundled.data, target) { return 22 }
+    if load_prefs(target).volume != 0.4 || load_best(target).bestScore != 940 || !load_deployed(target) { return 23 }
+    if std.json.encode(load_snapshot(target).unwrap_or(imported)) != bundled.data.save_json { return 24 }
+    // Re-importing the bundle now previews unchanged settings and unlock.
+    let again = import_preview(bundled.data, target)
+    if !again.contains("preferences: unchanged") || !again.contains("deployment unlock: unchanged") { return 25 }
+    std.sys.Stdio.write_out("Verified reference save import, resume and storage bundle import\n")?
+    0
+}
+
+// A compact reference snapshot: tick 1680, preparation for wave two.
+priv fn ts_fixture_snapshot() -> str {
+    r#"{"schemaVersion":4,"battlefieldSize":"small","season":"summer","campaignCountry":"france","seed":11,"rng":{"s":2967354770},"ticks":1680,"nextEntityId":26,"units":[{"id":17,"team":"friendly","role":"rifleman","pos":{"x":324,"y":588},"health":100,"dead":false,"suppression":0,"pinned":false,"stance":"standing","crawling":false,"stamina":1,"running":false,"morale":100,"reloadTimer":0,"burstRemaining":0,"shotTimer":0,"targetId":null,"path":[],"grenades":4,"xp":0,"accuracySkill":0.8511176059840055,"laneX":324,"weatherExposure":4,"attributes":{"strength":36,"agility":34,"speed":46,"stealth":65,"marksmanship":45,"endurance":25,"resolve":48},"attributeTrainingWaves":1},{"id":18,"team":"friendly","role":"rifleman","pos":{"x":430,"y":620},"health":100,"dead":false,"suppression":0,"pinned":false,"stance":"standing","crawling":false,"stamina":1,"running":false,"morale":100,"reloadTimer":0,"burstRemaining":0,"shotTimer":0,"targetId":null,"path":[],"grenades":4,"xp":0,"accuracySkill":0.9214841696949406,"laneX":430,"attributes":{"strength":30,"agility":61,"speed":59,"stealth":52,"marksmanship":57,"endurance":72,"resolve":29},"attributeTrainingWaves":1},{"id":19,"team":"friendly","role":"rifleman","pos":{"x":530,"y":588},"health":100,"dead":false,"suppression":0,"pinned":false,"stance":"standing","crawling":false,"stamina":1,"running":false,"morale":100,"reloadTimer":0,"burstRemaining":0,"shotTimer":0,"targetId":null,"path":[],"grenades":4,"xp":0,"accuracySkill":0.9641193789076548,"laneX":530,"attributes":{"strength":46,"agility":63,"speed":59,"stealth":28,"marksmanship":52,"endurance":57,"resolve":61},"attributeTrainingWaves":1},{"id":20,"team":"friendly","role":"rifleman","pos":{"x":602,"y":604},"health":100,"dead":false,"suppression":0,"pinned":false,"stance":"standing","crawling":false,"stamina":1,"running":false,"morale":100,"reloadTimer":0,"burstRemaining":0,"shotTimer":0,"targetId":null,"path":[],"grenades":4,"xp":0,"accuracySkill":0.8470150476095575,"laneX":602,"attributes":{"strength":44,"agility":55,"speed":55,"stealth":57,"marksmanship":35,"endurance":67,"resolve":52},"attributeTrainingWaves":1}],"personnel":{"bonds":[],"recovering":[],"memorial":[]},"crossedUnits":[],"points":28,"integrity":20,"score":15,"scheduler":{"waveIndex":1,"phase":"prep","prepTicksLeft":1350,"prepTotalTicks":1350,"spawnQueue":[],"spawnTimer":66,"rewardGranted":false,"endlessWavesCleared":0,"calledEarly":true,"cleanStreak":1},"weather":"heavyRain","weatherChangeTick":9000,"wavesCompleted":1,"dayNightStartTick":null,"endless":false,"phase":"running","mapNumber":1,"mapsCleared":0,"captureTicks":0,"sectorCaptured":false,"runMode":"campaign","sectorSupplyPending":false,"routePending":false,"baseTerrainSeed":11}"#
+}
+
+// A compact storage bundle in the browser origin's key layout.
+priv fn ts_fixture_bundle() -> str {
+    r#"{"lastline/save/v1":"{\"schemaVersion\":4,\"campaignCountry\":\"france\",\"seed\":11,\"rng\":{\"s\":2967354770},\"ticks\":1680,\"nextEntityId\":26,\"season\":\"summer\",\"units\":[{\"id\":17,\"team\":\"friendly\",\"role\":\"rifleman\",\"pos\":{\"x\":324,\"y\":588},\"health\":100,\"dead\":false,\"accuracySkill\":0.8511176059840055,\"attributes\":{\"strength\":36,\"agility\":34,\"speed\":46,\"stealth\":65,\"marksmanship\":45,\"endurance\":25,\"resolve\":48},\"attributeTrainingWaves\":1}],\"personnel\":{\"recovering\":[]},\"crossedUnits\":[],\"points\":28,\"integrity\":20,\"score\":15,\"scheduler\":{\"waveIndex\":1,\"phase\":\"prep\",\"prepTicksLeft\":1350,\"cleanStreak\":1},\"weather\":\"heavyRain\",\"weatherChangeTick\":9000,\"wavesCompleted\":1,\"endless\":false,\"phase\":\"running\",\"mapNumber\":1,\"mapsCleared\":0,\"runMode\":\"campaign\",\"baseTerrainSeed\":11}","lastline/prefs/v1":"{\"volume\":0.4,\"muted\":true,\"graphics\":\"low\"}","lastline/best/v1":"{\"bestScore\":940,\"victories\":2}","lastline/deployed/v1":"1"}"#
+}
+
+test "bundle detection and plan codes follow the reference layout" {
+    // Pure checks: bundle parsing without a save needs no terrain generation.
+    let fixture = Sector { grid: Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) },
+        initial: Deployment { units: [], points: 22, integrity: 20, nextEntityId: 21, seed: 11 },
+        waves: [Wave { label: "Last", composition: [WavePart { archetype: "rifle", count: 1 }], spawnIntervalSeconds: 2.0 }] }
+    let outcome = import_source(r#"{"lastline/prefs/v1":"{\"volume\":0.4}","lastline/best/v1":"{\"bestScore\":940,\"victories\":2}","lastline/deployed/v1":"1"}"#, fixture)
+    assert outcome.ok && outcome.format == 3 && !outcome.data.has_save
+    assert outcome.data.has_prefs && outcome.data.prefs.volume == 0.4
+    assert outcome.data.has_best && outcome.data.best.bestScore == 940 && outcome.data.best.victories == 2
+    assert outcome.data.has_deployed && outcome.data.deployed
+    let rejected = import_source(r#"{"lastline/prefs/v1":"not json"}"#, fixture)
+    assert !rejected.ok && rejected.error.len() > 0
+    assert ts_plan_code("siege") == 5 && ts_plan_code("recon") == 0 && ts_plan_code("final") == 6
+}

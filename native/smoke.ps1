@@ -15,6 +15,23 @@ foreach ($file in Get-ChildItem $folder -Include *.dll,*.exe -Recurse) {
 if ($LASTEXITCODE -ne 0) { throw "Sector crossing failed at check $LASTEXITCODE" }
 & (Join-Path $folder LastLine.exe) --terrain-check "$folder/first-sector.json" "$folder/second-sector.json"
 if ($LASTEXITCODE -ne 0) { throw "Seeded terrain check failed at check $LASTEXITCODE" }
+$campaignSave = Join-Path ([IO.Path]::GetTempPath()) ("lastline-campaign-" + [guid]::NewGuid() + ".json")
+try {
+    & (Join-Path $folder LastLine.exe) --campaign-check "$folder/first-sector.json" $campaignSave
+    if ($LASTEXITCODE -ne 0) { throw "Campaign replay check failed at check $LASTEXITCODE" }
+} finally {
+    Remove-Item -LiteralPath $campaignSave,"$campaignSave.bak","$campaignSave.tmp" -Force -ErrorAction SilentlyContinue
+}
+$importDir = Join-Path ([IO.Path]::GetTempPath()) ("lastline-import-" + [guid]::NewGuid())
+try {
+    New-Item -ItemType Directory -Force -Path $importDir | Out-Null
+    $imported = & (Join-Path $folder LastLine.exe) --import-check "$folder/first-sector.json" $importDir
+    if ($LASTEXITCODE -ne 0 -or $imported -notcontains "Verified reference save import, resume and storage bundle import") {
+        throw "Import check failed"
+    }
+} finally {
+    Remove-Item -LiteralPath $importDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 $probe = [IO.Path]::GetTempFileName()
 try {
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $folder 'LastLine.exe'))

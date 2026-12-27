@@ -92,14 +92,15 @@ priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selecte
         if enemy { 0xff8762 } else { 0xb9e391 })
 }
 
-priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.Malformed, std.json.Bad, std.sys.IoError } {
+priv fn play(save: str, gate: bool, show_menu: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.Malformed, std.json.Bad, std.sys.IoError } {
     let bytes = Vec.filled<u8>(65536, 0)
     let size = Desktop.load_sector(1, mut bytes.items.slice_mut(0, 65536))
     if size == 0 { return 1 }
     let json = std.text.from_utf8_slice(bytes.view_of()[0..size])?
-    let sector = std.json.decode<Sector>(json)?
-    if !valid_grid(sector.grid, 1) { return 1 }
-    let first_size = if sector.grid.cols == 80 { "large" } else if sector.grid.cols == 60 { "medium" } else { "small" }
+    let fixture = std.json.decode<Sector>(json)?
+    if !valid_grid(fixture.grid, 1) { return 1 }
+    let first_size = if fixture.grid.cols == 80 { "large" } else if fixture.grid.cols == 60 { "medium" } else { "small" }
+    let sector = fixture.clone()
     sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
     let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
     prepare(mut sector)
@@ -107,8 +108,22 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
     let selected: Vec<u64> = []
     let saved_routes: Vec<Vec<Point>> = []
     let saved_running: Vec<bool> = []
-    let camera = Camera {}
+    let camera = sector_camera(sector.grid)
     let scene = Scene {}
+    let menu_open = if gate { false } else { show_menu }
+    let menu_country: u8 = 0
+    let menu_mode: u8 = 0
+    let resumed = false
+    if !gate && !menu_open {
+        if load_snapshot(save) is .Some(snapshot) {
+            sector = snapshot.sector
+            battle = snapshot.battle
+            d = snapshot.defense
+            camera = sector_camera(sector.grid)
+            Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+            resumed = true
+        }
+    }
     let prefs = if gate { default_prefs() } else { load_prefs(save) }
     let best = if gate { BestRecord {} } else { load_best(save) }
     let deployed = if gate { false } else { load_deployed(save) }
@@ -127,13 +142,17 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
     let saved_tick: u64 = 0
     let note = ""
     let note_until: f64 = 0.0
+    if resumed {
+        note = "Run resumed"
+        note_until = last + 2400.0
+    }
     let gate_phase: u64 = 0
     let gate_frames: u64 = 0
     let gate_boosts: u64 = 0
     let gate_collapsed: u64 = 0
     let gate_losses: u64 = 0
     let gate_plan_tick: u64 = 0
-    let gate_plan_origin = sector.initial.units[0].pos
+    let gate_plan_origin = if sector.initial.units.is_empty() { Point { x: 0.0, y: 0.0 } } else { sector.initial.units[0].pos }
     let gate_route_staged = false
     let gate_staged_frozen = false
     let gate_moved = false
@@ -149,6 +168,60 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         }
         let now = Desktop.ms()
         if gate && !Desktop.gpu_ready() { return 2 }
+        if menu_open {
+            let menu_key = if gate { 0 } else { Desktop.action() }
+            if menu_key == 91 {
+                menu_country = if menu_country == 0 { 10 } else { menu_country - 1 }
+            } else if menu_key == 93 {
+                menu_country = (menu_country + 1) % 11
+            } else if menu_key == 49 {
+                menu_mode = 0
+            } else if menu_key == 50 {
+                menu_mode = 1
+            } else if menu_key == 51 {
+                menu_mode = 2
+            } else if menu_key == 27 {
+                return 0
+            } else if menu_key == 13 || menu_key == 98 {
+                menu_open = false
+                if menu_country == 0 && menu_mode == 0 {
+                    sector = fixture.clone()
+                    sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
+                    prepare(mut sector)
+                } else {
+                    sector = campaign_initial_sector(fixture, menu_country, menu_mode)
+                    prepare(mut sector)
+                }
+                d = Defense { points: sector.initial.points, integrity: sector.initial.integrity,
+                    campaign: Campaign { country: menu_country, run_mode: menu_mode, base_seed: 11 } }
+                battle = Battle { rng: sector.initial.seed }
+                campaign_start(mut battle, mut sector, mut d)
+                camera = sector_camera(sector.grid)
+                Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+                scene.seed = 0
+                scene.effects.clear()
+                selected.clear()
+                saved_routes.clear()
+                saved_running.clear()
+                planning = false
+                dirty = true
+                resumed = false
+                defeat_recorded = false
+                saved_tick = 0
+                last_save = now
+                if menu_mode == 0 {
+                    note = "${campaign_story_title(menu_country)} - ${campaign_sector_label_for(menu_country, sector.initial.seed)}"
+                } else {
+                    note = operation_orders(d, sector)
+                }
+                note_until = now + 5000.0
+            }
+            if menu_open {
+                draw_menu(menu_country, menu_mode)
+                Desktop.present()
+                continue
+            }
+        }
         if gate && !battle.active && d.integrity > 0 && !captured(d, sector) &&
             (d.cleared == 4 || d.cleared == 11) && d.integrity < 100 {
             d.integrity = 100
@@ -255,7 +328,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             }
             note_until = now + 1800.0
         }
-        if key == 99 && running && !planning && !battle.active && !captured(d, sector) {
+        if key == 99 && running && !planning && !battle.active && !captured(d, sector) && !d.campaign.victory {
             if begin(mut battle, mut d, sector) {
                 dirty = true
             } else {
@@ -264,6 +337,36 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             }
         }
         if key == 102 { fast = !fast }
+        if key == 101 && d.campaign.victory {
+            if continue_endless(mut d) {
+                note = "Endless defense begins"
+                note_until = now + 2400.0
+                dirty = true
+            }
+        }
+        let supply_used = false
+        if supply_waiting(d) {
+            if key == 49 && claim_sector_supply_points(mut d) {
+                note = "Field supplies: +8 points"
+                note_until = now + 2400.0
+                dirty = true
+                supply_used = true
+            } else if key == 50 && claim_supply_medical_auto(mut battle, mut sector, mut d) {
+                note = "Medical resupply: most wounded soldier healed"
+                note_until = now + 2400.0
+                dirty = true
+                supply_used = true
+            }
+        }
+        if !supply_used && route_waiting(d, sector, battle) && (key == 49 || key == 50 || key == 51) {
+            let choices = campaign_route_choices(d.campaign.country, d.campaign.base_seed, battle.map_number + 1, d.campaign.maps_cleared + 1)
+            let index = (key - 49).to_u64()
+            if index < choices.len() && choose_route(mut d, sector, battle, choices[index].seed) {
+                note = "Route chosen: ${campaign_sector_label(d.campaign.country, choices[index].sector)}"
+                note_until = now + 2400.0
+                dirty = true
+            }
+        }
         let pointer = if gate { scripted.pointer } else { Point { x: Desktop.x(), y: Desktop.y() } }
         update_camera(mut camera, now - last, key, pointer)
         let inside = pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0
@@ -325,6 +428,13 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 scene.effects.clear()
                 camera = sector_camera(sector.grid)
                 Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+                if d.campaign.victory {
+                    note = "${campaign_story_title(d.campaign.country)} - campaign complete. [E] continue endless"
+                } else {
+                    let chapter = campaign_chapter_index(d.campaign.country, d.campaign.maps_cleared, campaign_goal(d.campaign))
+                    note = "${campaign_sector_label_for(d.campaign.country, sector.initial.seed)} - ${campaign_chapter_title(d.campaign.country, chapter)}"
+                }
+                note_until = now + 5000.0
             }
         }
         if gate && battle.map_number == 1 {
@@ -378,11 +488,21 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
     }
 }
 
+priv fn draw_menu(menu_country: u8, menu_mode: u8) needs { Desktop } {
+    let mode = if menu_mode == 0 { "Campaign (100 sectors)" } else if menu_mode == 1 { "Operation (3 sectors)" } else { "Assault (3 strongpoints)" }
+    let name = campaign_country_name(menu_country)
+    Desktop.hud("LAST LINE       NEW RUN       Country [${menu_country + 1}/11] $name       Mode $mode       [ / ] country   1 campaign   2 operation   3 assault   Enter begin   Esc quit")
+}
+
 priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom: f32, selected: [u64], planning: bool, paused: bool, fast: bool, note: str) needs { Desktop } {
     prepare_scene(mut scene, sector)
     if scene.enabled { draw_models(mut scene, sector, battle) }
     if !scene.enabled { overhead(sector.grid) }
     markings(sector.grid, scene.enabled)
+    if operation_mode(d.campaign) && d.integrity > 0 && !d.campaign.victory && !captured(d, sector) {
+        let target = projected(sector.grid, campaign_target(d.campaign), scene.enabled)
+        Desktop.rect(target.x.to_f32() - 4.0, target.y.to_f32() - 4.0, 8.0, 8.0, 0xffd24a)
+    }
     if battle.map_number == 1 && captured(d, sector) {
         Desktop.rect(0.0, 56.0, width(sector.grid).to_f32(), 3.0, 0x94ffce)
     }
@@ -392,16 +512,44 @@ priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom:
         if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, projected(sector.grid, g.pos, scene.enabled).y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
     }
     let speed = if planning { "PLANNING" } else if paused { "PAUSED" } else if fast { "2x" } else { "1x" }
-    let phase = if d.integrity == 0 { "DEFEAT" } else if captured(d, sector) {
-        if battle.map_number == 1 { "MOVE NORTH  ${battle.crossed.len()} ACROSS" } else { "SECTOR HELD" }
-    } else if battle.active {
-        if d.cleared < sector.waves.len() { sector.waves[d.cleared].label } else { "WAVE" }
-    } else if d.cleared > 0 {
-        "PREP ${(d.prep_ticks + 29) / 30}"
-    } else { "DEPLOY" }
+    let c = d.campaign
+    let hold = operation_hold_seconds(c)
+    let phase = if d.integrity == 0 { "DEFEAT" }
+        else if c.victory { "VICTORY" }
+        else if captured(d, sector) { "MOVE NORTH  ${battle.crossed.len()} ACROSS" }
+        else if operation_mode(c) && d.cleared >= wave_goal(d, sector) && hold > 0 && !battle.active {
+            "HOLD ${d.campaign.capture_ticks / 30}s/${hold}s"
+        } else if battle.active {
+            if c.endless {
+                if battle.wave_label.len() > 0 { battle.wave_label.clone() } else { "ENDLESS" }
+            } else if c.run_mode == 2 { operation_title(c) }
+            else if d.cleared < sector.waves.len() { sector.waves[d.cleared].label.clone() }
+            else if battle.wave_label.len() > 0 { battle.wave_label.clone() }
+            else { "WAVE" }
+        } else if d.cleared > 0 { "PREP ${(d.prep_ticks + 29) / 30}" }
+        else { "DEPLOY" }
+    let mode = if c.run_mode == 0 { "CAMPAIGN" } else if c.run_mode == 1 { "OPERATION" } else { "ASSAULT" }
+    let progress = if c.endless { "ENDLESS ${c.endless_cleared}" } else { "${c.maps_cleared}/${campaign_goal(c)}" }
+    let world_name = campaign_country_name(c.country)
+    let prompt = ""
+    if supply_waiting(d) {
+        prompt = "SUPPLIES [1] +8 pts  [2] heal most wounded"
+    } else if route_waiting(d, sector, battle) {
+        let choices = campaign_route_choices(c.country, c.base_seed, battle.map_number + 1, c.maps_cleared + 1)
+        prompt = "ROUTES"
+        for i in 0..choices.len() {
+            prompt = "$prompt  [${i + 1}] ${campaign_sector_label(c.country, choices[i].sector)}"
+        }
+        prompt = "$prompt   north exit follows the chosen route"
+    } else if c.victory {
+        prompt = "[E] continue endless   [N] new campaign"
+    } else if operation_mode(c) && d.integrity > 0 {
+        prompt = operation_orders(d, sector)
+    }
     let cost = recruit_cost(4, sector.initial.units.len())
     let squad = selected.len()
     let status = if note.is_empty() { "" } else { "       $note" }
-    Desktop.hud("LAST LINE  ${battle.map_number}  /  $phase      $speed       ${d.points} pts       Line ${d.integrity}       Score ${d.score}       Squad $squad       Rifleman $cost pts$status")
+    let orders = if prompt.is_empty() { "" } else { "       $prompt" }
+    Desktop.hud("LAST LINE  $world_name $mode $progress  Map ${battle.map_number}  /  $phase      $speed       ${d.points} pts       Line ${d.integrity}       Score ${d.score}       Squad $squad       Rifleman $cost pts$orders$status")
 }
 

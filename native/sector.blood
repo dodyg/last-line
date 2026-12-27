@@ -63,6 +63,7 @@ priv struct Soldier {
     firing_at: Option<Point> = .None
     cover_goal: Option<Point> = .None
     xp: u64 = 0
+    training_waves: u32 = 0
     last_hit: bool = false
     weather_exposure: f64 = 0.0
     cohesion: f64 = 0.0

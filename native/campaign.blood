@@ -151,30 +151,36 @@ priv fn operation_index(maps_cleared: u64) -> u64 {
     std.num.min(maps_cleared, operation_sector_count() - 1)
 }
 
-priv fn operation_waves(maps_cleared: u64) -> u64 {
-    operation_sector_waves(operation_index(maps_cleared))
+priv fn operation_waves(c: Campaign) -> u64 {
+    let index = operation_index(c.maps_cleared)
+    if c.run_mode == 2 { assault_sector_waves(index) } else { operation_sector_waves(index) }
 }
 
-priv fn operation_hold_seconds(maps_cleared: u64) -> u64 {
-    operation_sector_hold_seconds(operation_index(maps_cleared))
+priv fn operation_hold_seconds(c: Campaign) -> u64 {
+    let index = operation_index(c.maps_cleared)
+    if c.run_mode == 2 { assault_sector_hold_seconds(index) } else { operation_sector_hold_seconds(index) }
 }
 
-priv fn operation_title(maps_cleared: u64) -> str {
-    operation_sector_title(operation_index(maps_cleared))
+priv fn operation_title(c: Campaign) -> str {
+    let index = operation_index(c.maps_cleared)
+    if c.run_mode == 2 { assault_sector_title(index) } else { operation_sector_title(index) }
 }
+
+priv fn operation_mode(c: Campaign) -> bool { c.run_mode == 1 || c.run_mode == 2 }
 
 priv fn wave_goal(d: Defense, sector: Sector) -> u64 {
-    if d.campaign.run_mode == 1 {
-        let waves = operation_waves(d.campaign.maps_cleared)
+    if operation_mode(d.campaign) {
+        let waves = operation_waves(d.campaign)
         if waves > 0 { return waves }
     }
     sector.waves.len()
 }
 
 // Authored wave count the forecast counts toward the final plan. Campaign
-// sectors have fifteen waves; operation sectors use their own shorter table.
+// sectors have fifteen waves; operation and assault sectors use their own
+// shorter table.
 priv fn authored_waves(d: Defense) -> u64 {
-    if d.campaign.run_mode == 1 { return operation_waves(d.campaign.maps_cleared) }
+    if operation_mode(d.campaign) { return operation_waves(d.campaign) }
     15
 }
 
@@ -242,7 +248,7 @@ priv fn operation_has_bridge(c: Campaign, sector: Sector) -> bool {
 }
 
 priv fn campaign_set_target(mut d: Defense, sector: Sector) {
-    if d.campaign.run_mode != 1 { return }
+    if !operation_mode(d.campaign) { return }
     let point = operation_find_target(d.campaign, sector)
     d.campaign.target_x = point.x
     d.campaign.target_y = point.y
@@ -253,13 +259,14 @@ priv fn campaign_target(c: Campaign) -> Point {
     Point { x: c.target_x, y: c.target_y }
 }
 
-// Operation hold objective: one unpinned defender in the marked radius, no
-// living enemy inside it. A contested or empty position erodes the progress.
+// Operation and assault hold objective: one unpinned defender in the marked
+// radius, no living enemy inside it. A contested or empty position resets the
+// progress, as in the reference simulation.
 priv fn update_campaign_objective(mut d: Defense, b: Battle, sector: Sector) {
     let c = d.campaign
-    if c.run_mode != 1 || c.endless || c.objective_done || d.integrity == 0 { return }
+    if !operation_mode(c) || c.endless || c.objective_done || d.integrity == 0 { return }
     if d.cleared < wave_goal(d, sector) { return }
-    let hold = operation_hold_seconds(c.maps_cleared)
+    let hold = operation_hold_seconds(c)
     if hold == 0 { return }
     let target = campaign_target(c)
     let occupied = false
@@ -274,17 +281,19 @@ priv fn update_campaign_objective(mut d: Defense, b: Battle, sector: Sector) {
         d.campaign.capture_ticks = std.num.min(hold * 30, d.campaign.capture_ticks + 1)
         if d.campaign.capture_ticks >= hold * 30 { d.campaign.objective_done = true }
     } else {
-        let reduced = d.campaign.capture_ticks.to_i64() - 2
-        d.campaign.capture_ticks = if reduced < 0 { 0 } else { reduced.to_u64() }
+        d.campaign.capture_ticks = 0
     }
 }
 
 priv fn operation_orders(d: Defense, sector: Sector) -> str {
     let c = d.campaign
     if captured(d, sector) { return "Sector secured. Move every survivor through the north exit." }
-    let hold = operation_hold_seconds(c.maps_cleared)
-    let waves = operation_waves(c.maps_cleared)
-    let title = operation_title(c.maps_cleared)
+    let hold = operation_hold_seconds(c)
+    let waves = operation_waves(c)
+    let title = operation_title(c)
+    if d.cleared < waves && c.run_mode == 2 {
+        return "$title: attack the fortified position and eliminate its defenders."
+    }
     if d.cleared >= waves && hold > 0 {
         let place = if c.maps_cleared == 0 && c.target_bridge { "bridgehead" } else { "position" }
         let elapsed = d.campaign.capture_ticks / 30
@@ -306,6 +315,272 @@ priv fn dispatch_handover(run_mode: u8, arrival: u8, squad: u64, objective: str)
     if arrival == 1 { return "The previous sector is secure. $strength reached this position; the supply detail has caught up. Refit here before the next attack." }
     if arrival == 2 { return "$strength evacuated the previous position before it was secured. Headquarters has ordered a fallback stand here. No campaign progress was earned; the current historical chapter continues." }
     "Current assignment: $strength on the field. Review these orders before resuming the battle."
+}
+
+// ------------------------------------------------------ campaign actions
+
+@derive(Copy)
+priv struct AssaultSlot {
+    x: f64 = 0.0
+    y: f64 = 0.0
+    role: u64 = 0
+}
+
+// Garrison layouts for the three assault strongpoints, from the reference
+// setupAssault tables. Roles are native role codes.
+priv fn assault_layout(maps_cleared: u64) -> Vec<AssaultSlot> {
+    let slots: Vec<AssaultSlot> = []
+    let index = std.num.min(maps_cleared, 2)
+    if index == 0 {
+        slots.push(AssaultSlot { x: -90.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: 90.0, y: 0.0, role: 0 })
+        slots.push(AssaultSlot { x: -160.0, y: 45.0, role: 0 })
+        slots.push(AssaultSlot { x: -45.0, y: 55.0, role: 0 })
+        slots.push(AssaultSlot { x: 45.0, y: 55.0, role: 2 })
+        slots.push(AssaultSlot { x: 160.0, y: 45.0, role: 0 })
+        slots.push(AssaultSlot { x: -55.0, y: -65.0, role: 0 })
+        slots.push(AssaultSlot { x: 55.0, y: -65.0, role: 2 })
+    } else if index == 1 {
+        slots.push(AssaultSlot { x: -140.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: 0.0, y: 0.0, role: 0 })
+        slots.push(AssaultSlot { x: 140.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: -210.0, y: 55.0, role: 0 })
+        slots.push(AssaultSlot { x: -90.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: 0.0, y: 65.0, role: 0 })
+        slots.push(AssaultSlot { x: 90.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: 210.0, y: 55.0, role: 0 })
+        slots.push(AssaultSlot { x: -150.0, y: -75.0, role: 0 })
+        slots.push(AssaultSlot { x: -50.0, y: -75.0, role: 10 })
+        slots.push(AssaultSlot { x: 50.0, y: -75.0, role: 0 })
+        slots.push(AssaultSlot { x: 150.0, y: -75.0, role: 0 })
+    } else {
+        slots.push(AssaultSlot { x: -195.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: -65.0, y: 0.0, role: 0 })
+        slots.push(AssaultSlot { x: 65.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: 195.0, y: 0.0, role: 0 })
+        slots.push(AssaultSlot { x: -250.0, y: 65.0, role: 0 })
+        slots.push(AssaultSlot { x: -150.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: -50.0, y: 65.0, role: 0 })
+        slots.push(AssaultSlot { x: 50.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: 150.0, y: 65.0, role: 0 })
+        slots.push(AssaultSlot { x: 250.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: -200.0, y: -75.0, role: 0 })
+        slots.push(AssaultSlot { x: -120.0, y: -75.0, role: 10 })
+        slots.push(AssaultSlot { x: -40.0, y: -75.0, role: 0 })
+        slots.push(AssaultSlot { x: 40.0, y: -75.0, role: 4 })
+        slots.push(AssaultSlot { x: 120.0, y: -75.0, role: 7 })
+        slots.push(AssaultSlot { x: 200.0, y: -75.0, role: 0 })
+    }
+    slots
+}
+
+priv fn inside_building(grid: Grid, col: u64, row: u64) -> bool {
+    let cell = grid.cell.to_f64()
+    for site in grid.buildings {
+        let site_col = (site.pos.x / cell).to_u64()
+        let site_row = (site.pos.y / cell).to_u64()
+        if col >= site_col && col < site_col + site.cols && row >= site_row && row < site_row + site.rows {
+            return true
+        }
+    }
+    false
+}
+
+// Closest open cell centre to `desired` that stays off buildings and keeps
+// 24px spacing from already placed garrison posts.
+priv fn assault_place(grid: Grid, desired: Point, occupied: Vec<Point>) -> Option<Point> {
+    let cell = grid.cell.to_f64()
+    let rows = grid.rows
+    let cols = grid.cols
+    let best: Option<Point> = .None
+    let best_distance: f64 = 1e30
+    for row in 2..(rows - 2) {
+        for col in 1..(cols - 1) {
+            let index = row * cols + col
+            if grid.blocked[index] != 0 || inside_building(grid, col, row) { continue }
+            let candidate = Point { x: (col.to_f64() + 0.5) * cell, y: (row.to_f64() + 0.5) * cell }
+            let distance = std.f64.sqrt(distance2(candidate, desired))
+            if distance >= best_distance { continue }
+            if occupied.is_empty() {
+                best = .Some(candidate)
+                best_distance = distance
+                continue
+            }
+            let taken = for other in occupied {
+                if distance2(other, candidate) < 576.0 { break true }
+            } else { false }
+            if taken { continue }
+            best = .Some(candidate)
+            best_distance = distance
+        }
+    }
+    best
+}
+
+// Fortified strongpoint: place the assault garrison around the sector target
+// and start the fight without a wave queue.
+priv fn setup_assault(mut b: Battle, mut sector: Sector, mut d: Defense) {
+    if d.campaign.run_mode != 2 || d.campaign.endless || d.cleared > 0 || b.active || !b.attackers.is_empty() { return }
+    let target = campaign_target(d.campaign)
+    if target.x <= 0.0 && target.y <= 0.0 { return }
+    let slots = assault_layout(d.campaign.maps_cleared)
+    let occupied: Vec<Point> = []
+    for slot in slots {
+        let desired = Point { x: target.x + slot.x, y: target.y + slot.y }
+        let .Some(pos) = assault_place(sector.grid, desired, occupied) else { continue }
+        occupied.push(pos)
+        let id = sector.initial.nextEntityId
+        sector.initial.nextEntityId += 1
+        let enemy = Soldier { id, role: slot.role, pos, lane: pos.x, health: enemy_health(slot.role),
+            training: training(sector.initial.seed, id, enemy_skill(slot.role)) }
+        b.attackers.push(move enemy)
+    }
+    if b.attackers.is_empty() { return }
+    b.active = true
+    b.map_width = width(sector.grid)
+    b.wave_index = 0
+    b.plan = 0
+    b.plan_size = b.attackers.len()
+    b.wave_label = operation_title(d.campaign)
+    b.seed = sector.initial.seed
+    b.interval_ticks = 66.0
+    b.delay = 0
+    b.losses = 0
+    d.prep_ticks = 0
+}
+
+// Prepare operation and assault objectives as a run or sector begins.
+priv fn campaign_start(mut b: Battle, mut sector: Sector, mut d: Defense) {
+    if !operation_mode(d.campaign) { return }
+    campaign_set_target(mut d, sector)
+    if d.campaign.run_mode == 2 && !d.campaign.endless { setup_assault(mut b, mut sector, mut d) }
+}
+
+priv fn prep_seconds(cleared: u64, losses: u64, before_final: bool) -> u64 {
+    if before_final { 90 } else if cleared % 5 == 0 { 75 } else if losses >= 2 { 60 } else { 45 }
+}
+
+// After victory, keep the campaign running in endless mode.
+priv fn continue_endless(mut d: Defense) -> bool {
+    if !d.campaign.victory { return false }
+    d.campaign.endless = true
+    d.campaign.victory = false
+    d.campaign.objective_done = false
+    d.campaign.capture_ticks = 0
+    d.prep_ticks = prep_seconds(d.cleared, 0, false) * 30
+    true
+}
+
+priv fn route_waiting(d: Defense, sector: Sector, battle: Battle) -> bool {
+    let c = d.campaign
+    if c.run_mode != 0 || c.endless || c.victory || c.route_chosen { return false }
+    if d.integrity == 0 || battle.map_number != c.maps_cleared + 1 { return false }
+    if c.maps_cleared + 1 >= campaign_goal(c) { return false }
+    captured(d, sector)
+}
+
+priv fn choose_route(mut d: Defense, sector: Sector, battle: Battle, seed: u32) -> bool {
+    if !route_waiting(d, sector, battle) { return false }
+    let c = d.campaign
+    let choices = campaign_route_choices(c.country, c.base_seed, battle.map_number + 1, c.maps_cleared + 1)
+    for choice in choices {
+        if choice.seed == seed {
+            d.campaign.next_route_seed = seed
+            d.campaign.route_chosen = true
+            return true
+        }
+    }
+    false
+}
+
+priv fn claim_supply_medical_auto(mut b: Battle, mut sector: Sector, mut d: Defense) -> bool {
+    if !supply_waiting(d) { return false }
+    let target: u64 = 0
+    let lowest: f64 = 101.0
+    for unit in sector.initial.units {
+        if unit.health > 0.0 && unit.health < lowest {
+            lowest = unit.health
+            target = unit.id
+        }
+    }
+    for unit in b.recovering {
+        if unit.health > 0.0 && unit.health < lowest {
+            lowest = unit.health
+            target = unit.id
+        }
+    }
+    if target == 0 { return false }
+    claim_sector_supply_medical(mut b, mut sector, mut d, target)
+}
+
+priv fn supply_waiting(d: Defense) -> bool {
+    d.campaign.sector_supply_pending && d.integrity > 0 && !d.campaign.victory
+}
+
+priv fn claim_sector_supply_points(mut d: Defense) -> bool {
+    if !supply_waiting(d) { return false }
+    d.points += sector_supply_points()
+    d.campaign.sector_supply_pending = false
+    true
+}
+
+priv fn claim_sector_supply_medical(mut b: Battle, mut sector: Sector, mut d: Defense, unit_id: u64) -> bool {
+    if !supply_waiting(d) { return false }
+    for i in 0..sector.initial.units.len() {
+        if sector.initial.units[i].id != unit_id { continue }
+        let unit = sector.initial.units[i]
+        if unit.health <= 0.0 || unit.health >= 100.0 { return false }
+        let healed = std.num.min(sector_supply_heal(), 100.0 - unit.health)
+        if healed <= 0.0 { return false }
+        sector.initial.units[i].health += healed
+        d.campaign.sector_supply_pending = false
+        return true
+    }
+    for i in 0..b.recovering.len() {
+        if b.recovering[i].id != unit_id { continue }
+        let patient = b.recovering[i]
+        if patient.health <= 0.0 || patient.health >= 100.0 { return false }
+        let healed = std.num.min(sector_supply_heal(), 100.0 - patient.health)
+        if healed <= 0.0 { return false }
+        let treated = patient.clone()
+        treated.health += healed
+        let rest: Vec<Soldier> = []
+        for j in 0..b.recovering.len() { if j != i { rest.push(b.recovering[j].clone()) } }
+        b.recovering = rest
+        if treated.health > 25.0 {
+            let pos = arrival_point(sector.grid, sector.initial.units.len())
+            let arrival = arrival_soldier(treated, pos)
+            sector.initial.units.push(move arrival)
+        } else {
+            b.recovering.push(move treated)
+        }
+        d.campaign.sector_supply_pending = false
+        return true
+    }
+    false
+}
+
+// Build the opening sector for a selected country and run mode. The default
+// France campaign still uses the reference fixture; other choices generate
+// their first battlefield and place four riflemen in the assembly area.
+priv fn campaign_initial_sector(fixture: Sector, country: u8, run_mode: u8) -> Sector {
+    let starter = Campaign { country, run_mode, base_seed: 11 }
+    let goal = campaign_goal(starter)
+    let season = campaign_season(country, 0, goal)
+    let code = campaign_country_code(country)
+    let sector = fixture.clone()
+    sector.grid = generate_terrain_grid(11, true, code, gen_sector_size(code, 11), season)
+    sector.initial.seed = 11
+    sector.initial.points = 22
+    sector.initial.integrity = 20
+    sector.initial.nextEntityId = 21
+    sector.initial.units = []
+    for i in 0..4u64 {
+        let id = 17 + i
+        let pos = arrival_point(sector.grid, i)
+        sector.initial.units.push(Soldier { id, pos, lane: pos.x, health: 100.0, cooldown: 15 })
+    }
+    sector
 }
 
 // ---------------------------------------------------------------- weather
@@ -591,9 +866,49 @@ test "endless waves grow the final authored wave with capped counts" {
     assert tenth.interval < first.interval && tenth.interval >= 0.8
 }
 
-test "operation sectors set waves, hold timers and targets" {
+test "campaign stories cover every country, chapter and sector" {
+    assert campaign_story_note().len() > 20
+    for country in 0..11u8 {
+        assert campaign_country_name(country).len() > 0
+        assert campaign_country_description(country).len() > 0
+        assert campaign_story_title(country).len() > 0
+        assert campaign_story_premise(country).len() > 20
+        assert campaign_story_aftermath(country).len() > 20
+        let chapters = campaign_chapter_count(country)
+        assert chapters > 0
+        for ch in 0..chapters {
+            assert campaign_chapter_title(country, ch).len() > 0
+            assert campaign_chapter_period(country, ch).len() > 0
+            assert campaign_chapter_context(country, ch).len() > 20
+            assert campaign_chapter_orders(country, ch).len() > 10
+            assert campaign_chapter_source_title(country, ch).len() > 0
+            assert campaign_chapter_source_url(country, ch).len() > 8
+            assert !campaign_chapter_seasons(country, ch).is_empty()
+        }
+        let sectors = campaign_sector_count(country)
+        assert sectors >= 3
+        for s in 0..sectors {
+            assert campaign_sector_label(country, s).len() > 0
+            assert campaign_sector_language(country, s).len() > 0
+            assert campaign_sector_size(country, s) == "small" || campaign_sector_size(country, s) == "medium" ||
+                campaign_sector_size(country, s) == "large"
+        }
+    }
+}
+
+test "operation and assault sectors set waves, hold timers and targets" {
     assert operation_sector_count() == 3
-    assert operation_waves(0) == 3 && operation_waves(1) == 4 && operation_waves(2) == 6
-    assert operation_hold_seconds(0) == 10 && operation_hold_seconds(2) == 0
-    assert operation_title(0) == "Bridgehead"
+    let operation = Campaign { run_mode: 1 }
+    assert operation_waves(operation) == 3
+    assert operation_hold_seconds(operation) == 10
+    assert operation_title(operation) == "Bridgehead"
+    operation.maps_cleared = 1
+    assert operation_waves(operation) == 4 && operation_hold_seconds(operation) == 8 && operation_title(operation) == "Crossroads"
+    operation.maps_cleared = 2
+    assert operation_waves(operation) == 6 && operation_hold_seconds(operation) == 0 && operation_title(operation) == "Rear guard"
+    let assault = Campaign { run_mode: 2, maps_cleared: 1 }
+    assert operation_waves(assault) == 1 && operation_hold_seconds(assault) == 10 && operation_title(assault) == "Crossroads strongpoint"
+    assault.maps_cleared = 2
+    assert operation_hold_seconds(assault) == 12 && operation_title(assault) == "Fortified line"
+    assert assault_layout(0).len() == 8 && assault_layout(1).len() == 12 && assault_layout(2).len() == 16
 }

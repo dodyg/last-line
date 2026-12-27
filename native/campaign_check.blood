@@ -1,0 +1,202 @@
+namespace lastline
+
+// Finish one sector of a replay: clear its waves, hold operation objectives,
+// pick a campaign route, claim sector supplies and cross north.
+priv fn campaign_finish_sector(mut b: Battle, mut sector: Sector, mut d: Defense, route_choice: u64) -> u8 {
+    b.active = false
+    b.attackers.clear()
+    b.queue.clear()
+    d.cleared = wave_goal(d, sector)
+    for unit in mut sector.initial.units {
+        if unit.health <= 0.0 { continue }
+        unit.health = 100.0
+        unit.route.clear()
+        unit.pinned = false
+        unit.suppression = 0.0
+    }
+    if operation_mode(d.campaign) {
+        let hold = operation_hold_seconds(d.campaign)
+        if hold > 0 {
+            let .Some(spot) = snap(sector.grid, campaign_target(d.campaign), 4) else { return 1 }
+            sector.initial.units[0].pos = spot
+            sector.initial.units[0].route.clear()
+            for _ in 0..(hold * 30) { update_campaign_objective(mut d, b, sector) }
+            if !d.campaign.objective_done { return 2 }
+        } else {
+            d.campaign.objective_done = true
+        }
+        if !captured(d, sector) { return 3 }
+    }
+    if !captured(d, sector) { return 4 }
+    let before_maps = d.campaign.maps_cleared
+    let chosen_seed: u32 = 0
+    let has_choice = false
+    if route_waiting(d, sector, b) {
+        let choices = campaign_route_choices(d.campaign.country, d.campaign.base_seed, b.map_number + 1, d.campaign.maps_cleared + 1)
+        if choices.is_empty() { return 5 }
+        let pick = choices[route_choice % choices.len()]
+        if pick.seed != map_terrain_seed(d.campaign.base_seed, b.map_number + 1) {
+            chosen_seed = pick.seed
+            has_choice = true
+        }
+        if !choose_route(mut d, sector, b, pick.seed) { return 6 }
+        if !d.campaign.route_chosen || d.campaign.next_route_seed != pick.seed { return 7 }
+    }
+    for unit in mut sector.initial.units { unit.pos.y = 36.0 }
+    let old_seed = sector.initial.seed
+    cross_north(mut b, mut sector, mut d)
+    if old_seed == 0 { return 8 }
+    if d.campaign.maps_cleared != before_maps + 1 { return 9 }
+    if b.map_number != before_maps + 2 { return 10 }
+    let expected_seed = if has_choice { chosen_seed } else { map_terrain_seed(d.campaign.base_seed, before_maps + 2) }
+    if sector.initial.seed != expected_seed { return 11 }
+    if d.campaign.route_chosen || d.campaign.next_route_seed != 0 { return 12 }
+    if d.campaign.objective_done || d.campaign.capture_ticks != 0 { return 13 }
+    if sector.initial.units.is_empty() { return 14 }
+    for unit in sector.initial.units {
+        if unit.health <= 0.0 || unit.pos.x < 0.0 || unit.pos.x >= width(sector.grid) ||
+            unit.pos.y < 0.0 || unit.pos.y >= height(sector.grid) ||
+            sector.grid.blocked[index_at(unit.pos, sector.grid)] != 0 { return 15 }
+    }
+    if !valid_grid(sector.grid, b.map_number) { return 16 }
+    let goal = campaign_goal(d.campaign)
+    if d.campaign.maps_cleared < goal {
+        if d.campaign.victory { return 17 }
+        if !d.campaign.sector_supply_pending { return 18 }
+        if d.campaign.run_mode == 2 {
+            let expected = assault_layout(d.campaign.maps_cleared).len()
+            if !b.active || b.attackers.len() != expected { return 20 }
+            if d.prep_ticks != 0 { return 19 }
+        } else {
+            if d.prep_ticks != 900 { return 19 }
+            if b.active { return 21 }
+        }
+        if route_choice % 2 == 0 {
+            let before_points = d.points
+            if !claim_sector_supply_points(mut d) || d.points != before_points + 8 { return 22 }
+        } else {
+            sector.initial.units[0].health = 50.0
+            if !claim_supply_medical_auto(mut b, mut sector, mut d) { return 23 }
+            if sector.initial.units[0].health != 85.0 { return 24 }
+        }
+        if d.campaign.sector_supply_pending { return 25 }
+    } else {
+        if !d.campaign.victory { return 26 }
+        if d.campaign.sector_supply_pending || b.active { return 27 }
+        if d.campaign.maps_cleared != goal { return 28 }
+    }
+    0
+}
+
+// Replay a whole run through every sector transition: 100 campaign sectors,
+// the three-sector operation or the three assault strongpoints, followed by
+// the endless continuation from victory.
+priv fn campaign_replay(fixture: Sector, country: u8, run_mode: u8, route_offer: bool) -> u8 {
+    let base_seed: u32 = 11
+    let starter = Campaign { country, run_mode, base_seed }
+    let goal = campaign_goal(starter)
+    if goal == 0 { return 1 }
+    let sector = campaign_initial_sector(fixture, country, run_mode)
+    prepare(mut sector)
+    let d = Defense { points: 22, integrity: 20, score: 0, campaign: starter }
+    let b = Battle { rng: base_seed }
+    campaign_start(mut b, mut sector, mut d)
+    if run_mode == 2 {
+        if !b.active || b.attackers.len() != assault_layout(0).len() { return 2 }
+    } else if b.active { return 3 }
+    if operation_mode(d.campaign) && (d.campaign.target_x <= 0.0 || d.campaign.target_y <= 0.0) { return 4 }
+    let transitions: u64 = 0
+    let last_season = campaign_season(country, 0, goal)
+    let seasons_changed = false
+    while !d.campaign.victory && transitions < goal + 5 {
+        let choice: u64 = if route_offer { transitions } else { 0 }
+        let problem = campaign_finish_sector(mut b, mut sector, mut d, choice)
+        if problem != 0 { return 10 + problem }
+        transitions += 1
+        let season = campaign_season(country, d.campaign.maps_cleared, goal)
+        if season != last_season {
+            seasons_changed = true
+            last_season = season
+        }
+    }
+    if !d.campaign.victory || d.campaign.maps_cleared != goal || transitions != goal { return 5 }
+    if run_mode == 0 && !seasons_changed { return 6 }
+    if !continue_endless(mut d) { return 7 }
+    if !d.campaign.endless || d.campaign.victory { return 8 }
+    if d.prep_ticks == 0 { return 9 }
+    if b.active { return 10 }
+    if !begin(mut b, mut d, sector) { return 11 }
+    if b.wave_label != "Endless 1" || b.plan != 0 { return 12 }
+    if b.queue.is_empty() || b.plan_size < 8 { return 13 }
+    // Endless waves grow and quicken across clears.
+    let first_interval = b.interval_ticks / 30.0
+    d.campaign.endless_cleared = 9
+    let late = build_wave(d, sector)
+    if late.label != "Endless 10" || late.interval >= first_interval || late.interval < 0.8 { return 14 }
+    if late.roles.len() <= b.plan_size { return 15 }
+    0
+}
+
+// Save and reload during preparation, combat and a sector transition must
+// match uninterrupted play, including the campaign state.
+priv fn campaign_reload_check(fixture: Sector, temp: str) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let sector = campaign_initial_sector(fixture, 0, 0)
+    prepare(mut sector)
+    let d = Defense { points: 22, integrity: 20, score: 0, campaign: Campaign { base_seed: 11 } }
+    let b = Battle { rng: 11 }
+    campaign_start(mut b, mut sector, mut d)
+    // Preparation save before any wave begins.
+    if !save_current(temp, d, b, sector) { return 1 }
+    let .Some(prep) = load_snapshot(temp) else { return 2 }
+    if std.json.encode(prep) != std.json.encode(Snapshot { defense: d, battle: b.clone(), sector: sector.clone() }) { return 3 }
+    // A run that clears sector one, crosses north and reloads at the transition.
+    let problem = campaign_finish_sector(mut b, mut sector, mut d, 0)
+    if problem != 0 { return 10 + problem }
+    if d.campaign.sector_supply_pending || b.map_number != 2 { return 4 }
+    if !save_current(temp, d, b, sector) { return 5 }
+    let .Some(transition) = load_snapshot(temp) else { return 6 }
+    if std.json.encode(transition) != std.json.encode(Snapshot { defense: d, battle: b.clone(), sector: sector.clone() }) { return 7 }
+    if transition.defense.campaign.maps_cleared != 1 || transition.sector.initial.units.len() != 4 { return 8 }
+    // Combat in the next sector: both runs start the next wave together.
+    if !begin(mut b, mut d, sector) || !begin(mut transition.battle, mut transition.defense, transition.sector) { return 11 }
+    for _ in 0..200 {
+        step(mut b, mut d, mut sector)
+        step(mut transition.battle, mut transition.defense, mut transition.sector)
+    }
+    if !b.active || b.attackers.is_empty() { return 12 }
+    if !save_current(temp, d, b, sector) { return 13 }
+    let .Some(combat) = load_snapshot(temp) else { return 14 }
+    if std.json.encode(combat) != std.json.encode(transition) { return 15 }
+    if combat.battle.tick <= transition.battle.tick - 200 { return 16 }
+    clear_save(temp)
+    std.sys.Stdio.write_out("Verified save and reload through preparation, combat and sector transition\n")?
+    0
+}
+
+// Headless campaign gate: a full 100-sector campaign, the three-sector
+// operation and assault replays, endless continuation and transition reloads.
+priv fn campaign_check(fixture: Sector, temp: str) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if fixture.waves.len() != 15 { return 1 }
+    let reload = campaign_reload_check(fixture, temp)?
+    if reload != 0 {
+        std.sys.Stdio.write_out("Campaign reload check failed with code $reload\n")?
+        return 5
+    }
+    let campaign = campaign_replay(fixture, 0, 0, true)
+    if campaign != 0 {
+        std.sys.Stdio.write_out("Campaign replay failed with code $campaign\n")?
+        return 2
+    }
+    let operation = campaign_replay(fixture, 3, 1, false)
+    if operation != 0 {
+        std.sys.Stdio.write_out("Operation replay failed with code $operation\n")?
+        return 3
+    }
+    let assault = campaign_replay(fixture, 4, 2, false)
+    if assault != 0 {
+        std.sys.Stdio.write_out("Assault replay failed with code $assault\n")?
+        return 4
+    }
+    std.sys.Stdio.write_out("Verified 100-sector campaign, three-sector operation, assault and endless replays\n")?
+    0
+}

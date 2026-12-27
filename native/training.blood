@@ -36,6 +36,36 @@ priv fn training(seed: u32, id: u64, baseline: f64) -> Training {
     }
 }
 
+// Field experience grows slowly: every third cleared wave raises each
+// attribute by one, i.e. one training multiplier step capped at 100.
+priv fn train_soldier(mut unit: Soldier) {
+    if unit.health <= 0.0 || is_vehicle_role(unit.role) { return }
+    unit.training_waves += 1
+    if unit.training_waves < 3 { return }
+    unit.training_waves = 0
+    unit.training.speed = std.num.min(1.2, unit.training.speed + 0.004)
+    unit.training.agility = std.num.min(1.2, unit.training.agility + 0.004)
+    unit.training.strength = std.num.min(1.2, unit.training.strength + 0.004)
+    unit.training.endurance = std.num.min(1.2, unit.training.endurance + 0.004)
+    unit.training.resolve = std.num.min(1.2, unit.training.resolve + 0.004)
+    unit.training.stealth = std.num.min(1.2, unit.training.stealth + 0.004)
+    unit.training.aim = std.num.min(1.2, unit.training.aim + 0.004)
+}
+
+test "soldiers train every third cleared wave and vehicles do not" {
+    let unit = Soldier { id: 17, pos: Point { x: 0.0, y: 0.0 }, health: 90.0, training: Training { speed: 1.0, aim: 1.0 } }
+    train_soldier(mut unit)
+    train_soldier(mut unit)
+    assert unit.training_waves == 2 && unit.training.speed == 1.0
+    train_soldier(mut unit)
+    assert unit.training_waves == 0 && unit.training.speed == 1.004 && unit.training.aim == 1.004
+    for _ in 0..300 { train_soldier(mut unit) }
+    assert unit.training.speed == 1.2
+    let tank = Soldier { id: 30, role: 8, pos: Point { x: 0.0, y: 0.0 }, health: 200.0 }
+    train_soldier(mut tank)
+    assert tank.training_waves == 0
+}
+
 test "seed 11 opening rifleman private rolls" {
     let stats = training(11, 17, 0.92)
     assert stats.speed == 0.984

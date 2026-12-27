@@ -25,7 +25,7 @@ priv struct Battle {
 priv fn captured(d: Defense, sector: Sector) -> bool {
     if d.integrity == 0 || d.campaign.endless { return false }
     if d.cleared == 0 || d.cleared != wave_goal(d, sector) { return false }
-    if d.campaign.run_mode == 1 && operation_hold_seconds(d.campaign.maps_cleared) > 0 {
+    if operation_mode(d.campaign) && operation_hold_seconds(d.campaign) > 0 {
         return d.campaign.objective_done
     }
     true
@@ -257,6 +257,9 @@ priv fn weapon_suppression(shooter: Soldier, friendly: bool) -> f64 { if friendl
 priv fn weapon_suppression_range(shooter: Soldier, friendly: bool) -> f64 { if friendly { 55.0 } else if shooter.role == 1 { 70.0 } else { 55.0 } }
 priv fn enemy_health(role: u64) -> f64 {
     if role == 1 { 100.0 } else if role == 2 || role == 4 || role == 7 { 80.0 } else if role == 3 { 75.0 } else if role == 5 { 130.0 } else if role == 6 { 150.0 } else if role == 8 { 280.0 } else if role == 9 { 90.0 } else if role == 10 { 60.0 } else if role == 11 { 55.0 } else if role == 12 { 48.0 } else { 70.0 }
+}
+priv fn enemy_skill(role: u64) -> f64 {
+    if role == 2 { 0.75 } else if role == 3 { 0.74 } else if role == 5 { 0.7 } else if role == 6 { 0.76 } else if role == 7 { 0.85 } else if role == 8 { 0.82 } else if role == 9 { 0.7 } else if role == 10 { 1.05 } else if role == 11 { 0.68 } else if role == 12 { 0.62 } else { 0.8 }
 }
 
 priv fn kill_value(role: u64) -> u64 { if role == 1 { 22 } else { 10 } }
@@ -640,7 +643,7 @@ priv fn prepare(mut sector: Sector) {
 }
 
 priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
-    if d.integrity == 0 { return }
+    if d.integrity == 0 || d.campaign.victory { return }
     psychology_step(mut sector.initial.units, sector.initial.seed, b.tick + 1)
     cohesion(mut sector.initial.units)
     update_morale_team(mut sector.initial.units)
@@ -689,8 +692,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         let id = sector.initial.nextEntityId
         sector.initial.nextEntityId += 1
         let health = enemy_health(a.role)
-        let skill: f64 = if a.role == 2 { 0.75 } else if a.role == 3 { 0.74 } else if a.role == 5 { 0.7 } else if a.role == 6 { 0.76 } else if a.role == 7 { 0.85 } else if a.role == 8 { 0.82 } else if a.role == 9 { 0.7 } else if a.role == 10 { 1.05 } else if a.role == 11 { 0.68 } else if a.role == 12 { 0.62 } else { 0.8 }
-        let unit = Soldier { id, role: a.role, wave_slot: slot, pos: at, health, training: training(sector.initial.seed, id, skill) }
+        let unit = Soldier { id, role: a.role, wave_slot: slot, pos: at, health, training: training(sector.initial.seed, id, enemy_skill(a.role)) }
         if a.role == 11 {
             unit.lane = if x < b.map_width / 2.0 { 36.0 } else { b.map_width - 36.0 }
             repath_enemy(mut unit, sector.grid, style)
@@ -928,10 +930,11 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         let goal = wave_goal(d, sector)
         let final_wave = !endless && d.cleared + 1 == goal
         let _reward = clear_wave(mut d, b.losses, !endless && d.cleared + 2 == goal)
+        for unit in mut sector.initial.units { train_soldier(mut unit) }
         if final_wave {
             d.score += d.integrity * 20
             d.prep_ticks = 0
-            d.campaign.objective_done = operation_hold_seconds(d.campaign.maps_cleared) == 0
+            d.campaign.objective_done = operation_hold_seconds(d.campaign) == 0
         }
         b.active = false
         if d.cleared == 3 && sector.grid.day_night_start == 0 { sector.grid.day_night_start = b.tick }

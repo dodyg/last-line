@@ -148,11 +148,14 @@ priv fn install_next(mut b: Battle, mut sector: Sector, mut d: Defense, next_see
     d.campaign.target_y = 0.0
     d.campaign.target_bridge = false
     d.campaign.victory = credited && !endless && d.campaign.maps_cleared >= goal
-    if d.campaign.run_mode == 1 { campaign_set_target(mut d, sector) }
+    if operation_mode(d.campaign) { campaign_set_target(mut d, sector) }
     b = Battle { map_number: b.map_number + 1, map_width: width(sector.grid), tick: b.tick,
         rng: b.rng, recovering: move recovering }
     d = Defense { points: d.points, integrity: d.integrity, score: d.score,
         clean_streak: d.clean_streak, prep_ticks: arrival_prep_ticks(), campaign: d.campaign }
+    if d.campaign.run_mode == 2 && !d.campaign.endless && d.campaign.maps_cleared < campaign_goal(d.campaign) {
+        setup_assault(mut b, mut sector, mut d)
+    }
 }
 
 // The whole squad is across: generate the next sector and keep the campaign
