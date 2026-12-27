@@ -68,7 +68,7 @@ priv fn check_trace(initial: StartState, trace: str, count: u64) -> str fails { 
             }
             if event.type == "fixtureIntegrity" { d.integrity = event.value }
             if event.type == "breakthrough" {
-                let damage: u64 = if event.role == "gun_truck" { 2 } else { 1 }
+                let damage: u64 = if event.role == "vehicle" { 3 } else if event.role == "gun_truck" { 2 } else { 1 }
                 breakthrough(mut d, damage)
             }
             if event.type == "unitDied" && event.team == "friendly" { losses += 1 }

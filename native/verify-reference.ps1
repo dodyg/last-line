@@ -385,3 +385,66 @@ for ($i = 0; $i -lt [Math]::Max($actual6.Length, $expected6.Count); $i++) {
     }
 }
 Write-Output "Matched $($expected6.Count) wave-six simulation milestones through tick $($finalRow6.tick)."
+
+# Seventh wave: the Armor wave, six rifles and an armored vehicle under the
+# siege plan. Same boosted fixture start as wave six so the line reaches it.
+$wave7 = @(& $exe --simulate-seven "$PSScriptRoot/first-sector.json")
+$approach7 = @{}
+foreach ($point in (Get-Content "$root/first-sector-wave7.approach.json" -Raw | ConvertFrom-Json)) {
+    $approach7["$($point.tick)/$($point.id)"] = $point
+}
+$seen7 = @{}
+foreach ($line in $wave7) {
+    if ($line -notmatch '^wave7 (\d+) (\d+) (friendly|enemy) ([\d.-]+) ([\d.-]+) ([\d.-]+)$') { continue }
+    $tick = [int]$Matches[1]
+    $key = "$tick/$($Matches[2])"
+    if (!$approach7.ContainsKey($key)) { continue }
+    $expectedPoint = $approach7[$key]
+    $actualX = [double]$Matches[4]
+    $actualY = [double]$Matches[5]
+    if ([Math]::Abs($actualX - [double]$expectedPoint.x) -gt 1e-9 -or
+        [Math]::Abs($actualY - [double]$expectedPoint.y) -gt 1e-9) {
+        throw "Wave-seven tick $tick unit $($Matches[2]) expected $($expectedPoint.x),$($expectedPoint.y) got $actualX,$actualY"
+    }
+    $seen7[$key] = $true
+}
+foreach ($key in $approach7.Keys) {
+    if (!$seen7.ContainsKey($key)) { throw "Missing wave-seven checkpoint $key" }
+}
+Write-Output "Verified $($approach7.Count) wave-seven formation records through tick 22608."
+
+$expected7 = [Collections.Generic.List[string]]::new()
+$grenades7 = 0
+$previousScore7 = 0
+$finalRow7 = $null
+foreach ($line in [IO.File]::ReadLines((Resolve-Path "$root/first-sector-wave7.jsonl"))) {
+    $row = $line | ConvertFrom-Json
+    $finalRow7 = $row
+    $shots = @($row.events | Where-Object { $_.type -eq 'shot' })
+    if ($shots.Count) {
+        $rng = [long]$row.rng -band 4294967295L
+        $expected7.Add("shot tick=$($row.tick) rng=$rng")
+        foreach ($event in $shots) {
+            $hit = if ($event.hit) { 'true' } else { 'false' }
+            $expected7.Add("fire tick=$($row.tick) $($event.shooterTeam) $($event.shooterId) $hit")
+        }
+    }
+    if ($row.score -ne $previousScore7) {
+        $expected7.Add("score tick=$($row.tick) score=$($row.score)")
+        $previousScore7 = $row.score
+    }
+    foreach ($event in $row.events) {
+        if ($event.type -eq 'grenadeThrown') {
+            $grenades7++
+            $expected7.Add("grenade tick=$($row.tick) count=$grenades7")
+        }
+    }
+}
+$expected7.Add("Native seven-wave tick=$($finalRow7.tick) points=$($finalRow7.points) integrity=$($finalRow7.integrity) score=$($finalRow7.score) cleared=$($finalRow7.wave)")
+$actual7 = @($wave7 | Where-Object { $_ -notmatch '^(checkpoint|approach|wave2|wave3|wave4|wave5|wave6|wave7) ' })
+for ($i = 0; $i -lt [Math]::Max($actual7.Length, $expected7.Count); $i++) {
+    if ($actual7[$i] -ne $expected7[$i]) {
+        throw "Wave-seven simulation event $i expected '$($expected7[$i])' got '$($actual7[$i])'"
+    }
+}
+Write-Output "Matched $($expected7.Count) wave-seven simulation milestones through tick $($finalRow7.tick)."

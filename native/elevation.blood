@@ -40,11 +40,11 @@ priv fn day_night_night(tick: u64, start: u64) -> bool {
     if start == 0 || tick < start { return false }
     let elapsed = (tick - start) % 10800
     let phase = elapsed.to_f64() / 10800.0
-    phase > 0.25 && phase < 0.75
+    phase > 0.25 && phase <= 0.75
 }
 
 priv fn is_vehicle_role(role: u64) -> bool {
-    role == 5 || role == 6
+    role == 5 || role == 6 || role == 8
 }
 
 priv fn is_foliage_kind(kind: u64) -> bool {
