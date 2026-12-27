@@ -1,0 +1,108 @@
+namespace lastline
+
+priv extern service Desktop {
+    fn action() -> i32 = "ll_action"
+    fn shift() -> bool = "ll_shift"
+    fn x() -> f64 = "ll_x"
+    fn y() -> f64 = "ll_y"
+    fn peak_bytes() -> u64 = "ll_peak_bytes"
+    fn view(x: f32, y: f32, zoom: f32) = "ll_view"
+    fn pan_x() -> f64 = "ll_pan_x"
+    fn pan_y() -> f64 = "ll_pan_y"
+    fn drag_x() -> f64 = "ll_drag_x"
+    fn drag_y() -> f64 = "ll_drag_y"
+    fn ms() -> f64 = "ll_ms"
+    fn rect(x: f32, y: f32, width: f32, height: f32, color: u32) = "ll_rect"
+    fn hud(label: [u8]) = "ll_hud"
+    fn load_sector(mut bytes: [u8]) -> u64 = "ll_load_sector"
+    fn commit_file(from: [u8], to: [u8]) -> i32 = "ll_commit_file"
+    fn remove_file(path: [u8]) -> i32 = "ll_remove_file"
+    fn open() -> i32 = "ll_open"
+    fn frame() -> i32 = "ll_frame"
+    fn face(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32, light: f32) = "ll_face"
+    fn present() = "ll_present"
+    fn close() = "ll_close"
+}
+
+// Isometric projection of a block. Draw visible faces from back to front.
+priv fn block(x: f32, y: f32, size: f32, height: f32) needs { Desktop } {
+    let half = size / 2.0
+    Desktop.face(x - size, y, size, half, 0.0, height, 0.75)
+    Desktop.face(x + size, y, -size, half, 0.0, height, 0.48)
+    Desktop.face(x, y - half, size, half, -size, half, 1.0)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let smoking = false
+    provide { std.sys.Host } {
+        smoking = std.sys.Env.var("LASTLINE_SMOKE").is_some()
+        let args = std.os.args()
+        if args.len() == 2 && (args[0] == "--simulate" || args[0] == "--benchmark" || args[0] == "--simulate-two" || args[0] == "--simulate-three" || args[0] == "--simulate-four") {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            let waves: u64 = if args[0] == "--simulate-two" { 2 } else if args[0] == "--simulate-three" { 3 } else if args[0] == "--simulate-four" { 4 } else { 1 }
+            provide { Desktop } {
+                return simulate_first(mut sector, args[0] == "--benchmark", waves)?
+            }
+        }
+        if args.len() == 2 && args[0] == "--replay" { return replay(args[1])? }
+        if args.len() == 3 && args[0] == "--save-check" {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            provide { Desktop } {
+                return save_self_check(args[2], mut sector)?
+            }
+        }
+        if std.sys.Env.var("LASTLINE_PROBE_FILE") is .Some(path) {
+            let record = "seed=2026"
+            std.sys.write_text(path, record)?
+            if std.sys.Fs.read_text(path)? != record { return 1 }
+        }
+        provide { Desktop } {
+            defer Desktop.close()
+            if Desktop.open() == 0 { return 1 }
+            if !smoking {
+                let save_path = "lastline-save.json"
+                if std.sys.Env.var("LASTLINE_SAVE") is .Some(path) {
+                    save_path = path
+                } else if std.sys.Env.var("LOCALAPPDATA") is .Some(dir) {
+                    let folder = "$dir/LastLine"
+                    let ready = try {
+                        std.sys.Fs.make_dir_all(folder)?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false
+                    }
+                    if ready {
+                        save_path = "$folder/save.json"
+                    } else {
+                        save_path = "lastline-save.json"
+                    }
+                }
+                loop {
+                    let result = play(save_path)?
+                    if result != 2 { return result }
+                }
+            }
+            let terrain = derive_rng(2026, 42)
+            let height = random(mut terrain).to_f32() * 50.0 + 40.0
+            loop {
+                let status = Desktop.frame()
+                if status < 0 { return 1 }
+                if status == 0 { return 0 }
+                block(480.0, 380.0, 320.0, 32.0)
+                block(480.0, 300.0, 80.0, height)
+                Desktop.present()
+            }
+        }
+        0
+    }
+}
+
+
+
+
+
+
+
+
+
+

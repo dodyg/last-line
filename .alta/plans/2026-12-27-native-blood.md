@@ -1,0 +1,81 @@
+---
+title: Last Line as a native Blood game
+status: in-progress
+created: 2026-12-27
+summary: Ship a standalone Windows game with native 3D rendering, deterministic combat, campaign continuity and import of existing saves.
+---
+
+# Last Line as a native Blood game
+
+## Decision for review
+
+Target the current Windows ARM64 desktop first. Ship a windowed executable with its assets and licensed dependencies. No browser, WebView, Node, WSL or network connection is required to play. Keep the TypeScript game intact as a reference during development. Maintaining a web build is outside scope.
+
+Use Blood for game logic, procedural meshes, scene composition, interface layout and interaction, audio scheduling and storage. Start with SDL3 for the window, events, GPU rendering and audio output, SDL_ttf for text and a native decoder for Ogg and WAV. Keep device calls behind a small C ABI with opaque handles and explicit buffer lifetimes. Use native shaders, depth testing, instancing and batched UI draws. Verify library availability and redistribution terms before committing to this stack. Avoid a second game implementation in C.
+
+The full port includes all modes, controls, content and accessibility settings. Milestones below are cumulative. Keep each playable build runnable while extending it. Record baseline revision, build commands, test results and remaining differences alongside each milestone.
+
+## 1. Prove the native target
+
+- [x] Verify the installed Windows compiler in PowerShell. Blood 0.0.25 (#02fef4fd) passed the generated package test. The default build produced an x64 executable (PE 8664) that ran successfully on this ARM64 desktop. Use PowerShell for all builds and tests and the matching skill at `%LOCALAPPDATA%\Programs\Blood\share\blood\skill\SKILL.md`.
+- [x] Installed the Visual Studio ARM64 C++ component. Both development and release builds ran on the desktop. The PE machine code was AA64. Blood 0.0.25 links directly from PowerShell. SDL 3.4.22, SDL_ttf 3.2.2 and SDL_mixer 3.2.6 are pinned by digest. The SDL renderer uses built-in Direct3D 11 shaders.
+- [x] Run `./native/smoke.ps1 -Release` for the native probe. It checks ARM64 binaries, renders shaded isometric faces and text, requests a resize, injects two clicks, starts WAV and Ogg playback and verifies the file round trip. Manual checks for monitor DPI transitions and audible mix quality remain with desktop QA. The projected faces are a probe. Depth-tested battlefield rendering remains in milestone 4.
+
+**Gate** — Windows ARM64 is an experimental cross target. If it fails, test Windows x64 under emulation on this machine, report the failing step and measured performance, and get approval before changing the shipping architecture. A successful compile alone cannot close this milestone.
+
+## 2. Establish the reference and testing tools
+
+- [x] Inventory the reference at `134eaea` in `docs/native-inventory.md`. The mapping covers 116 source files, 118 test files and three configurations.
+- [ ] Run the original unit, production build and browser suites once as a baseline. Use `src/e2e-hook.ts` and the controller's tick stepping to capture deterministic commands, seeds, ordered events, RNG state and snapshots. Include `tests/balance-seeds`, all countries, both modes, all map sizes and saves at phase boundaries. Keep synthetic fixtures free of personal data.
+- [x] Capture and independently verify 75 deterministic traces, 48,831 ticks and phase saves using `scripts/reference/capture.mjs`, including the regroup, second, third and fourth waves. The ARM64 event replay checks points, integrity, score, wave count and defeat against all recorded ticks. Combat events are inputs here.
+- [ ] Build a headless Blood replay runner using the same simulation as the executable. Compare exact IDs, integer state, RNG bits, event order and outcomes. Report the first differing tick and field. Require exact gameplay decisions even when a documented floating-point tolerance is needed for positions. Compare screenshots independently for camera, geometry, lighting, tactical markers and UI readability. The first rifle wave now matches the reference through all 43 sampled movement records and 11 combat milestones in `native/verify-reference.ps1`; extend this to the remaining corpus, units and modes.
+- [x] Record the four original SwiftShader workloads in `docs/native-inventory.md` and native ARM64 first-wave timing and peak memory in `native/README.md`. Use a 20 percent regression threshold for equivalent scenes.
+- [ ] Repeat with matched scenes, startup, simulation, stress and memory measurements once native combat and rendering reach parity.
+
+## 3. Playable first defense
+
+- [ ] The clock and first six RNG draws pass Blood tests in isolation. Port config, content identifiers, state types, command validation and the fixed clock. Preserve 30 ticks per second, the 250 ms frame clamp, five-step cap and backlog handling from `src/game/controller.ts`. Test pause, planning and both speeds. Reproduce Mulberry32 wrapping, signed snapshot representation, shuffle and draw order from `src/simulation/rng.ts`. Isolate cosmetic randomness.
+- [x] Load the compact seed 11 map exported with `scripts/reference/export-sector.mjs`. The native app and `--simulate` share the Blood step function. The four opening spawns match the original tick numbers and horizontal positions exactly.
+- [x] Run the first rifle wave end to end on ARM64. Native and reference both clear at tick 1,680 with 32 points, 20 integrity and 55 score. Reproduce both recorded rifle shots, five grenade throws, both score changes and the clear tick, plus the tick 1 defeat fixture in Blood tests.
+- [x] Compare the live Blood simulation with 43 sampled records in `native/verify-reference.ps1`: 15 unit records at ticks 1 and 200 and four attackers at seven approach checkpoints through tick 1,105. The absolute tolerance for position, morale and approach lanes is 0.000000001.
+- [x] Port first-wave squad controls: Shift-click toggles selection, right-click routes every selected soldier, double right-click sets a run order with stamina recovery, and P freezes the clock to stage routes. P commits them together and Escape discards them. The smoke test exercises selection, planning commit/discard and the HUD; Blood tests cover selection toggling and double-click thresholds.
+- [x] Port the wave table, timed preparation, early calls and next-wave scheduling. Reproduce second-wave recon lanes, Rally arrival pacing, checkpoint routes and the duplicate goal waypoint in `native/simulation`. Native spawns at ticks 1,681, 1,713, 1,774, 1,830, 1,906 and 1,942 match; all 260 sampled positions match through tick 9,213.
+- [x] Port enemy cover-seeking, suppression, stance, fire timing, reload, weather exposure and friendly psychology for second-wave parity. All 44 shots (tick, shooter and hit/miss), all four second-wave grenade throws, every score change and the wave clear at tick 9,213 match; the run ends with 49 points, 20 integrity and 130 score. All 260 sampled formation records through tick 9,213 match exactly.
+- [x] Close the remaining second-wave movement residuals. Bullet suppression, enemy suppression-decay order, bounding route clearing, enemy stamina recovery and the tick-9,000 weather boundary now reproduce all 260 approach records exactly.
+- [x] Port the third wave (Skirmish Line) through exact clearance. Combined-assault squads, a machine-gun team with deployment and a 70-degree arc, bullet and blast tree damage, fallen-timber cover, unit separation, building occupation with floor eye heights, morale/psychology, bounding-overwatch pairing and enemy run pacing now match all 279 sampled formation records and all 744 combat milestones through tick 13,592. All 320 wave-three shots, the grenade throw, every score change and the wave clear match; the run ends with 64 points, 18 integrity and 205 score.
+- [x] Port the fourth wave (Shock Troops) through exact clearance. Infiltration pair lanes, assault infantry stats, infiltrator-wide approach scoring, breakthrough casualty alarms and per-enemy morale timing now match all 109 sampled formation records and all 745 simulation milestones through tick 15,581. All eight breakthroughs, the wave clear, day/night start and the final 80 points, 10 integrity and 220 score match.
+- [ ] Start from a captured sector, with four riflemen and 22 points. Port deployment, recruitment, selection, movement, cover, sight, firing, damage, enemy entry, breaches, rewards and defeat. Preserve update order from `src/simulation/simulation.ts`. Separate simulation state from interpolated render data and one-shot sound events. The first four waves are verified; remaining roles, weapons, terrain effects and wave styles are still required.
+- [ ] Separate the first-wave simulation from the desktop loop so input, rendering interpolation and sound events are independent of game state.
+- [ ] Draw terrain and units with the real native renderer. Provide camera movement, picking, orders, squad status, wave call, pause and restart. Play from deployment through one complete wave and regroup or defeat. Compare both outcomes with reference replays and exercise mouse and keyboard without a debugger.
+
+## 4. Playable generated sectors
+
+- [ ] Replace fixture terrain with seeded generation, elevation, roads, water, bridges, navigation, regional structures, vegetation, animals and destructible cover. Compare map inventories, spawn points, reachability, line of sight and post-destruction paths across regions and sizes.
+- [ ] Port all roles, weapons, vehicles, AI, morale, suppression, casualties, formations, queued orders, building, mines, resupply, support, environment, weather, time of day, wave styles and scoring. Translate the corresponding tests as each subsystem lands. Verify interactions with multi-wave replays and the balance seed suite.
+- [ ] Complete procedural 3D presentation using `src/render/BattleRenderer3D.ts` and `ASSETS.md` as references. Recreate architecture, animation, shadows, damage, particles, camera tools and tactical overlays. Preserve the source artwork and credits. Verify regional scenes, selection under occlusion and the largest battlefield under load.
+
+**Gate** — Play a full generated sector through the final wave and north exit, including a planned squad action, building destruction and a casualty. Reproduce the same results headlessly.
+
+## 5. Persistent campaigns and migration
+
+- [x] Add versioned JSON save and load for the first-wave state under `%LOCALAPPDATA%\LastLine`. F5/F9 and autosave use a same-volume temporary file, keep `save.json.bak`, reject corrupt or foreign data and fall back to the backup. `--save-check` and the deployment smoke test cover round trip, backup recovery and invalid files.
+- [ ] Extend versioned local files to preferences, best scores, deployment unlocks, campaign state and recovery matching `src/persistence.ts`. Test interrupted writes, unavailable storage and visible failures.
+- [ ] Provide a one-time export procedure for the original game's origin and a native file importer. Support raw snapshot JSON and a bundle containing `lastline/save/v1`, `lastline/prefs/v1`, `lastline/best/v1` and `lastline/deployed/v1`. Validate before replacement, preview conflicts and keep originals intact. Do not require browser access for ordinary play.
+- [ ] Port campaign stories, country selection, sector transitions, route and supply choices, survivor progression, operation objectives, extraction, victory, defeat and endless continuation. Test save and reload during preparation, combat and transitions against uninterrupted runs. Cover legacy and corrupt fixtures from the persistence and autosave suites.
+
+**Gate** — Complete a three-sector operation interactively. Replay a 100-sector campaign headlessly, check the final transition interactively and continue into endless play. Import an old save, advance, quit and resume with matching squad, progress and RNG.
+
+## 6. Finish desktop presentation and release
+
+- [ ] Rebuild menus, HUD, roster, help, planning, targeting, map review, settings and confirmations from `src/ui` and `src/game/controller.ts`. Test hotkeys, pointer gestures, touch where available, focus loss, scaling, small windows, reduced motion and screen shake. Translate browser acceptance cases into native input scripts and screenshot checks.
+- [ ] Port soundscape, synthesized effects, radio, voice selection, banter, mixing and preferences. Audit asset manifests and notices. Check simultaneous effects, pause, device changes, disabled audio and missing clips. Confirm audio cannot affect gameplay RNG.
+- [ ] Run `blood test`, `blood check`, `blood lint` and a release build with the pinned compiler. Run replay, migration, native interaction and performance suites. Check long sessions for resource growth. Resolve every unexplained gameplay mismatch and record any accepted visual differences.
+- [ ] Package a portable Windows release with assets, shaders, dependencies, notices, controls, import instructions and build documentation. Launch offline from a clean directory with no developer tools on PATH. Verify new game, save, restart and Continue. Keep rollback available through the reference revision and backed-up saves.
+
+**Done** — Every inventory entry has a verified native equivalent or a documented browser-only reason for retirement. The standalone executable passes the release checks. Update the main README to lead with native play. Leave removal of the original project for separate review.
+
+
+
+
+
+

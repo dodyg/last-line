@@ -1,0 +1,47 @@
+namespace lastline
+
+// Normal click replaces the selection. Shift toggles one soldier without
+// disturbing the rest, matching the squad roster controls.
+priv fn choose_selection(ids: [u64], clicked: Option<u64>, add: bool) -> Vec<u64> {
+    let result: Vec<u64> = []
+    if add {
+        for existing in ids {
+            if clicked is .Some(id) && existing == id { continue }
+            result.push(existing)
+        }
+        if clicked is .Some(id) && !selected_id(ids, id) { result.push(id) }
+    } else if clicked is .Some(id) {
+        result.push(id)
+    }
+    result
+}
+
+priv fn selected_id(ids: [u64], id: u64) -> bool {
+    for existing in ids {
+        if existing == id { return true }
+    }
+    false
+}
+
+priv fn is_double_right(now: f64, previous: f64, x: f64, y: f64, last_x: f64, last_y: f64) -> bool {
+    now - previous <= 350.0 && distance2(Point { x, y }, Point { x: last_x, y: last_y }) <= 144.0
+}
+
+test "shift toggles one soldier and normal clicks replace selection" {
+    let empty: Vec<u64> = []
+    let ids = choose_selection(empty.view_of(), .Some(17), false)
+    assert ids.len() == 1 && ids[0] == 17
+    let pair = choose_selection(ids.view_of(), .Some(18), true)
+    assert pair.len() == 2 && pair.contains(18)
+    let removed = choose_selection(pair.view_of(), .Some(17), true)
+    assert removed.len() == 1 && removed[0] == 18
+    let replaced = choose_selection(removed.view_of(), .Some(19), false)
+    assert replaced.len() == 1 && replaced[0] == 19
+}
+
+test "double right-click uses time and distance thresholds" {
+    assert is_double_right(500.0, 400.0, 100.0, 100.0, 104.0, 104.0)
+    assert !is_double_right(800.0, 400.0, 100.0, 100.0, 100.0, 100.0)
+    assert !is_double_right(500.0, 400.0, 140.0, 100.0, 100.0, 100.0)
+}
+

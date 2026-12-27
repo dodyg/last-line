@@ -1,0 +1,315 @@
+namespace lastline
+
+@derive(std.Json)
+priv struct Building {
+    id: u64
+    kind: str
+    pos: Point
+    cols: u64
+    rows: u64
+    floors: u64
+    rooftopAccess: bool
+    roofStyle: str
+    health: f64
+}
+
+priv fn draw_building(site: Building) needs { Desktop } {
+    let x = site.pos.x.to_f32()
+    let y = site.pos.y.to_f32()
+    let w = site.cols.to_f32() * 24.0
+    let h = site.rows.to_f32() * 24.0
+    let rise = 6.0 + site.floors.to_f32() * 5.0
+    let top = y - rise
+    let front = top + h
+    Desktop.rect(x + 6.0, y + 5.0, w, h, 0x484b36)
+    Desktop.rect(x, front, w, rise, 0xc4ae84)
+    Desktop.rect(x, front, w, 3.0, 0x776248)
+    for i in 0..site.cols {
+        let bay = x + i.to_f32() * 24.0
+        Desktop.rect(bay + 5.0, front + 4.0, 5.0, 5.0, 0x394141)
+        Desktop.rect(bay + 14.0, front + 4.0, 5.0, 5.0, 0x394141)
+    }
+    Desktop.rect(x + w * 0.5 - 4.0, y + h - 9.0, 8.0, 9.0, 0x4a3728)
+    let pitched = site.roofStyle == "pitched"
+    let tiles: u32 = if pitched { 0x995038 } else { 0x686765 }
+    let lit: u32 = if pitched { 0xbc6d49 } else { 0x878480 }
+    Desktop.rect(x - 1.0, top, w + 2.0, h, tiles)
+    if pitched {
+        Desktop.rect(x - 1.0, top, w + 2.0, h / 2.0, lit)
+        for i in 1..site.rows * 4 {
+            Desktop.rect(x, top + i.to_f32() * 6.0, w, 1.0, 0x844632)
+        }
+        Desktop.rect(x - 1.0, top + h / 2.0, w + 2.0, 2.0, 0xe09564)
+    } else {
+        Desktop.rect(x + 3.0, top + 3.0, w - 6.0, h - 6.0, lit)
+        Desktop.rect(x, top, w, 2.0, 0xd0c3a2)
+        Desktop.rect(x, top, 2.0, h, 0xb8aa90)
+    }
+    Desktop.rect(x + 9.0, top + 8.0, 9.0, 10.0, 0x59483e)
+    Desktop.rect(x + 8.0, top + 6.0, 7.0, 6.0, 0xceb790)
+    if site.kind == "castle" {
+        for dx in 0..2 {
+            for dy in 0..2 {
+                let tx = x + dx.to_f32() * (w - 30.0)
+                let ty = top + dy.to_f32() * (h - 30.0)
+                Desktop.rect(tx, ty, 30.0, 30.0, 0xc3af8e)
+                Desktop.rect(tx + 2.0, ty + 2.0, 26.0, 26.0, 0x454d52)
+                Desktop.rect(tx + 2.0, ty + 2.0, 13.0, 26.0, 0x66727a)
+                Desktop.rect(tx + 12.0, ty + 12.0, 6.0, 6.0, 0xbba681)
+            }
+        }
+        Desktop.rect(x + 37.0, top + 30.0, w - 74.0, h - 60.0, 0x554d42)
+        Desktop.rect(x + 41.0, top + 36.0, w - 82.0, h - 70.0, 0xbda783)
+    } else if site.kind == "church" {
+        Desktop.rect(x + 5.0, top + 12.0, 26.0, 34.0, 0x494d55)
+        Desktop.rect(x + 16.0, top + 17.0, 4.0, 20.0, 0xf2d094)
+        Desktop.rect(x + 11.0, top + 23.0, 14.0, 4.0, 0xf2d094)
+    }
+}
+
+
+
+@derive(std.Json)
+priv struct Garrison {
+    site: u64
+    entrance: Point
+    window: Point
+    climb: u64
+    level: u64 = 0
+    roof: bool = false
+    slot: u64 = 0
+}
+
+priv fn window_at(site: Building, slot: u64, roof: bool) -> Point {
+    let w = site.cols.to_f64() * 24.0
+    let h = site.rows.to_f64() * 24.0
+    let f: f64 = if slot % 2 == 0 { 0.28 } else { 0.72 }
+    let inset: f64 = if roof { 7.0 } else { -2.0 }
+    let x = site.pos.x
+    let y = site.pos.y
+    match slot / 2 {
+        0 => Point { x: x + w * f, y: y + inset }
+        1 => Point { x: x + w - inset, y: y + h * f }
+        2 => Point { x: x + w * f, y: y + h - inset }
+        _ => Point { x: x + inset, y: y + h * f }
+    }
+}
+
+priv fn door(grid: Grid, site: Building, pos: Point) -> Option<Point> {
+    let w = site.cols.to_f64() * 24.0
+    let h = site.rows.to_f64() * 24.0
+    let x = site.pos.x
+    let y = site.pos.y
+    let doors = [
+        Point { x: x + w / 2.0, y: y + h + 12.0 },
+        Point { x: x + w / 2.0, y: y - 12.0 },
+        Point { x: x - 12.0, y: y + h / 2.0 },
+        Point { x: x + w + 12.0, y: y + h / 2.0 }
+    ]
+    let nearest: Option<Point> = .None
+    let best: f64 = 1e20
+    for entry in doors {
+        if snap(grid, entry, 1) is .Some(at) {
+            let d = distance2(pos, at)
+            if d < best {
+                nearest = .Some(at)
+                best = d
+            }
+        }
+    }
+    nearest
+}
+
+priv fn contains_building(site: Building, p: Point, cell: f64) -> bool {
+    p.x >= site.pos.x && p.x < site.pos.x + site.cols.to_f64() * cell &&
+        p.y >= site.pos.y && p.y < site.pos.y + site.rows.to_f64() * cell
+}
+
+priv fn building_doors(grid: Grid, site: Building) -> Vec<Point> {
+    let cell = grid.cell.to_f64()
+    let w = site.cols.to_f64() * cell
+    let h = site.rows.to_f64() * cell
+    let raw = [
+        Point { x: site.pos.x + w / 2.0, y: site.pos.y + h + cell / 2.0 },
+        Point { x: site.pos.x + w / 2.0, y: site.pos.y - cell / 2.0 },
+        Point { x: site.pos.x - cell / 2.0, y: site.pos.y + h / 2.0 },
+        Point { x: site.pos.x + w + cell / 2.0, y: site.pos.y + h / 2.0 }
+    ]
+    let result: Vec<Point> = []
+    for entry in raw {
+        if snap(grid, entry, 1) is .Some(at) && !contains_building(site, at, cell) { result.push(at) }
+    }
+    result
+}
+
+priv fn seek_building(mut enemy: Soldier, grid: Grid, defenders: Vec<Soldier>, attackers: Vec<Soldier>, tick: u64) -> bool {
+    if enemy.role != 0 || enemy.building_delay != 0 || enemy.id % 3 != 0 || (tick + enemy.id) % 30 != 0 { return false }
+    let used_sites: Vec<u64> = []
+    for pass in 0..grid.buildings.len() {
+        let best_index = std.u64.MAX
+        let best_distance: f64 = 1e20
+        for i in 0..grid.buildings.len() {
+            let used = for id in used_sites { if id == i { break true } } else { false }
+            if used { continue }
+            let d = distance2(grid.buildings[i].pos, enemy.pos)
+            if d < best_distance {
+                best_distance = d
+                best_index = i
+            }
+        }
+        if best_index == std.u64.MAX { break }
+        used_sites.push(best_index)
+        let site = grid.buildings[best_index]
+        if site.health <= 0.0 || distance2(site.pos, enemy.pos) > 145.0 * 145.0 { continue }
+        let roof = site.rooftopAccess && enemy.id % 2 == 0
+        let level = site.floors - 1
+        let target_level = if roof { site.floors } else { level }
+        let point = window_at(site, 4, roof)
+        let threatened = for unit in defenders {
+            if unit.health > 0.0 && distance2(unit.pos, point) < weapon_range(enemy) * weapon_range(enemy) { break true }
+        } else { false }
+        if !threatened { continue }
+        let used_slots: Vec<u64> = []
+        for ally in attackers {
+            if ally.id == enemy.id || ally.health <= 0.0 { continue }
+            let ally_site = if ally.building_site > 0 { ally.building_site - 1 }
+                else if ally.order is .Some(o) { o.site } else { std.u64.MAX }
+            if ally_site != best_index { continue }
+            if ally.building_site > 0 {
+                if ally.building_roof == roof && ally.building_level == (if roof { site.floors } else { level }) {
+                    used_slots.push(ally.building_slot)
+                }
+            } else if ally.order is .Some(o) {
+                if o.roof == roof && o.level == (if roof { site.floors } else { level }) {
+                    used_slots.push(o.slot)
+                }
+            }
+        }
+        let aim_index = std.u64.MAX
+        let aim_distance: f64 = 1e20
+        for i in 0..defenders.len() {
+            if defenders[i].health <= 0.0 { continue }
+            let d = distance2(defenders[i].pos, enemy.pos)
+            if d < aim_distance {
+                aim_distance = d
+                aim_index = i
+            }
+        }
+        let aim = if aim_index < defenders.len() { defenders[aim_index].pos } else { Point { x: enemy.pos.x, y: 720.0 } }
+        let chosen_slot = std.u64.MAX
+        let chosen_distance: f64 = 1e20
+        for slot in 0..8 {
+            let used = for id in used_slots { if id == slot { break true } } else { false }
+            if used { continue }
+            let d = distance2(window_at(site, slot, roof), aim)
+            if d < chosen_distance {
+                chosen_distance = d
+                chosen_slot = slot
+            }
+        }
+        if chosen_slot == std.u64.MAX { continue }
+        let doors = building_doors(grid, site)
+        let sorted: Vec<Point> = []
+        for entry in doors { sorted.push(entry) }
+        for i in 0..sorted.len() {
+            for j in (i + 1)..sorted.len() {
+                if distance2(sorted[j], enemy.pos) < distance2(sorted[i], enemy.pos) {
+                    let swap = sorted[i]
+                    sorted[i] = sorted[j]
+                    sorted[j] = swap
+                }
+            }
+        }
+        let chosen_entry: Option<Point> = .None
+        let chosen_path: Vec<Point> = []
+        for entry in sorted {
+            let path = route(grid, enemy.pos, entry)
+            if !path.is_empty() {
+                chosen_entry = .Some(entry)
+                chosen_path = path
+                break
+            }
+        }
+        let .Some(entry) = chosen_entry else { continue }
+        enemy.route = chosen_path
+        enemy.order = .Some(Garrison {
+            site: best_index, entrance: entry, window: window_at(site, chosen_slot, roof),
+            climb: 30 + target_level * 24, level: if roof { site.floors } else { level },
+            roof, slot: chosen_slot
+        })
+        return true
+    }
+    false
+}
+
+priv fn update_building_order(mut enemy: Soldier, grid: Grid, tick: u64) -> bool {
+    let .Some(order) = enemy.order else { return false }
+    if order.site >= grid.buildings.len() || grid.buildings[order.site].health <= 0.0 {
+        enemy.order = .None
+        enemy.route.clear()
+        return false
+    }
+    if enemy.pinned { return true }
+    if distance2(enemy.pos, order.entrance) > 4.0 {
+        if enemy.route.is_empty() { enemy.route = route(grid, enemy.pos, order.entrance) }
+        if !enemy.run_pace && enemy.role == 0 && !enemy.pinned && !enemy.crawling && !enemy.terrain_crawling && enemy.stance == 0
+            && enemy.stamina >= 0.75 && (enemy.target_id != 0 || enemy.suppression > 5.0) { enemy.run_pace = true }
+        enemy.running = enemy.run_pace && !enemy.pinned && !enemy.crawling && !enemy.terrain_crawling && enemy.stance == 0 && enemy.stamina > 0.0
+        let moved = advance_unit(mut enemy, grid, 26.0, tick)
+        if enemy.running && moved {
+            enemy.stamina = std.num.max(0.0, enemy.stamina - 1.0 / (240.0 * enemy.training.endurance))
+            if enemy.stamina == 0.0 { enemy.running = false }
+        } else {
+            let recovery: f64 = if moved { 480.0 } else { 300.0 }
+            enemy.stamina = std.num.min(1.0, enemy.stamina + enemy.training.strength / recovery)
+        }
+        if !enemy.running || (moved && enemy.route.is_empty()) { enemy.run_pace = false }
+    } else {
+        enemy.running = false
+        enemy.run_pace = false
+        let next = order
+        next.climb -= 1
+        enemy.order = .Some(next.clone())
+        if next.climb == 0 {
+            enemy.building_site = next.site + 1
+            enemy.building_level = next.level
+            enemy.building_roof = next.roof
+            enemy.building_slot = next.slot
+            enemy.pos = next.window
+            enemy.order = .None
+            enemy.route.clear()
+        }
+    }
+    true
+}
+
+priv fn leave_building(mut enemy: Soldier, grid: Grid) -> bool {
+    if enemy.building_site == 0 { return false }
+    let site_index = enemy.building_site - 1
+    if site_index >= grid.buildings.len() { enemy.building_site = 0; return false }
+    let site = grid.buildings[site_index]
+    let doors = building_doors(grid, site)
+    let best: Option<Point> = .None
+    let best_distance: f64 = 1e20
+    for entry in doors {
+        if distance2(entry, enemy.pos) < best_distance {
+            best = .Some(entry)
+            best_distance = distance2(entry, enemy.pos)
+        }
+    }
+    let .Some(exit) = best else { return false }
+    enemy.pos = exit
+    enemy.building_site = 0
+    enemy.building_level = 0
+    enemy.building_roof = false
+    enemy.building_slot = 0
+    enemy.building_delay = 450
+    enemy.route.clear()
+    true
+}
+
+
+
+
+
+

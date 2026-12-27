@@ -1,0 +1,32 @@
+namespace lastline
+
+// Keep fractional time across paused frames. Match controller.ts even on a stall.
+priv fn advance(mut remainder: f64, elapsed: f64, fast: bool, frozen: bool) -> u32 {
+    if frozen { return 0 }
+    let interval: f64 = 1000.0 / 30.0
+    let rate: f64 = if fast { 2.0 } else { 1.0 }
+    remainder += std.num.min(elapsed, 250.0) * rate
+    let ticks: u32 = 0
+    while remainder >= interval && ticks < 5 {
+        remainder -= interval
+        ticks += 1
+    }
+    if remainder >= interval * 5.0 { remainder = 0.0 }
+    ticks
+}
+
+test "pause, planning and speed retain fractional time" {
+    let ms: f64 = 0.0
+    assert advance(mut ms, 20.0, false, false) == 0
+    assert advance(mut ms, 250.0, true, true) == 0
+    assert ms == 20.0
+    assert advance(mut ms, 24.0, true, false) == 2
+}
+
+test "frame cap and backlog discard match the controller" {
+    let ms: f64 = 0.0
+    assert advance(mut ms, 1500.0, false, false) == 5
+    assert advance(mut ms, 0.0, false, false) == 2
+    assert advance(mut ms, 250.0, true, false) == 5
+    assert ms == 0.0
+}

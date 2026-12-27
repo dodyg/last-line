@@ -1,0 +1,128 @@
+namespace lastline
+
+@derive(std.Json)
+priv struct Snapshot {
+    version: u32 = 1
+    defense: Defense
+    battle: Battle
+    sector: Sector
+}
+
+priv fn usable(snapshot: Snapshot) -> bool {
+    let grid = snapshot.sector.grid
+    snapshot.version == 1 &&
+        grid.cell == 24 && grid.cols == 40 && grid.rows == 30 &&
+        grid.kinds.len() == 1200 && grid.blocked.len() == 1200 &&
+        snapshot.sector.initial.units.len() <= 14 &&
+        snapshot.battle.attackers.len() <= 26 &&
+        snapshot.defense.integrity <= 20 && snapshot.defense.points <= 999
+}
+
+priv fn decode_snapshot(text: str) -> Option<Snapshot> {
+    let parsed: Option<Snapshot> = try {
+        .Some(std.json.decode<Snapshot>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if parsed is .Some(snapshot) && usable(snapshot) { return .Some(snapshot) }
+    .None
+}
+
+priv fn read_snapshot_file(path: str) -> Option<Snapshot> needs { std.sys.Fs } {
+    let present = std.sys.Fs.exists(path) ?? false
+    if !present { return .None }
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
+    decode_snapshot(text)
+}
+
+// Read the primary file first, then the last good backup if it is unreadable
+// or fails validation. Missing, corrupt or foreign saves never crash the game.
+priv fn load_snapshot(path: str) -> Option<Snapshot> needs { std.sys.Fs } {
+    if read_snapshot_file(path) is .Some(snapshot) { return .Some(snapshot) }
+    read_snapshot_file("$path.bak")
+}
+
+// Stage the UTF-8 JSON in a sibling temporary file before replacing the
+// previous save. `commit_file` keeps a backup and requests a durable move.
+priv fn save_current(path: str, d: Defense, battle: Battle, sector: Sector) -> bool needs { std.sys.Fs, Desktop } {
+    let snapshot = Snapshot {
+        defense: d,
+        battle: battle.clone(),
+        sector: sector.clone()
+    }
+    write_snapshot(path, snapshot)
+}
+
+priv fn clear_save(path: str) needs { Desktop } {
+    let main = std.bytes.of_str(path)
+    let _main = Desktop.remove_file(main.view_of())
+    let backup = std.bytes.of_str("$path.bak")
+    let _backup = Desktop.remove_file(backup.view_of())
+}
+
+priv fn write_snapshot(path: str, snapshot: Snapshot) -> bool needs { std.sys.Fs, Desktop } {
+    let temp = "$path.tmp"
+    let json = std.json.encode(snapshot)
+    let staged = try {
+        std.sys.write_text(temp, json)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !staged { return false }
+    let from = std.bytes.of_str(temp)
+    let to = std.bytes.of_str(path)
+    Desktop.commit_file(from.view_of(), to.view_of()) != 0
+}
+
+test "snapshot encoding preserves the first wave state" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let unit = Soldier { id: 17, pos: Point { x: 330.0, y: 600.0 }, health: 100.0, lane: 516.0 }
+    let initial = Deployment { units: [move unit], points: 22, integrity: 20, nextEntityId: 22, seed: 11 }
+    let enemy = Soldier { id: 22, pos: Point { x: 516.0, y: 54.7 }, health: 70.0, lane: 516.0 }
+    let battle = Battle { attackers: [move enemy], tick: 200, rng: 567894484, active: true }
+    let snapshot = Snapshot {
+        defense: Defense { points: 20, integrity: 20, prep_ticks: 0, clean_candidate: true },
+        battle: move battle,
+        sector: Sector { grid: move grid, initial: move initial }
+    }
+    let text = std.json.encode(snapshot)
+    snapshot.version = 1
+    let decoded = decode_snapshot(text).unwrap_or(Snapshot {
+        defense: Defense {}, battle: Battle { rng: 1 }, sector: Sector { grid: Grid {
+            cols: 1, rows: 1, cell: 1, kinds: [], blocked: [] }, initial: Deployment {
+            units: [], points: 0, integrity: 0, nextEntityId: 0, seed: 1 } }
+    })
+    assert decoded.battle.tick == 200 && decoded.battle.active
+    assert decoded.battle.attackers[0].id == 22
+    assert decoded.sector.initial.units[0].pos.x == 330.0
+    assert decoded.defense.points == 20
+}
+
+test "corrupt and foreign snapshots are rejected" {
+    assert decode_snapshot("not json").is_none()
+    assert decode_snapshot("{\"version\":2}").is_none()
+}
+
+
+// Headless check of the write, backup, reload and fallback paths.
+priv fn save_self_check(path: str, mut sector: Sector) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    prepare(mut sector)
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    let b = Battle { rng: sector.initial.seed, tick: 10 }
+    if !save_current(path, d, b, sector) { return 1 }
+    let .Some(first) = load_snapshot(path) else { return 2 }
+    if first.battle.tick != 10 { return 3 }
+    b.tick = 20
+    if !save_current(path, d, b, sector) { return 4 }
+    std.sys.write_text(path, "corrupted")?
+    let .Some(recovered) = load_snapshot(path) else { return 5 }
+    if recovered.battle.tick != 10 { return 6 }
+    clear_save(path)
+    if load_snapshot(path) is .Some(recovered) { return 7 }
+    std.sys.Stdio.write_out("Persistence round trip verified\n")?
+    0
+}
+
+

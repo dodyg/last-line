@@ -1,0 +1,263 @@
+namespace lastline
+
+priv fn field(grid: Grid) needs { Desktop } {
+    for i in 0..grid.kinds.len() {
+        let kind = grid.kinds[i]
+        let p = center(i, grid)
+        let x = p.x.to_f32()
+        let y = p.y.to_f32()
+        let color: u32 = match kind {
+            6 => 0x78654a
+            15 => 0xb4986d
+            18 => 0x998553
+            7 => 0x504c3e
+            _ => if i % 3 == 0 { 0x788250 } else { 0x747f4b }
+        }
+        Desktop.rect(x - 12.0, y - 12.0, 24.0, 24.0, color)
+    }
+    for i in 0..grid.kinds.len() {
+        let kind = grid.kinds[i]
+        let p = center(i, grid)
+        let x = p.x.to_f32()
+        let y = p.y.to_f32()
+        if kind == 7 { continue }
+        if kind == 11 || kind == 13 || kind == 20 {
+            Desktop.rect(x - 6.0, y - 6.0, 19.0, 20.0, 0x414d30)
+            Desktop.rect(x - 10.0, y - 10.0, 18.0, 16.0, 0x344b2f)
+            Desktop.rect(x - 9.0, y - 10.0, 12.0, 9.0, 0x527039)
+        } else if grid.blocked[i] != 0 || kind == 23 {
+            Desktop.rect(x - 12.0, y - 3.0, 24.0, 6.0, 0x473f31)
+            Desktop.rect(x - 12.0, y - 5.0, 24.0, 3.0, 0xc2ad83)
+        }
+    }
+    for building in grid.buildings { draw_building(building) }
+    for i in 0..40 {
+        Desktop.rect(i.to_f32() * 24.0, 560.0, 13.0, 2.0, 0xffdd8a)
+        Desktop.rect(i.to_f32() * 24.0, 664.0, 13.0, 2.0, 0xff9574)
+    }
+}
+
+priv fn draw_soldier(unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
+    if unit.health <= 0.0 { return }
+    let x = unit.pos.x.to_f32()
+    let y = unit.pos.y.to_f32()
+    if unit.firing_at is .Some(target) {
+        for step in 1..24 {
+            let f = step.to_f32() / 24.0
+            Desktop.rect(x + (target.x.to_f32() - x) * f, y + (target.y.to_f32() - y) * f, 3.0, 2.0, 0xffdd87)
+        }
+    }
+    if selected {
+        Desktop.rect(x - 12.0, y - 12.0, 24.0, 24.0, 0xffda72)
+        for point in unit.route {
+            Desktop.rect(point.x.to_f32(), point.y.to_f32(), 4.0, 4.0, 0xffda72)
+        }
+    }
+    Desktop.rect(x - 8.0, y - 8.0, 18.0, 19.0, 0x272c23)
+    let coat: u32 = if enemy { 0x9d4940 } else { 0x496355 }
+    Desktop.rect(x - 7.0, y - 7.0, 14.0, 15.0, coat)
+    Desktop.rect(x - 4.0, y - 5.0, 8.0, 8.0, 0xbeb892)
+    Desktop.rect(x + 5.0, if enemy { y } else { y - 17.0 }, 3.0, 17.0, 0x302620)
+    Desktop.rect(x - 9.0, y + 13.0, 18.0 * unit.health.to_f32() / (if enemy { 70.0 } else { 100.0 }), 3.0,
+        if enemy { 0xff8762 } else { 0xb9e391 })
+}
+
+priv fn play(save: str) -> u8 needs { Desktop, std.sys.Fs } fails { std.Malformed, std.json.Bad } {
+    let bytes = Vec.filled<u8>(65536, 0)
+    let size = Desktop.load_sector(mut bytes.items.slice_mut(0, 65536))
+    if size == 0 { return 1 }
+    let json = std.text.from_utf8_slice(bytes.view_of()[0..size])?
+    let sector = std.json.decode<Sector>(json)?
+    if sector.grid.cell != 24 || sector.grid.cols != 40 || sector.grid.rows != 30 ||
+        sector.grid.kinds.len() != 1200 || sector.grid.blocked.len() != 1200 { return 1 }
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    prepare(mut sector)
+    let battle = Battle { rng: sector.initial.seed }
+    let selected: Vec<u64> = []
+    let saved_routes: Vec<Vec<Point>> = []
+    let saved_running: Vec<bool> = []
+    let camera = Camera {}
+    let last = Desktop.ms()
+    let last_save = last
+    let last_right = -10000.0
+    let right_x: f64 = 0.0
+    let right_y: f64 = 0.0
+    let remainder: f64 = 0.0
+    let paused = false
+    let fast = false
+    let planning = false
+    let dirty = false
+    let saved_tick: u64 = 999999999
+    let note = ""
+    let note_until: f64 = 0.0
+    loop {
+        let status = Desktop.frame()
+        if status < 0 { return 1 }
+        if status == 0 {
+            if dirty {
+                save_current(save, d, battle, sector)
+            }
+            return 0
+        }
+        let key = Desktop.action()
+        let now = Desktop.ms()
+        if key == 110 {
+            clear_save(save)
+            return 2
+        }
+        if key == 27 {
+            if planning {
+                for i in 0..sector.initial.units.len() {
+                    if i < saved_routes.len() {
+                        sector.initial.units[i].route = saved_routes[i].clone()
+                    }
+                    if i < saved_running.len() {
+                        sector.initial.units[i].running = saved_running[i]
+                    }
+                }
+                saved_routes.clear()
+                saved_running.clear()
+                planning = false
+                note = "Orders discarded"
+                note_until = now + 1800.0
+            } else {
+                if dirty {
+                    save_current(save, d, battle, sector)
+                }
+                return 0
+            }
+        }
+        if key == 1001 {
+            if save_current(save, d, battle, sector) {
+                note = "Saved"
+            } else {
+                note = "Save failed"
+            }
+            note_until = now + 1800.0
+            dirty = false
+        }
+        if key == 1002 {
+            if load_snapshot(save) is .Some(snapshot) {
+                sector = snapshot.sector
+                battle = snapshot.battle
+                d = snapshot.defense
+                selected.clear()
+                saved_routes.clear()
+                saved_running.clear()
+                planning = false
+                remainder = 0.0
+                dirty = false
+                note = "Loaded"
+            } else {
+                note = "No valid save"
+            }
+            note_until = now + 1800.0
+        }
+        if key == 112 {
+            if planning {
+                planning = false
+                saved_routes.clear()
+                saved_running.clear()
+                note = "Orders active"
+            } else {
+                planning = true
+                saved_routes.clear()
+                saved_running.clear()
+                for unit in sector.initial.units {
+                    saved_routes.push(unit.route.clone())
+                    saved_running.push(unit.running)
+                }
+                note = "Planning"
+            }
+            note_until = now + 1800.0
+        }
+        if key == 99 && !battle.active && d.integrity > 0 && !paused && !planning && battle.losses == 0 {
+            if begin(mut battle, mut d, sector) {
+                dirty = true
+            } else {
+                note = "Next wave is not ported yet"
+                note_until = now + 1800.0
+            }
+        }
+        if key == 32 { paused = !paused }
+        if key == 102 { fast = !fast }
+        let pointer = Point { x: Desktop.x(), y: Desktop.y() }
+        update_camera(mut camera, now - last, key, pointer)
+        let inside = pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0
+        let pos = world(camera, pointer)
+        if key == 1 && inside && !paused {
+            let clicked: Option<u64> = .None
+            for unit in sector.initial.units {
+                if unit.health > 0.0 && distance2(unit.pos, pos) < 400.0 { clicked = .Some(unit.id) }
+            }
+            let next = choose_selection(selected.view_of(), clicked, Desktop.shift())
+            selected = next
+        }
+        if key == 114 && inside && !paused && !planning && !battle.active {
+            if deploy(mut sector, mut d, pos) is .Some(id) {
+                selected.clear()
+                selected.push(id)
+                dirty = true
+            }
+        }
+        if key == 2 && inside && !paused {
+            let double = is_double_right(now, last_right, pos.x, pos.y, right_x, right_y)
+            if snap(sector.grid, pos, 2) is .Some(goal) {
+                for unit in mut sector.initial.units {
+                    if selected_id(selected.view_of(), unit.id) && unit.health > 0.0 && !unit.pinned {
+                        unit.route = route(sector.grid, unit.pos, goal)
+                        unit.running = double && !unit.crawling && unit.stamina > 0.0
+                        dirty = true
+                    }
+                }
+            }
+            last_right = now
+            right_x = pos.x
+            right_y = pos.y
+        }
+        let steps = advance(mut remainder, now - last, fast, paused || planning)
+        last = now
+        let was_active = battle.active
+        for _ in 0..steps {
+            step(mut battle, mut d, mut sector)
+        }
+        if was_active && !battle.active { dirty = true }
+        if battle.active && battle.tick % 30 == 0 && battle.tick != saved_tick {
+            dirty = true
+            saved_tick = battle.tick
+        }
+        if dirty && !planning && now - last_save >= 500.0 {
+            if save_current(save, d, battle, sector) {
+                note = "Saved"
+            } else {
+                note = "Save failed"
+            }
+            note_until = now + 1600.0
+            dirty = false
+            last_save = now
+        }
+        let visible_note = if now < note_until { note } else { "" }
+        draw(sector, battle, d, selected.view_of(), planning, paused, fast, visible_note)
+        Desktop.present()
+    }
+}
+
+priv fn draw(sector: Sector, battle: Battle, d: Defense, selected: [u64], planning: bool, paused: bool, fast: bool, note: str) needs { Desktop } {
+    field(sector.grid)
+    for unit in sector.initial.units { draw_soldier(unit, selected_id(selected, unit.id), false) }
+    for enemy in battle.attackers { draw_soldier(enemy, false, true) }
+    for g in battle.grenades {
+        if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, g.pos.y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
+    }
+    let speed = if planning { "PLANNING" } else if paused { "PAUSED" } else if fast { "2x" } else { "1x" }
+    let phase = if battle.active {
+        if d.cleared < sector.waves.len() { sector.waves[d.cleared].label } else { "WAVE" }
+    } else if d.integrity == 0 || battle.losses > 0 { "DEFEAT" } else if d.cleared > 0 {
+        if d.prep_ticks > 0 { "PREP ${d.prep_ticks / 30}" } else { "WAVE HELD" }
+    } else { "DEPLOY" }
+    let cost = recruit_cost(4, sector.initial.units.len())
+    let squad = selected.len()
+    let status = if note.is_empty() { "" } else { "       $note" }
+    Desktop.hud("LAST LINE     /     $phase      $speed       ${d.points} pts       Line ${d.integrity}       Score ${d.score}       Squad $squad       Rifleman $cost pts$status")
+}
+

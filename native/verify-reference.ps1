@@ -1,0 +1,260 @@
+# Compare the opening formation and approach against the real saved simulation.
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$root = Join-Path $PSScriptRoot '../artifacts/reference'
+$states = Get-Content "$root/first-sector.saves.json" -Raw | ConvertFrom-Json
+$expected = @{}
+foreach ($state in $states) {
+    if ($state.ticks -notin 1,200) { continue }
+    foreach ($unit in $state.units) { $expected["$($state.ticks)/$($unit.id)"] = $unit }
+}
+if ($expected.Count -ne 15) { throw 'Unexpected fixture. Regenerate using scripts/reference/capture.mjs.' }
+foreach ($point in (Get-Content "$root/first-sector.approach.json" -Raw | ConvertFrom-Json)) {
+    $expected["$($point.tick)/$($point.id)"] = $point
+}
+$recordCount = $expected.Count
+$exe = "$PSScriptRoot/out/arm64/LastLine.exe"
+& $exe --replay $root
+$output = & $exe --simulate "$PSScriptRoot/first-sector.json"
+foreach ($line in $output) {
+    if ($line -notmatch '^(checkpoint|approach) ') { Write-Output $line; continue }
+    $tag, $tick, $id, $x, $y, $morale, $lane = $line.Split(' ')
+    $key = "$tick/$id"
+    $unit = $expected[$key]
+    if (!$unit) { throw "Unexpected unit $key" }
+    $fields = if ($tag -eq "approach") { @{x=$unit.x; y=$unit.y} }
+        else { @{x=$unit.pos.x; y=$unit.pos.y; morale=$unit.morale} }
+    $actual = @{x=$x; y=$y; morale=$morale; lane=$lane}
+    if ($unit.team -eq 'enemy') { $fields.lane = $unit.laneX }
+    foreach ($field in $fields.Keys) {
+        if ([Math]::Abs([double]$actual[$field] - [double]$fields[$field]) -gt 1e-9) {
+            throw "Tick $tick unit $id $field expected $($fields[$field]) got $($actual[$field])"
+        }
+    }
+    $expected.Remove($key)
+}
+if ($expected.Count) { throw "Missing checkpoints $($expected.Keys -join ', ')" }
+Write-Output "Verified $recordCount unit records through tick 1105."
+
+# Compare combat milestones in order. A matching final score alone can hide
+# different decisions, missed shots and a different time to clear the wave.
+$events = [Collections.Generic.List[string]]::new()
+$grenades = 0
+$previousScore = 0
+foreach ($line in [IO.File]::ReadLines((Resolve-Path "$root/first-sector.jsonl"))) {
+    $row = $line | ConvertFrom-Json
+    foreach ($event in $row.events) {
+        if ($event.type -eq 'grenadeThrown') {
+            $grenades++
+            $events.Add("grenade tick=$($row.tick) count=$grenades")
+        }
+        if ($event.type -eq 'shot') {
+            $rng = [long]$row.rng -band 4294967295L
+            $events.Add("shot tick=$($row.tick) rng=$rng")
+        }
+    }
+    if ($row.score -ne $previousScore) {
+        $events.Add("score tick=$($row.tick) score=$($row.score)")
+        $previousScore = $row.score
+    }
+}
+$events.Add("Native first defense tick=$($row.tick) points=$($row.points) integrity=$($row.integrity) score=$($row.score) cleared=$($row.wave)")
+$actualEvents = @($output | Where-Object { $_ -notmatch '^(checkpoint|approach) ' })
+for ($i=0; $i -lt [Math]::Max($actualEvents.Length,$events.Count); $i++) {
+    if ($actualEvents[$i] -ne $events[$i]) {
+        throw "Combat event $i expected '$($events[$i])' got '$($actualEvents[$i])'"
+    }
+}
+Write-Output "Matched $($events.Count) combat milestones."
+
+# Second wave: verify all sampled formation/movement records through tick 9213
+# and every combat milestone through the exact wave-clear tick.
+$wave2 = @(& $exe --simulate-two "$PSScriptRoot/first-sector.json")
+$approach2 = @{}
+foreach ($point in (Get-Content "$root/first-sector-wave2.approach.json" -Raw | ConvertFrom-Json)) {
+    $approach2["$($point.tick)/$($point.id)"] = $point
+}
+$seen2 = @{}
+foreach ($line in $wave2) {
+    if ($line -notmatch '^wave2 (\d+) (\d+) (friendly|enemy) ([\d.-]+) ([\d.-]+) ([\d.-]+)$') { continue }
+    $tick = [int]$Matches[1]
+    $key = "$tick/$($Matches[2])"
+    if (!$approach2.ContainsKey($key)) { continue }
+    $expectedPoint = $approach2[$key]
+    $actualX = [double]$Matches[4]
+    $actualY = [double]$Matches[5]
+    if ([Math]::Abs($actualX - [double]$expectedPoint.x) -gt 1e-9 -or
+        [Math]::Abs($actualY - [double]$expectedPoint.y) -gt 1e-9) {
+        throw "Wave-two tick $tick unit $($Matches[2]) expected $($expectedPoint.x),$($expectedPoint.y) got $actualX,$actualY"
+    }
+    $seen2[$key] = $true
+}
+foreach ($key in $approach2.Keys) {
+    if (!$seen2.ContainsKey($key)) { throw "Missing wave-two checkpoint $key" }
+}
+Write-Output "Verified $($approach2.Count) wave-two formation records through tick 9213."
+
+$expected2 = [Collections.Generic.List[string]]::new()
+$grenades2 = 0
+$previousScore2 = 0
+$finalRow = $null
+foreach ($line in [IO.File]::ReadLines((Resolve-Path "$root/first-sector-wave2.jsonl"))) {
+    $row = $line | ConvertFrom-Json
+    $finalRow = $row
+    $shots = @($row.events | Where-Object { $_.type -eq 'shot' })
+    if ($shots.Count) {
+        $rng = [long]$row.rng -band 4294967295L
+        $expected2.Add("shot tick=$($row.tick) rng=$rng")
+        foreach ($event in $shots) {
+            $hit = if ($event.hit) { 'true' } else { 'false' }
+            $expected2.Add("fire tick=$($row.tick) $($event.shooterTeam) $($event.shooterId) $hit")
+        }
+    }
+    if ($row.score -ne $previousScore2) {
+        $expected2.Add("score tick=$($row.tick) score=$($row.score)")
+        $previousScore2 = $row.score
+    }
+    foreach ($event in $row.events) {
+        if ($event.type -eq 'grenadeThrown') {
+            $grenades2++
+            $expected2.Add("grenade tick=$($row.tick) count=$grenades2")
+        }
+    }
+}
+$expected2.Add("Native two-wave tick=$($finalRow.tick) points=$($finalRow.points) integrity=$($finalRow.integrity) score=$($finalRow.score) cleared=$($finalRow.wave)")
+$actual2 = @($wave2 | Where-Object { $_ -notmatch '^(checkpoint|approach|wave2) ' })
+for ($i = 0; $i -lt [Math]::Max($actual2.Length, $expected2.Count); $i++) {
+    if ($actual2[$i] -ne $expected2[$i]) {
+        throw "Wave-two combat event $i expected '$($expected2[$i])' got '$($actual2[$i])'"
+    }
+}
+Write-Output "Matched $($expected2.Count) wave-two combat milestones through tick $($finalRow.tick)."
+
+
+
+# Third wave: verify every sampled formation record and every combat milestone
+# through the exact wave-clear tick, including building entry and fallen timber.
+$wave3 = @(& $exe --simulate-three "$PSScriptRoot/first-sector.json")
+$approach3 = @{}
+foreach ($point in (Get-Content "$root/first-sector-wave3.approach.json" -Raw | ConvertFrom-Json)) {
+    $approach3["$($point.tick)/$($point.id)"] = $point
+}
+$seen3 = @{}
+foreach ($line in $wave3) {
+    if ($line -notmatch '^wave3 (\d+) (\d+) (friendly|enemy) ([\d.-]+) ([\d.-]+) ([\d.-]+)$') { continue }
+    $tick = [int]$Matches[1]
+    $key = "$tick/$($Matches[2])"
+    if (!$approach3.ContainsKey($key)) { continue }
+    $expectedPoint = $approach3[$key]
+    $actualX = [double]$Matches[4]
+    $actualY = [double]$Matches[5]
+    if ([Math]::Abs($actualX - [double]$expectedPoint.x) -gt 1e-9 -or
+        [Math]::Abs($actualY - [double]$expectedPoint.y) -gt 1e-9) {
+        throw "Wave-three tick $tick unit $($Matches[2]) expected $($expectedPoint.x),$($expectedPoint.y) got $actualX,$actualY"
+    }
+    $seen3[$key] = $true
+}
+foreach ($key in $approach3.Keys) {
+    if (!$seen3.ContainsKey($key)) { throw "Missing wave-three checkpoint $key" }
+}
+Write-Output "Verified $($approach3.Count) wave-three formation records through tick 13592."
+
+$expected3 = [Collections.Generic.List[string]]::new()
+$grenades3 = 0
+$previousScore3 = 0
+$finalRow3 = $null
+foreach ($line in [IO.File]::ReadLines((Resolve-Path "$root/first-sector-wave3.jsonl"))) {
+    $row = $line | ConvertFrom-Json
+    $finalRow3 = $row
+    $shots = @($row.events | Where-Object { $_.type -eq 'shot' })
+    if ($shots.Count) {
+        $rng = [long]$row.rng -band 4294967295L
+        $expected3.Add("shot tick=$($row.tick) rng=$rng")
+        foreach ($event in $shots) {
+            $hit = if ($event.hit) { 'true' } else { 'false' }
+            $expected3.Add("fire tick=$($row.tick) $($event.shooterTeam) $($event.shooterId) $hit")
+        }
+    }
+    if ($row.score -ne $previousScore3) {
+        $expected3.Add("score tick=$($row.tick) score=$($row.score)")
+        $previousScore3 = $row.score
+    }
+    foreach ($event in $row.events) {
+        if ($event.type -eq 'grenadeThrown') {
+            $grenades3++
+            $expected3.Add("grenade tick=$($row.tick) count=$grenades3")
+        }
+    }
+}
+$expected3.Add("Native three-wave tick=$($finalRow3.tick) points=$($finalRow3.points) integrity=$($finalRow3.integrity) score=$($finalRow3.score) cleared=$($finalRow3.wave)")
+$actual3 = @($wave3 | Where-Object { $_ -notmatch '^(checkpoint|approach|wave2|wave3) ' })
+for ($i = 0; $i -lt [Math]::Max($actual3.Length, $expected3.Count); $i++) {
+    if ($actual3[$i] -ne $expected3[$i]) {
+        throw "Wave-three combat event $i expected '$($expected3[$i])' got '$($actual3[$i])'"
+    }
+}
+Write-Output "Matched $($expected3.Count) wave-three combat milestones through tick $($finalRow3.tick)."
+
+# Fourth wave: infiltration pairs, assault infantry, breakthrough timing and the
+# exact wave-clear state. No friendly survivors remain, so this wave is movement
+# and morale/breakthrough parity rather than a firefight.
+$wave4 = @(& $exe --simulate-four "$PSScriptRoot/first-sector.json")
+$approach4 = @{}
+foreach ($point in (Get-Content "$root/first-sector-wave4.approach.json" -Raw | ConvertFrom-Json)) {
+    $approach4["$($point.tick)/$($point.id)"] = $point
+}
+$seen4 = @{}
+foreach ($line in $wave4) {
+    if ($line -notmatch '^wave4 (\d+) (\d+) (friendly|enemy) ([\d.-]+) ([\d.-]+) ([\d.-]+)$') { continue }
+    $tick = [int]$Matches[1]
+    $key = "$tick/$($Matches[2])"
+    if (!$approach4.ContainsKey($key)) { continue }
+    $expectedPoint = $approach4[$key]
+    $actualX = [double]$Matches[4]
+    $actualY = [double]$Matches[5]
+    if ([Math]::Abs($actualX - [double]$expectedPoint.x) -gt 1e-9 -or
+        [Math]::Abs($actualY - [double]$expectedPoint.y) -gt 1e-9) {
+        throw "Wave-four tick $tick unit $($Matches[2]) expected $($expectedPoint.x),$($expectedPoint.y) got $actualX,$actualY"
+    }
+    $seen4[$key] = $true
+}
+foreach ($key in $approach4.Keys) {
+    if (!$seen4.ContainsKey($key)) { throw "Missing wave-four checkpoint $key" }
+}
+Write-Output "Verified $($approach4.Count) wave-four formation records through tick 15581."
+
+$expected4 = [Collections.Generic.List[string]]::new()
+$grenades4 = 0
+$previousScore4 = 0
+$finalRow4 = $null
+foreach ($line in [IO.File]::ReadLines((Resolve-Path "$root/first-sector-wave4.jsonl"))) {
+    $row = $line | ConvertFrom-Json
+    $finalRow4 = $row
+    $shots = @($row.events | Where-Object { $_.type -eq 'shot' })
+    if ($shots.Count) {
+        $rng = [long]$row.rng -band 4294967295L
+        $expected4.Add("shot tick=$($row.tick) rng=$rng")
+        foreach ($event in $shots) {
+            $hit = if ($event.hit) { 'true' } else { 'false' }
+            $expected4.Add("fire tick=$($row.tick) $($event.shooterTeam) $($event.shooterId) $hit")
+        }
+    }
+    if ($row.score -ne $previousScore4) {
+        $expected4.Add("score tick=$($row.tick) score=$($row.score)")
+        $previousScore4 = $row.score
+    }
+    foreach ($event in $row.events) {
+        if ($event.type -eq 'grenadeThrown') {
+            $grenades4++
+            $expected4.Add("grenade tick=$($row.tick) count=$grenades4")
+        }
+    }
+}
+$expected4.Add("Native four-wave tick=$($finalRow4.tick) points=$($finalRow4.points) integrity=$($finalRow4.integrity) score=$($finalRow4.score) cleared=$($finalRow4.wave)")
+$actual4 = @($wave4 | Where-Object { $_ -notmatch '^(checkpoint|approach|wave2|wave3|wave4) ' })
+for ($i = 0; $i -lt [Math]::Max($actual4.Length, $expected4.Count); $i++) {
+    if ($actual4[$i] -ne $expected4[$i]) {
+        throw "Wave-four combat event $i expected '$($expected4[$i])' got '$($actual4[$i])'"
+    }
+}
+Write-Output "Matched $($expected4.Count) wave-four simulation milestones through tick $($finalRow4.tick)."

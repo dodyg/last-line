@@ -1,0 +1,108 @@
+namespace lastline
+
+@derive(Copy, std.Json)
+priv struct Grenade {
+    pos: Point
+    goal: Point
+    exploded: bool = false
+    owner: u64 = 0
+}
+
+priv fn grenade_target(shooter: Soldier, allies: Vec<Soldier>, enemies: Vec<Soldier>, grid: Grid) -> Option<Point> {
+    if shooter.grenades == 0 || shooter.grenade_timer > 0 || shooter.pinned { return .None }
+    let candidates: Vec<u64> = []
+    for i in 0..enemies.len() {
+        let enemy = enemies[i]
+        if enemy.health <= 0.0 || distance2(shooter.pos, enemy.pos) > 220.0 * 220.0 { continue }
+        let safe = for ally in allies {
+            if ally.health > 0.0 && distance2(ally.pos, enemy.pos) <= 62.0 * 62.0 { break false }
+        } else { true }
+        if safe { candidates.push(i) }
+    }
+    let best: Option<Point> = .None
+    let count: u64 = 0
+    let nearest: f64 = 1e20
+    let chosen = std.u64.MAX
+    for i in candidates {
+        let target = enemies[i].pos
+        let hits: u64 = 0
+        for j in candidates {
+            if distance2(target, enemies[j].pos) <= 62.0 * 62.0 { hits += 1 }
+        }
+        if hits < 2 && clear_sight(grid, shooter.pos, target) && !sheltered(grid, shooter.pos, target) { continue }
+        let range = distance2(shooter.pos, target)
+        if hits > count || (hits == count && (range < nearest || (range == nearest && enemies[i].id < chosen))) {
+            best = .Some(target)
+            count = hits
+            nearest = range
+            chosen = enemies[i].id
+        }
+    }
+    best
+}
+
+priv fn blast(mut team: Vec<Soldier>, pos: Point) -> u64 {
+    let deaths: u64 = 0
+    for i in 0..team.len() {
+        if team[i].health <= 0.0 || distance2(pos, team[i].pos) > 62.0 * 62.0 { continue }
+        team[i].health -= 68.0
+        if team[i].health <= 0.0 {
+            deaths += 1
+            let at = team[i].pos
+            for ally in mut team {
+                if ally.health > 0.0 && distance2(at, ally.pos) <= 128.0 * 128.0 {
+                    ally.morale = std.num.max(0.0, ally.morale - 10.0)
+                }
+            }
+        } else {
+            let suppression = team[i].suppression
+            team[i].suppression = std.num.min(30.0, suppression + 26.0)
+        }
+    }
+    deaths
+}
+
+priv fn projectiles(mut b: Battle, mut d: Defense, mut grid: Grid, mut allies: Vec<Soldier>) {
+    let i = b.grenades.len()
+    while i > 0 {
+        i -= 1
+        let g = b.grenades[i]
+        if g.exploded { continue }
+        let speed: f64 = 190.0 / 30.0
+        let distance = std.f64.sqrt(distance2(g.goal, g.pos))
+        if distance <= speed {
+            b.grenades[i].exploded = true
+            blast_trees(mut grid, g.goal, 68.0, 62.0)
+            b.losses += blast(mut allies, g.goal)
+            let killed = blast(mut b.attackers, g.goal)
+            d.score += 10 * killed
+            if killed > 0 && g.owner != 0 {
+                for k in 0..allies.len() {
+                    if allies[k].id == g.owner && allies[k].health > 0.0 { allies[k].xp += killed }
+                }
+            }
+        } else {
+            b.grenades[i].pos.x += (g.goal.x - g.pos.x) * speed / distance
+            b.grenades[i].pos.y += (g.goal.y - g.pos.y) * speed / distance
+        }
+    }
+}
+
+test "grenades avoid friendlies and prefer the nearest cluster member" {
+    let grid = Grid { cols: 1, rows: 1, cell: 240, kinds: [0], blocked: [0] }
+    let friends: Vec<Soldier> = [Soldier { id: 1, pos: Point { x: 20.0, y: 200.0 }, health: 100.0 }]
+    let enemies: Vec<Soldier> = [
+        Soldier { id: 2, pos: Point { x: 20.0, y: 20.0 }, health: 70.0 },
+        Soldier { id: 3, pos: Point { x: 20.0, y: 50.0 }, health: 70.0 }
+    ]
+    let goal = grenade_target(friends[0], friends, enemies, grid).unwrap_or(friends[0].pos)
+    assert goal.y == 50.0
+    friends.push(Soldier { id: 4, pos: goal, health: 100.0 })
+    assert grenade_target(friends[0], friends, enemies, grid).is_none()
+    assert blast(mut enemies, goal) == 0
+    assert enemies[0].health == 2.0
+    assert blast(mut enemies, goal) == 2
+}
+
+
+

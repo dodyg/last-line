@@ -1,0 +1,49 @@
+namespace lastline
+
+@derive(Copy, std.Json)
+priv struct Training {
+    speed: f64 = 1.0
+    agility: f64 = 1.0
+    strength: f64 = 1.0
+    endurance: f64 = 1.0
+    resolve: f64 = 1.0
+    stealth: f64 = 1.0
+    aim: f64 = 1.0
+}
+
+@overflow(wrap)
+priv fn training(seed: u32, id: u64, baseline: f64) -> Training {
+    let private_seed = seed ^ (id.to_u32() * 0x9e3779b1)
+    let stats = private_seed
+    let strength = next_word(mut stats) % 51
+    let agility = next_word(mut stats) % 51
+    let speed = next_word(mut stats) % 51
+    let stealth = next_word(mut stats) % 51
+    let marksmanship = next_word(mut stats) % 51
+    let endurance = next_word(mut stats) % 51
+    let resolve = next_word(mut stats) % 51
+    let accuracy = private_seed ^ 0x51ed270b
+    let fraction = next_word(mut accuracy).to_f64() / 4294967295.0
+    let skill = std.num.clamp(baseline + 0.1 * (fraction * 2.0 - 1.0), 0.4, 1.3)
+    Training {
+        speed: 1.0 + (speed.to_f64() - 25.0) * 0.004
+        agility: 1.0 + (agility.to_f64() - 25.0) * 0.004
+        strength: 1.0 + (strength.to_f64() - 25.0) * 0.004
+        endurance: 1.0 + (endurance.to_f64() - 25.0) * 0.004
+        resolve: 1.0 + (resolve.to_f64() - 25.0) * 0.004
+        stealth: 1.0 + (stealth.to_f64() - 25.0) * 0.004
+        aim: skill * (1.0 + (marksmanship.to_f64() - 25.0) * 0.004)
+    }
+}
+
+test "seed 11 opening rifleman private rolls" {
+    let stats = training(11, 17, 0.92)
+    assert stats.speed == 0.984
+    assert stats.agility == 1.0 + (34.0 - 50.0) * 0.004
+    assert stats.aim == 0.8511176059840055 * 0.98
+}
+
+
+
+
+

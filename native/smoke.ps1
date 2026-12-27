@@ -1,0 +1,55 @@
+param([switch]$Release)
+$ErrorActionPreference = 'Stop'
+& "$PSScriptRoot/build.ps1" -Test -Release:$Release
+$folder = Join-Path $PSScriptRoot 'out/arm64'
+foreach ($file in Get-ChildItem $folder -Include *.dll,*.exe -Recurse) {
+    $stream = [IO.File]::OpenRead($file.FullName)
+    try {
+        $reader = [IO.BinaryReader]::new($stream)
+        $stream.Position = 0x3c
+        $stream.Position = $reader.ReadInt32() + 4
+        if ($reader.ReadUInt16() -ne 0xaa64) { throw "Expected ARM64 image $file" }
+    } finally { $stream.Dispose() }
+}
+$probe = [IO.Path]::GetTempFileName()
+try {
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $folder 'LastLine.exe'))
+    $start.UseShellExecute = $false
+    $start.Environment['LASTLINE_PROBE_FILE'] = $probe
+    $start.Environment['LASTLINE_SMOKE'] = '1'
+    $process = [Diagnostics.Process]::Start($start)
+    if (!$process.WaitForExit(15000)) {
+        $process.Kill()
+        throw 'Native smoke test timed out'
+    }
+    if ($process.ExitCode -ne 0) { throw "Native test exited $($process.ExitCode)" }
+    if ((Get-Content -Raw $probe) -ne 'seed=2026') { throw 'File round trip failed' }
+    $start.Environment.Remove("LASTLINE_SMOKE") | Out-Null
+    $start.Environment.Remove("LASTLINE_PROBE_FILE") | Out-Null
+    $start.Environment["LASTLINE_FIELD_TEST"] = "1"
+    $save = Join-Path ([IO.Path]::GetTempPath()) ("lastline-field-" + [guid]::NewGuid() + ".json")
+    $start.Environment["LASTLINE_SAVE"] = $save
+    $start.WorkingDirectory = (Resolve-Path "$PSScriptRoot/../artifacts").Path
+    $field = [Diagnostics.Process]::Start($start)
+    if (!$field.WaitForExit(15000)) {
+        $field.Kill()
+        throw "Deployment test timed out"
+    }
+    if ($field.ExitCode -ne 0) { throw "Deployment failed with exit code $($field.ExitCode)" }
+    $saved = Get-Content $save -Raw | ConvertFrom-Json
+    if ($saved.version -ne 1 -or $saved.defense.points -ne 17 -or $saved.sector.initial.units.Count -ne 5) {
+        throw "Saved deployment state did not round trip"
+    }
+    $check = Join-Path ([IO.Path]::GetTempPath()) ("lastline-check-" + [guid]::NewGuid() + ".json")
+    try {
+        $checked = & (Join-Path $folder LastLine.exe) --save-check (Join-Path $PSScriptRoot first-sector.json) $check
+        if ($LASTEXITCODE -ne 0 -or $checked -notcontains "Persistence round trip verified") {
+            throw "Persistence check failed"
+        }
+    } finally {
+        Remove-Item -LiteralPath $save,"$save.bak","$save.tmp",$check,"$check.bak","$check.tmp" -ErrorAction SilentlyContinue
+    }
+} finally {
+    Remove-Item -LiteralPath $probe
+}
+

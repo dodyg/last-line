@@ -1,0 +1,146 @@
+namespace lastline
+
+@derive(std.Json)
+priv struct Elevation {
+    cols: u64 = 0
+    rows: u64 = 0
+    cell: u64 = 12
+    heights: Vec<f64> = []
+}
+
+@derive(Copy)
+priv struct Surface {
+    height: f64 = 0.0
+    slope: f64 = 0.0
+}
+
+priv fn surface(e: Elevation, p: Point) -> Surface {
+    if e.heights.is_empty() { return Surface {} }
+    let cell = e.cell.to_f64()
+    let gx = std.num.clamp(p.x / cell, 0.0, (e.cols - 1).to_f64())
+    let gy = std.num.clamp(p.y / cell, 0.0, (e.rows - 1).to_f64())
+    let x = std.num.min(e.cols - 2, gx.to_u64())
+    let y = std.num.min(e.rows - 2, gy.to_u64())
+    let i = y * e.cols + x
+    let u = gx - x.to_f64()
+    let v = gy - y.to_f64()
+    let a = e.heights[i]
+    let b = e.heights[i + 1]
+    let c = e.heights[i + e.cols]
+    let d = e.heights[i + e.cols + 1]
+    if u + v <= 1.0 {
+        return Surface { height: a + (b - a) * u + (c - a) * v,
+            slope: std.f64.sqrt((b - a) * (b - a) + (c - a) * (c - a)) / cell }
+    }
+    Surface { height: d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v),
+        slope: std.f64.sqrt((d - c) * (d - c) + (d - b) * (d - b)) / cell }
+}
+
+priv fn is_foliage_kind(kind: u64) -> bool {
+    kind == 1 || kind == 11 || kind == 12 || kind == 13 || kind == 14 || kind == 19 ||
+        kind == 24 || kind == 25 || kind == 26 || kind == 27 || kind == 20 || kind == 21
+}
+
+priv fn infantry_speed(unit: Soldier, grid: Grid, base: f64, tick: u64) -> f64 {
+    let pos = Point { x: unit.pos.x, y: std.num.max(0.0, unit.pos.y) }
+    let kind = grid.kinds[index_at(pos, grid)]
+    let ground: f64 = if on_road(grid, unit.pos) { 1.1 } else if in_mud(grid, unit.pos) { 0.5 * (1.0 - weather_rain(tick) * 0.15) } else { 1.0 }
+    if is_foliage_kind(kind) { ground *= 0.72 }
+    let stance: f64 = if unit.stance == 2 { 0.55 } else if unit.stance == 1 { 0.78 } else { 1.0 }
+    let pace: f64 = if unit.crawling || unit.terrain_crawling { 0.285 } else if unit.running { 1.2825 } else { 0.6375 * stance }
+    let exhaustion = if unit.crawling || unit.terrain_crawling { 0.0 } else { std.num.max(0.0, unit.fatigue - 70.0) / 30.0 }
+    let fatigue_speed = 1.0 - 0.15 * unit.fatigue / 100.0 - 0.10 * exhaustion
+    base * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * ground * weather_movement(tick) * unit.training.speed
+}
+
+test "both elevation triangles and the far boundary" {
+    let e = Elevation { cols: 2, rows: 2, heights: [0.0, 12.0, 0.0, 24.0] }
+    assert surface(e, Point { x: 3.0, y: 3.0 }).height == 3.0
+    assert surface(e, Point { x: 9.0, y: 9.0 }).height == 15.0
+    assert surface(e, Point { x: 13.0, y: 12.0 }).height == 24.0
+}
+
+@derive(Copy)
+priv struct Traversal {
+    allowed: bool = true
+    crawl: bool = false
+    mult: f64 = 1.0
+    cost: f64 = 1.0
+}
+
+priv fn elevation_traversal(e: Elevation, a: Point, b: Point) -> Traversal {
+    if e.heights.is_empty() { return Traversal {} }
+    let length = std.f64.sqrt(distance2(a, b))
+    let samples = std.num.max(1, std.f64.ceil(length / (e.cell.to_f64() / 3.0)).to_u64())
+    let grade: f64 = 0.0
+    for i in 0..=samples {
+        let t = i.to_f64() / samples.to_f64()
+        let p = Point { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+        grade = std.num.max(grade, surface(e, p).slope)
+    }
+    let crawl = grade > 0.65
+    let rise = surface(e, b).height - surface(e, a).height
+    let signed = if length > 0.01 { rise / length } else { 0.0 }
+    let mult: f64 = if signed >= 0.0 { 1.0 / (1.0 + signed * 1.4) } else { std.num.max(0.65, 1.0 + signed * 0.35) }
+    Traversal {
+        allowed: grade <= 1.6,
+        crawl,
+        mult,
+        cost: 1.0 + grade * 1.4 + (if crawl { 1.6 } else { 0.0 }) + std.num.max(0.0, signed)
+    }
+}
+
+// Sample the same four-pixel intervals as the infantry traversal in elevation.ts.
+priv fn traversal_cost(e: Elevation, a: Point, b: Point) -> f64 {
+    let traversal = elevation_traversal(e, a, b)
+    if !traversal.allowed { 0.0 } else { traversal.cost }
+}
+
+// Match advanceAlongPath: set terrain crawling from the current slope, use the
+// base speed to propose a step, then apply the elevation traversal multiplier.
+priv fn advance_unit(mut unit: Soldier, grid: Grid, base: f64, tick: u64) -> bool {
+    unit.terrain_crawling = surface(grid.elevation, unit.pos).slope > 0.65
+    let n = unit.route.len()
+    if n == 0 { return false }
+    let wp = unit.route[n - 1]
+    let pos = unit.pos
+    let d = std.f64.sqrt(distance2(pos, wp))
+    let speed = infantry_speed(unit, grid, base, tick)
+    let stride = if d > 0.0 { std.num.min(1.0, speed / 30.0 / d) } else { 1.0 }
+    let next = Point { x: pos.x + (wp.x - pos.x) * stride, y: pos.y + (wp.y - pos.y) * stride }
+    let traversal = elevation_traversal(grid.elevation, pos, next)
+    if !traversal.allowed {
+        unit.route.clear()
+        unit.running = false
+        return false
+    }
+    unit.terrain_crawling = unit.terrain_crawling || traversal.crawl
+    if unit.terrain_crawling { unit.running = false }
+    let final_speed = infantry_speed(unit, grid, base, tick)
+    let per_tick = final_speed / 30.0 * traversal.mult
+    if d <= per_tick {
+        unit.pos = wp
+        let _reached = unit.route.pop() ?? wp
+    } else {
+        let f = per_tick / d
+        unit.pos = Point { x: pos.x + (wp.x - pos.x) * f, y: pos.y + (wp.y - pos.y) * f }
+    }
+    distance2(pos, unit.pos) > 0.0001
+}
+
+
+
+test "a run order raises infantry speed over walking" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [0], blocked: [0] }
+    let unit = Soldier { id: 1, pos: Point { x: 12.0, y: 100.0 }, health: 100.0,
+        route: [Point { x: 12.0, y: 120.0 }] }
+    let walking = infantry_speed(unit, grid, 34.0, 1)
+    unit.running = true
+    assert infantry_speed(unit, grid, 34.0, 1) > walking
+}
+
+
+
+
+
+

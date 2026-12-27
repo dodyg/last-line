@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'vite';
+
+const root = 'artifacts/reference';
+const verify = process.argv.includes('--verify');
+const files = {};
+function emit(name, value) {
+  const data = typeof value === 'string' ? value : JSON.stringify(value) + '\n';
+  const path = root + '/' + name;
+  if (verify) {
+    const expected = readFileSync(path, 'utf8');
+    if (expected !== data) {
+      const lines = expected.split('\n');
+      const row = data.split('\n').findIndex((line, i) => lines[i] !== line);
+      throw Error('Mismatch in ' + path + (row >= 0 ? ' line ' + (row + 1) : ' length'));
+    }
+  } else writeFileSync(path, data);
+  files[name] = createHash('sha256').update(data).digest('hex');
+}
+
+const server = await createServer({
+  configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+});
+const load = path => server.ssrLoadModule('/src/' + path + '.ts');
+try {
+  const { Simulation } = await load('simulation/simulation');
+  const { generateTerrain } = await load('simulation/terrain');
+  const { GameController } = await load('game/controller');
+  const { installE2EHooks } = await load('e2e-hook');
+  const { CAMPAIGN_COUNTRIES } = await load('content/campaigns');
+  const { BATTLEFIELD_PROFILES } = await load('content/map-sizes');
+  const { CONFIG } = await load('content/config');
+  const { getContent } = await load('content/validate');
+  globalThis.window = {};
+  if (!verify) mkdirSync(root, { recursive: true });
+
+  function capture(id, seed, country, mode, size, limit) {
+    const terrainData = generateTerrain(seed, true, 4, country, undefined, size);
+    const sim = new Simulation(seed, undefined, terrainData);
+    const s = sim.state;
+    s.runMode = mode;
+    if (mode === 'assault') sim.setupAssault();
+
+    // Same controller seam as tests/autosave.test.ts. Keep the event stream
+    // before presentation, without a canvas, audio device or user storage.
+    const noop = () => {};
+    let events;
+    const controller = Object.assign(Object.create(GameController.prototype), {
+      sim, terrainData, selectionIds: [],
+      renderer: { frame: noop, handleEvents: (_, batch) => { events = batch; } },
+      hud: { update: noop }, pruneSelection: noop, processEvents: noop,
+      currentPreview: noop, dragRect: noop, selectedUnits: noop, updateChatter: noop,
+    });
+    installE2EHooks(controller);
+    const api = window.__lastlineTest;
+    if (id === 'breach') {
+      api.setIntegrity(1);
+      api.spawnEnemyAt('rifle', 120, 719);
+    }
+    const initial = api.getState();
+    if (id === 'first-sector') {
+      assert.equal(s.points, 22);
+      assert.deepEqual(s.units.map(u => u.role), Array(4).fill('rifleman'));
+      const { buildings, bridges, ...grid } = s.terrain;
+      emit('first-sector.json', JSON.stringify({
+        version: 1, initial, grid, zones: terrainData.zones, lanes: terrainData.lanes,
+        config: CONFIG, content: getContent(),
+      }, (_, v) => ArrayBuffer.isView(v) ? Array.from(v) : v) + '\n');
+    }
+
+    const snapshots = [initial];
+    const approach = [];
+    const wave2Positions = [];
+    const wave3Positions = [];
+    const wave4Positions = [];
+    const wave2Ticks = [1942,2000,2100,2200,2300,2400,2500,2600,2700,2800,2900,3000,3050,3100,3150,3200,3300,3400,3500,4000,4500,5000,6000,7000,8000,9000,9213];
+    const lines = [];
+    const stopWave = id === 'first-sector-wave2' ? 2 : id === 'first-sector-wave3' ? 3 : id === 'first-sector-wave4' ? 4 : 1;
+    let calledSecond = false;
+    let calledThird = false;
+    let calledFourth = false;
+    const phase = () => s.phase + '/' + s.scheduler.phase;
+    for (let tick = 1; tick <= limit; tick++) {
+      const before = phase();
+      const commands = [];
+      function issue(input) {
+        const result = sim.command(input);
+        commands.push({ input, result });
+        return result.ok;
+      }
+      if (tick === 1 && id !== 'breach') {
+        const unit = s.units.find(u => u.team === 'friendly');
+        const pos = { x: unit.pos.x, y: unit.pos.y - 24 };
+        const moved = issue({ type: 'move', unitId: unit.id, pos });
+        if (id === 'first-sector' || id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4') {
+          assert(moved);
+          assert(issue({ type: 'recruit', role: 'rifleman', pos: { x: 340, y: 610 } }));
+        }
+        if (mode === 'campaign') assert(issue({ type: 'callWave' }));
+      }
+      if ((id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4') && !calledSecond && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 1) {
+        assert(issue({ type: 'callWave' }));
+        calledSecond = true;
+      }
+      if ((id === 'first-sector-wave3' || id === 'first-sector-wave4') && !calledThird && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 2) {
+        assert(issue({ type: 'callWave' }));
+        calledThird = true;
+      }
+      if (id === 'first-sector-wave4' && !calledFourth && s.scheduler.phase === 'prep' && s.scheduler.waveIndex === 3) {
+        assert(issue({ type: 'callWave' }));
+        calledFourth = true;
+      }
+      events = [];
+      api.step(1);
+      assert.equal(s.ticks, tick);
+      if (id === "first-sector" && [400, 600, 800, 1000, 1030, 1056, 1105].includes(tick)) {
+        for (const u of s.units.filter(u => u.team === "enemy")) {
+          approach.push({tick, id: u.id, x: u.pos.x, y: u.pos.y});
+        }
+      }
+      if (id === 'first-sector-wave2' && wave2Ticks.includes(tick)) {
+        for (const u of s.units) wave2Positions.push({tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y});
+      }
+      const end = tick === limit || s.phase !== 'running' ||
+        (mode === 'campaign' && before !== phase() && s.scheduler.phase === 'prep' && s.scheduler.waveIndex >= stopWave);
+      if (id === 'first-sector-wave3' && tick > 9213 && (tick % 100 === 0 || end)) {
+        for (const u of s.units) wave3Positions.push({ tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y });
+      }
+      if (id === 'first-sector-wave4' && tick > 13592 && (tick % 100 === 0 || end)) {
+        for (const u of s.units) wave4Positions.push({ tick, id: u.id, team: u.team, x: u.pos.x, y: u.pos.y });
+      }
+      lines.push(JSON.stringify({
+        tick, commands, events, rng: s.rng.s, battery: s.enemyArtilleryRng.s,
+        phase: phase(), wave: s.scheduler.waveIndex, points: s.points,
+        integrity: s.integrity, score: s.score, nextId: s.nextEntityId,
+      }));
+      if (before !== phase() || end) snapshots.push(api.getState());
+      if (end) break;
+    }
+    if (id === 'first-sector' || id === 'first-sector-wave2' || id === 'first-sector-wave3' || id === 'first-sector-wave4') assert.equal(phase(), 'running/prep');
+    if (id === 'first-sector-wave2') assert.equal(s.scheduler.waveIndex, 2);
+    if (id === 'first-sector-wave3') assert.equal(s.scheduler.waveIndex, 3);
+    if (id === 'first-sector-wave4') assert.equal(s.scheduler.waveIndex, 4);
+    if (id === 'breach') assert.equal(s.phase, 'defeat');
+    if (approach.length) emit('first-sector.approach.json', approach);
+    if (wave2Positions.length) emit('first-sector-wave2.approach.json', wave2Positions);
+    if (wave3Positions.length) emit('first-sector-wave3.approach.json', wave3Positions);
+    if (wave4Positions.length) emit('first-sector-wave4.approach.json', wave4Positions);
+    emit(id + '.jsonl', lines.join('\n') + '\n');
+    emit(id + '.saves.json', snapshots);
+    return { id, seed, country, mode, size, ticks: s.ticks, outcome: phase() };
+  }
+
+  const cases = [
+    capture('first-sector', 11, 'france', 'campaign', 'small', 6000),
+    capture('first-sector-wave2', 11, 'france', 'campaign', 'small', 12000),
+    capture('first-sector-wave3', 11, 'france', 'campaign', 'small', 30000),
+    capture('first-sector-wave4', 11, 'france', 'campaign', 'small', 30000),
+    capture('breach', 11, 'france', 'campaign', 'small', 5),
+  ];
+  for (const file of readdirSync('tests/balance-seeds').sort()) {
+    if (!/^\d+\.test\.ts$/.test(file)) continue;
+    const seed = parseInt(file, 10);
+    cases.push(capture('seed-' + seed, seed, undefined, 'campaign', 'small', 6000));
+  }
+  for (const country of CAMPAIGN_COUNTRIES) {
+    for (const mode of ['campaign', 'assault']) {
+      for (const size of Object.keys(BATTLEFIELD_PROFILES)) {
+        cases.push(capture([country, mode, size].join('-'), 2026, country, mode, size, 30));
+      }
+    }
+  }
+  emit('manifest.json', JSON.stringify({ version: 1, tickRate: CONFIG.tickRate, cases, files }, null, 2) + '\n');
+  console.log(verify ? 'Verified' : 'Captured', cases.length, 'cases', cases.reduce((n,c) => n+c.ticks, 0), 'ticks', files['manifest.json']);
+} finally {
+  await server.close();
+}
+
+

@@ -1,0 +1,68 @@
+namespace lastline
+
+@derive(Copy, std.Json)
+priv struct Defense {
+    points: u64 = 22
+    integrity: u64 = 20
+    score: u64 = 0
+    cleared: u64 = 0
+    prep_ticks: u64 = 900
+    clean_streak: u64 = 0
+    clean_candidate: bool = false
+}
+
+priv fn recruit_cost(base: u64, existing: u64) -> u64 {
+    let extra = std.num.clamp(existing, 2, 7) - 2
+    (base * (10 + extra) + 9) / 10
+}
+
+priv fn call_early(mut defense: Defense) -> u64 {
+    let bonus = std.num.min(3, (defense.prep_ticks + 299) / 300)
+    defense.points += bonus
+    defense.clean_candidate = bonus > 0
+    defense.prep_ticks = 0
+    bonus
+}
+
+priv fn breakthrough(mut defense: Defense, damage: u64) {
+    defense.integrity -= std.num.min(damage, defense.integrity)
+    defense.clean_candidate = false
+}
+
+priv fn clear_wave(mut defense: Defense, losses: u64, before_final: bool) -> u64 {
+    defense.cleared += 1
+    defense.clean_streak = if defense.clean_candidate && losses == 0 { defense.clean_streak + 1 } else { 0 }
+    let reward = 11 + defense.cleared / 2 + std.num.min(3, defense.clean_streak)
+    defense.points += reward
+    defense.score += 15
+    defense.clean_candidate = false
+    let seconds: u64 = if before_final { 90 } else if defense.cleared % 5 == 0 { 75 } else if losses >= 2 { 60 } else { 45 }
+    defense.prep_ticks = seconds * 30
+    reward
+}
+
+test "duplicate surcharge rounds up and caps at 50 percent" {
+    assert recruit_cost(4, 2) == 4
+    assert recruit_cost(4, 4) == 5
+    assert recruit_cost(7, 20) == 11
+}
+
+test "breakthrough breaks the clean streak and clamps integrity" {
+    let d = Defense { clean_streak: 2, integrity: 1 }
+    assert call_early(mut d) == 3
+    breakthrough(mut d, 2)
+    assert d.integrity == 0
+    assert !d.clean_candidate
+}
+
+test "clean rewards and longest applicable preparation" {
+    let d = Defense { cleared: 4, prep_ticks: 301, clean_streak: 3 }
+    assert call_early(mut d) == 2
+    assert clear_wave(mut d, 0, false) == 16
+    assert d.prep_ticks == 2250
+    assert clear_wave(mut d, 2, true) == 14
+    assert d.prep_ticks == 2700
+    assert d.clean_streak == 0
+}
+
+

@@ -1,0 +1,114 @@
+namespace lastline
+
+priv fn tree_kind(kind: u64) -> bool {
+    kind == 1 || kind == 11 || kind == 12 || kind == 13 || kind == 14 ||
+        kind == 19 || kind == 24 || kind == 25 || kind == 26 || kind == 27
+}
+
+priv fn tree_height(kind: u64) -> f64 {
+    if kind == 1 { 19.0 } else if kind == 19 { 29.0 } else if kind == 24 { 52.0 }
+    else if kind == 25 { 55.0 } else if kind == 26 { 34.0 } else if kind == 27 { 44.0 } else { 45.0 }
+}
+
+priv fn init_trees(mut grid: Grid) {
+    if grid.tree_health.len() == grid.kinds.len() && grid.tree_record.len() == grid.kinds.len() &&
+        grid.tree_cleared.len() == grid.kinds.len() { return }
+    let health = Vec.filled<f64>(grid.kinds.len(), 0.0)
+    let record = Vec.filled<u64>(grid.kinds.len(), 0)
+    let cleared = Vec.filled<bool>(grid.kinds.len(), false)
+    for i in 0..grid.kinds.len() {
+        if tree_kind(grid.kinds[i]) {
+            health[i] = 100.0
+            record[i] = grid.kinds[i]
+        }
+    }
+    grid.tree_health = health
+    grid.tree_record = record
+    grid.tree_cleared = cleared
+}
+priv fn tree_cell_position(grid: Grid, cell: u64) -> Point {
+    let size = grid.cell.to_f64()
+    Point { x: ((cell % grid.cols).to_f64() + 0.5) * size, y: ((cell / grid.cols).to_f64() + 0.5) * size }
+}
+
+priv fn damage_tree(mut grid: Grid, cell: u64, amount: f64) {
+    if amount <= 0.0 || cell >= grid.kinds.len() || !tree_kind(grid.kinds[cell]) { return }
+    if grid.tree_health.len() != grid.kinds.len() { return }
+    grid.tree_health[cell] = std.num.max(0.0, grid.tree_health[cell] - amount)
+    if grid.tree_health[cell] == 0.0 { grid.kinds[cell] = 0 }
+}
+
+priv fn blast_trees(mut grid: Grid, pos: Point, damage: f64, radius: f64) {
+    let size = grid.cell.to_f64()
+    let min_col = std.num.max(0, std.f64.floor((pos.x - radius) / size).to_i64())
+    let max_col = std.num.min(grid.cols.to_i64() - 1, std.f64.floor((pos.x + radius) / size).to_i64())
+    let min_row = std.num.max(0, std.f64.floor((pos.y - radius) / size).to_i64())
+    let max_row = std.num.min(grid.rows.to_i64() - 1, std.f64.floor((pos.y + radius) / size).to_i64())
+    if grid.tree_health.len() == grid.kinds.len() && grid.tree_record.len() == grid.kinds.len() {
+        for row in min_row..=max_row {
+            for col in min_col..=max_col {
+                let cell = row.to_u64() * grid.cols + col.to_u64()
+                if grid.tree_record[cell] == 0 || grid.tree_health[cell] > 0.0 || grid.tree_cleared[cell] { continue }
+                let center = tree_cell_position(grid, cell)
+                let distance = std.f64.sqrt(distance2(pos, center))
+                if distance <= radius && damage * (1.0 - distance / std.num.max(radius, 1.0)) >= 35.0 {
+                    grid.tree_cleared[cell] = true
+                }
+            }
+        }
+    }
+    for row in min_row..=max_row {
+        for col in min_col..=max_col {
+            let cell = row.to_u64() * grid.cols + col.to_u64()
+            if !tree_kind(grid.kinds[cell]) { continue }
+            let center = tree_cell_position(grid, cell)
+            let distance = std.f64.sqrt(distance2(pos, center))
+            if distance <= radius {
+                damage_tree(mut grid, cell, damage * 1.4 * (1.0 - distance / std.num.max(1.0, radius) * 0.8))
+            }
+        }
+    }
+}
+
+priv fn tree_on_shot(grid: Grid, from: Point, to: Point, from_height: f64, to_height: f64) -> Option<u64> {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let squared = dx * dx + dy * dy
+    if squared < 1.0 { return .None }
+    let size = grid.cell.to_f64()
+    let steps = std.f64.ceil(std.f64.sqrt(squared) / (size * 0.35)).to_u64()
+    let seen = Vec.filled<bool>(grid.kinds.len(), false)
+    let result: Option<u64> = .None
+    let best: f64 = 1e20
+    for step in 0..=steps {
+        let f = step.to_f64() / steps.to_f64()
+        let x = from.x + dx * f
+        let y = from.y + dy * f
+        let col = std.f64.floor(x / size).to_i64()
+        let row = std.f64.floor(y / size).to_i64()
+        for r in (row - 1)..=(row + 1) {
+            for c in (col - 1)..=(col + 1) {
+                if r < 0 || c < 0 || r >= grid.rows.to_i64() || c >= grid.cols.to_i64() { continue }
+                let cell = r.to_u64() * grid.cols + c.to_u64()
+                if seen[cell] { continue }
+                seen[cell] = true
+                if !tree_kind(grid.kinds[cell]) { continue }
+                let center = tree_cell_position(grid, cell)
+                let t = ((center.x - from.x) * dx + (center.y - from.y) * dy) / squared
+                if t <= 0.0 || t > 1.0 || t >= best { continue }
+                if std.f64.sqrt(distance2(center, from)) < size * 0.65 { continue }
+                let px = center.x - (from.x + dx * t)
+                let py = center.y - (from.y + dy * t)
+                if std.f64.sqrt(px * px + py * py) > size * 0.38 { continue }
+                let height = tree_height(grid.kinds[cell])
+                if from_height + (to_height - from_height) * t > surface(grid.elevation, center).height + height { continue }
+                best = t
+                result = .Some(cell)
+            }
+        }
+    }
+    result
+}
+
+
+

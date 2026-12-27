@@ -1,0 +1,243 @@
+namespace lastline
+
+@derive(Copy)
+priv struct CoverCandidate {
+    goal: Point
+    estimate: f64
+    score: f64 = 0.0
+}
+
+// Fraction of the segment where a ray enters an axis-aligned building box.
+priv fn box_entry(from: Point, to: Point, x: f64, y: f64, w: f64, h: f64) -> Option<f64> {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let t_min: f64 = 0.0
+    let t_max: f64 = 1.0
+    let adx = if dx < 0.0 { -dx } else { dx }
+    if adx < 1e-6 {
+        if from.x < x || from.x > x + w { return .None }
+    } else {
+        let t1 = (x - from.x) / dx
+        let t2 = (x + w - from.x) / dx
+        let lo = std.num.min(t1, t2)
+        let hi = std.num.max(t1, t2)
+        t_min = std.num.max(t_min, lo)
+        t_max = std.num.min(t_max, hi)
+        if t_min > t_max { return .None }
+    }
+    let ady = if dy < 0.0 { -dy } else { dy }
+    if ady < 1e-6 {
+        if from.y < y || from.y > y + h { return .None }
+    } else {
+        let t1 = (y - from.y) / dy
+        let t2 = (y + h - from.y) / dy
+        let lo = std.num.min(t1, t2)
+        let hi = std.num.max(t1, t2)
+        t_min = std.num.max(t_min, lo)
+        t_max = std.num.min(t_max, hi)
+        if t_min > t_max { return .None }
+    }
+    if t_min <= 0.0 { .None } else { .Some(t_min) }
+}
+
+priv fn building_on_segment(from: Point, to: Point, grid: Grid) -> Option<u64> {
+    let found: Option<u64> = .None
+    let best: f64 = 1e20
+    let cell = grid.cell.to_f64()
+    for site in grid.buildings {
+        if site.health <= 0.0 { continue }
+        let w = site.cols.to_f64() * cell
+        let h = site.rows.to_f64() * cell
+        if box_entry(from, to, site.pos.x, site.pos.y, w, h) is .Some(entry) {
+            if entry < best {
+                best = entry
+                found = .Some(site.id)
+            }
+        }
+    }
+    found
+}
+
+// Low stone fences shelter troops on either side when fire crosses them.
+priv fn directional_cover(grid: Grid, target: Point, attacker: Point) -> bool {
+    let cell = grid.cell.to_f64()
+    let min_col = std.num.max(0, std.f64.floor((target.x - 22.0) / cell).to_i64())
+    let max_col = std.num.min(grid.cols.to_i64() - 1, std.f64.floor((target.x + 22.0) / cell).to_i64())
+    let min_row = std.num.max(0, std.f64.floor((target.y - 22.0) / cell).to_i64())
+    let max_row = std.num.min(grid.rows.to_i64() - 1, std.f64.floor((target.y + 22.0) / cell).to_i64())
+    for row in min_row..=max_row {
+        for col in min_col..=max_col {
+            if grid.kinds[row.to_u64() * grid.cols + col.to_u64()] != 8 { continue }
+            let fx = (col.to_f64() + 0.5) * cell
+            let fy = (row.to_f64() + 0.5) * cell
+            let dy = target.y - fy
+            let dx = target.x - fx
+            let adx = if dx < 0.0 { -dx } else { dx }
+            let ady = if dy < 0.0 { -dy } else { dy }
+            let close = adx <= 22.0 && ady <= 22.0
+            let sheltered = (dy >= 3.0 && attacker.y < fy) || (dy <= -3.0 && attacker.y > fy)
+            if close && sheltered { return true }
+        }
+    }
+    false
+}
+
+priv fn protected_from(pos: Point, threats: Vec<Soldier>, grid: Grid) -> bool {
+    let count: u64 = 0
+    for threat in threats {
+        if building_on_segment(threat.pos, pos, grid).is_some() || directional_cover(grid, pos, threat.pos) { count += 1 }
+    }
+    count == threats.len()
+}
+
+priv fn enemy_has_cover(enemy: Soldier, threats: Vec<Soldier>, grid: Grid) -> bool {
+    !threats.is_empty() && protected_from(enemy.pos, threats, grid)
+}
+
+priv fn visible_threats(enemy: Soldier, defenders: Vec<Soldier>, grid: Grid, tick: u64) -> Vec<Soldier> {
+    let result: Vec<Soldier> = []
+    for target in defenders {
+        if target.health <= 0.0 || target.pos.y < 0.0 { continue }
+        if distance2(enemy.pos, target.pos) > 190.0 * 190.0 { continue }
+        if can_see(enemy, target, grid, tick) { result.push(target.clone()) }
+    }
+    result
+}
+
+priv fn cover_candidate(from: Point, threats: Vec<Soldier>, grid: Grid, proposed: Point, building: u64) -> Option<CoverCandidate> {
+    let .Some(goal) = snap(grid, proposed, 3) else { return .None }
+    let protected = if building != 0 {
+        let found: bool = false
+        for threat in threats {
+            if building_on_segment(threat.pos, goal, grid) is .Some(id) {
+                if id == building { found = true }
+            }
+        }
+        found
+    } else {
+        let found: bool = false
+        for threat in threats {
+            if directional_cover(grid, goal, threat.pos) { found = true }
+        }
+        found
+    }
+    if !protected { return .None }
+    let estimate = std.f64.sqrt(distance2(from, goal))
+    if estimate > 180.0 { return .None }
+    let protected_count: u64 = 0
+    let firing_lines: u64 = 0
+    for threat in threats {
+        if building_on_segment(threat.pos, goal, grid).is_some() || directional_cover(grid, goal, threat.pos) {
+            protected_count += 1
+        }
+        if building_on_segment(goal, threat.pos, grid).is_none() { firing_lines += 1 }
+    }
+    let score = estimate + (threats.len() - protected_count).to_f64() * 80.0
+        - firing_lines.to_f64() * 15.0 - (goal.y - from.y) * 0.15
+    .Some(CoverCandidate { goal, estimate, score })
+}
+
+priv fn enemy_route_exposure(start: Point, path: Vec<Point>, threats: Vec<Soldier>, grid: Grid) -> f64 {
+    let total: f64 = 0.0
+    let length: f64 = 0.0
+    let previous = start
+    for index in 0..path.len() {
+        let end = path[path.len() - 1 - index]
+        let segment = std.f64.sqrt(distance2(previous, end))
+        let samples = std.num.max(1, std.f64.ceil(segment / 48.0).to_u64())
+        for i in 1..=(samples.to_i64()) {
+            let t = (i.to_f64() - 0.5) / samples.to_f64()
+            let point = Point { x: previous.x + (end.x - previous.x) * t, y: previous.y + (end.y - previous.y) * t }
+            for threat in threats {
+                if distance2(point, threat.pos) > 280.0 * 280.0 { continue }
+                if building_on_segment(threat.pos, point, grid).is_some() { continue }
+                if directional_cover(grid, point, threat.pos) { continue }
+                total += segment / samples.to_f64()
+            }
+        }
+        length += segment
+        previous = end
+    }
+    if length > 0.0 { total / length } else { 0.0 }
+}
+
+priv fn move_enemy_to_cover(mut enemy: Soldier, threats: Vec<Soldier>, grid: Grid) -> bool {
+    if threats.is_empty() || enemy_has_cover(enemy, threats, grid) { return false }
+    if enemy.cover_goal is .Some(goal) {
+        if !enemy.route.is_empty() && protected_from(goal, threats, grid) { return true }
+    }
+    let candidates: Vec<CoverCandidate> = []
+    let size = grid.cols * grid.rows
+    let seen = Vec.filled<bool>(size, false)
+    let cell = grid.cell.to_f64()
+    for site in grid.buildings {
+        if site.health <= 0.0 { continue }
+        let w = site.cols.to_f64() * cell
+        let h = site.rows.to_f64() * cell
+        let cx = site.pos.x + w / 2.0
+        let cy = site.pos.y + h / 2.0
+        let proposals = [
+            Point { x: cx, y: site.pos.y - 18.0 },
+            Point { x: cx, y: site.pos.y + h + 18.0 },
+            Point { x: site.pos.x - 18.0, y: cy },
+            Point { x: site.pos.x + w + 18.0, y: cy }
+        ]
+        for proposed in proposals {
+            if cover_candidate(enemy.pos, threats, grid, proposed, site.id) is .Some(candidate) {
+                let key = (candidate.goal.y / cell).to_u64() * grid.cols + (candidate.goal.x / cell).to_u64()
+                if key < size && !seen[key] {
+                    seen[key] = true
+                    candidates.push(candidate)
+                }
+            }
+        }
+    }
+    let min_row = std.num.max(0, std.f64.floor((enemy.pos.y - 150.0) / cell).to_i64())
+    let max_row = std.num.min(grid.rows.to_i64() - 1, std.f64.floor((enemy.pos.y + 150.0) / cell).to_i64())
+    let min_col = std.num.max(0, std.f64.floor((enemy.pos.x - 150.0) / cell).to_i64())
+    let max_col = std.num.min(grid.cols.to_i64() - 1, std.f64.floor((enemy.pos.x + 150.0) / cell).to_i64())
+    for row in min_row..=max_row {
+        for col in min_col..=max_col {
+            if grid.kinds[row.to_u64() * grid.cols + col.to_u64()] != 8 { continue }
+            let fence = Point { x: (col.to_f64() + 0.5) * cell, y: (row.to_f64() + 0.5) * cell }
+            if distance2(enemy.pos, fence) > 180.0 * 180.0 || (row + col) % 2 != 0 { continue }
+            let proposed = Point { x: fence.x, y: fence.y - 12.0 }
+            if cover_candidate(enemy.pos, threats, grid, proposed, 0) is .Some(candidate) {
+                let key = (candidate.goal.y / cell).to_u64() * grid.cols + (candidate.goal.x / cell).to_u64()
+                if key < size && !seen[key] {
+                    seen[key] = true
+                    candidates.push(candidate)
+                }
+            }
+        }
+    }
+    for i in 0..candidates.len() {
+        for j in (i + 1)..candidates.len() {
+            if candidates[j].estimate < candidates[i].estimate {
+                let swap = candidates[i]
+                candidates[i] = candidates[j]
+                candidates[j] = swap
+            }
+        }
+    }
+    let best_score: f64 = 1e20
+    let best_goal: Option<Point> = .None
+    let best_path: Vec<Point> = []
+    let limit = std.num.min(candidates.len(), 10)
+    for i in 0..limit {
+        let path = route(grid, enemy.pos, candidates[i].goal)
+        if path.is_empty() { continue }
+        let score = candidates[i].estimate + enemy_route_exposure(enemy.pos, path, threats, grid) * 30.0
+        if score < best_score {
+            best_score = score
+            best_goal = .Some(candidates[i].goal)
+            best_path = path
+        }
+    }
+    let .Some(goal) = best_goal else { return false }
+    enemy.route = best_path
+    enemy.cover_goal = .Some(goal)
+    true
+}
+
+

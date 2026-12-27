@@ -1,0 +1,1019 @@
+namespace lastline
+
+@derive(std.Json)
+priv struct Battle {
+    grenades: Vec<Grenade> = []
+    attackers: Vec<Soldier> = []
+    queue: Vec<u64> = []
+    tick: u64 = 0
+    delay: u32 = 0
+    rng: u32
+    active: bool = false
+    losses: u64 = 0
+    plan: u64 = 0
+    plan_size: u64 = 0
+    wave_index: u64 = 0
+    seed: u32 = 0
+    interval_ticks: f64 = 66.0
+}
+
+priv fn begin(mut b: Battle, mut d: Defense, sector: Sector) -> bool {
+    if d.cleared >= sector.waves.len() { return false }
+    let wave = sector.waves[d.cleared]
+    let roles: Vec<u64> = []
+    for part in wave.composition {
+        let role: u64 = if part.archetype == "rifle" { 0 } else if part.archetype == "mg_team" { 1 } else if part.archetype == "assault" { 2 } else { return false }
+        for _i in 0..part.count { roles.push(role) }
+    }
+    let count = roles.len()
+    if count == 0 { return false }
+    b.active = true
+    b.wave_index = d.cleared
+    b.plan = if b.wave_index == 2 { 2 } else if b.wave_index == 3 { 1 } else { 0 }
+    b.plan_size = count
+    b.seed = sector.initial.seed
+    b.interval_ticks = wave.spawnIntervalSeconds * 30.0
+    b.delay = 0
+    b.losses = 0
+    b.attackers.clear()
+    b.grenades.clear()
+    b.queue.clear()
+    let _reward = call_early(mut d)
+    let n = roles.len()
+    let i = n
+    while i > 1 {
+        let j = (random(mut b.rng) * i.to_f64()).to_u64()
+        let temp = roles[i - 1]
+        roles[i - 1] = roles[j]
+        roles[j] = temp
+        i -= 1
+    }
+    let ordered: Vec<u64> = []
+    if b.plan == 2 {
+        let specialists: Vec<u64> = []
+        let members: Vec<u64> = []
+        for role in roles {
+            if role == 0 { members.push(role) } else { specialists.push(role) }
+        }
+        let si: u64 = 0
+        let mi: u64 = 0
+        while si < specialists.len() || mi < members.len() {
+            if si < specialists.len() {
+                ordered.push(specialists[si])
+                si += 1
+            }
+            let k: u64 = 0
+            while k < 2 && mi < members.len() {
+                ordered.push(members[mi])
+                mi += 1
+                k += 1
+            }
+        }
+    } else {
+        for role in roles { ordered.push(role) }
+    }
+    let idx = ordered.len()
+    while idx > 0 {
+        idx -= 1
+        b.queue.push(ordered[idx])
+    }
+    true
+}
+
+priv fn planned_entry(b: Battle, slot: u64, random_x: f64, attackers: Vec<Soldier>) -> f64 {
+    if b.plan == 1 {
+        let start = slot - slot % 2
+        let left = ((b.seed.to_u64() ^ b.wave_index) & 1) == 0
+        let edge = if left { 960.0 * 0.16 } else { 960.0 * 0.84 }
+        let offset = (slot - start).to_f64() * 26.0 * (if slot % 2 == 1 { 1.0 } else { -1.0 })
+        return edge + offset
+    }
+    if b.plan == 0 {
+        if b.wave_index == 0 { return random_x }
+        let start = slot - slot % 2
+        let index = (start / 2 + b.seed.to_u64()) % 3
+        let base: f64 = match index {
+            0 => 0.22
+            1 => 0.5
+            _ => 0.78
+        }
+        let offset = (slot - start).to_f64() * 26.0 * (if slot % 2 == 1 { 1.0 } else { -1.0 })
+        return 960.0 * base + offset
+    }
+    if b.plan == 2 {
+        let start = slot - slot % 3
+        let member: Option<Soldier> = .None
+        for unit in attackers {
+            if unit.health > 0.0 && unit.wave_slot >= start && unit.wave_slot < slot {
+                member = .Some(unit.clone())
+                break
+            }
+        }
+        if member is .Some(unit) {
+            let offset = (slot - start).to_f64() * 26.0 * (if slot % 2 == 1 { 1.0 } else { -1.0 })
+            return std.num.clamp(unit.pos.x + offset, 32.0, 928.0)
+        }
+    }
+    random_x
+}
+
+priv fn spawn_spacing(b: Battle) -> f64 {
+    if b.plan == 0 {
+        if b.wave_index == 0 { return 1.0 }
+        let next = b.plan_size - b.queue.len()
+        let lead = next - next % 2 == next
+        if lead { 1.45 } else { 0.7 }
+    } else if b.plan == 2 {
+        let next = b.plan_size - b.queue.len()
+        if next % 3 == 0 { 1.7 } else { 0.65 }
+    } else if b.plan == 1 {
+        let next = b.plan_size - b.queue.len()
+        if next - next % 2 == next { 1.4 } else { 0.8 }
+    } else { 1.0 }
+}
+
+priv fn arrival_scale(b: Battle, d: Defense) -> f64 {
+    if b.wave_index == 0 { return 1.0 }
+    let style = 1 + ((b.seed.to_u64() + b.wave_index) % 3)
+    let remaining = d.integrity.to_f64() / 20.0
+    let relief: f64 = if remaining <= 0.35 { 1.16 } else if remaining <= 0.65 { 1.07 } else if remaining >= 0.95 { 0.96 } else { 1.0 }
+    let index = b.queue.len()
+    let rhythm: f64 = if style == 1 {
+        if index % 3 != 0 { 0.82 } else { 1.36 }
+    } else if style == 2 { 0.92 } else if index % 2 != 0 { 0.91 } else { 1.09 }
+    std.num.clamp(relief * rhythm, 0.78, 1.5)
+}
+
+@derive(Copy)
+priv struct Arrival {
+    role: u64
+    random_x: f64
+}
+
+priv fn arrival(mut b: Battle, d: Defense) -> Option<Arrival> {
+    if b.queue.is_empty() { return .None }
+    if b.delay > 0 { b.delay -= 1 }
+    if b.delay > 0 { return .None }
+    let role = b.queue.pop() ?? 0
+    let random_x = 160.0 + 640.0 * random(mut b.rng)
+    let spacing = spawn_spacing(b)
+    let pace = arrival_scale(b, d)
+    let next_delay = (b.interval_ticks * (0.85 + 0.3 * random(mut b.rng)) * pace * spacing + 0.5).to_u32()
+    b.delay = if next_delay < 1 { 1 } else { next_delay }
+    .Some(Arrival { role, random_x })
+}
+
+priv fn weapon_range(shooter: Soldier) -> f64 { if shooter.role == 1 { 355.0 } else { 280.0 } }
+priv fn weapon_accuracy(shooter: Soldier, friendly: bool) -> f64 { if friendly { 0.62 } else if shooter.role == 1 { 0.46 } else { 0.42 } }
+priv fn weapon_damage(shooter: Soldier, friendly: bool) -> f64 { if friendly { 34.0 } else if shooter.role == 1 { 8.0 } else { 24.0 } }
+priv fn weapon_burst(shooter: Soldier, friendly: bool) -> u64 { if friendly { 1 } else if shooter.role == 1 { 18 } else { 1 } }
+priv fn weapon_interval(shooter: Soldier, friendly: bool) -> u32 { if friendly { 0 } else if shooter.role == 1 { 2 } else { 0 } }
+priv fn weapon_reload_base(shooter: Soldier, friendly: bool) -> f64 { if friendly { 42.0 } else if shooter.role == 1 { 129.0 } else { 51.0 } }
+priv fn weapon_suppression(shooter: Soldier, friendly: bool) -> f64 { if friendly { 6.0 } else if shooter.role == 1 { 7.0 } else { 6.0 } }
+priv fn weapon_suppression_range(shooter: Soldier, friendly: bool) -> f64 { if friendly { 55.0 } else if shooter.role == 1 { 70.0 } else { 55.0 } }
+priv fn kill_value(role: u64) -> u64 { if role == 1 { 22 } else { 10 } }
+priv fn reload_ticks(shooter: Soldier, friendly: bool, grid: Grid, tick: u64) -> u32 {
+    let interval = weapon_reload_base(shooter, friendly)
+    let reload_level = std.num.min(shooter.xp, 5).to_f64()
+    let reload_factor = 1.0 - std.num.min(0.5, reload_level * 0.02)
+    let base_ticks = std.f64.floor(interval * reload_factor + 0.5)
+    let kind = grid.kinds[index_at(shooter.pos, grid)]
+    let soft = if kind == 10 { 0.0 } else if kind == 9 { 1.8 } else if kind == 5 { 1.45 } else if !on_road(grid, shooter.pos) && (kind == 6 || in_mud(grid, shooter.pos)) { 1.6 } else { 1.0 }
+    let wet = if soft > 1.0 && weather_rain(tick) > 0.0 { soft * (1.0 + weather_rain(tick) * 0.12) } else { soft }
+    let ground = if wet == 0.0 { 1.0 } else { wet }
+    let ticks = std.f64.floor(base_ticks / shooter.training.agility * ground + 0.5).to_u32()
+    if ticks < 1 { 1 } else { ticks }
+}
+
+priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, friendly: bool, mut rng: u32, tick: u64, seed: u32) -> u64 {
+    let best = acquire(shooter, targets, grid, tick, friendly)
+    if best == targets.len() {
+        shooter.target_id = 0
+        return 0
+    }
+    shooter.target_id = targets[best].id
+    if friendly { apply_friendly_stance(mut shooter, seed) }
+    if shooter.cooldown > 0 { return 0 }
+    if shooter.burst_remaining == 0 {
+        shooter.burst_remaining = weapon_burst(shooter, friendly)
+        shooter.shot_timer = 0
+    }
+    if shooter.shot_timer > 0 { return 0 }
+    if !can_see(shooter, targets[best], grid, tick) {
+        shooter.burst_remaining = 0
+        shooter.shot_timer = 0
+        shooter.cooldown = reload_ticks(shooter, friendly, grid, tick)
+        return 0
+    }
+    let target = targets[best].pos
+    let limit = distance2(shooter.pos, target)
+    shooter.firing_at = .Some(target)
+    shooter.revealed_until = tick + 120
+    shooter.flash = 4
+    let accuracy = weapon_accuracy(shooter, friendly)
+    let distance = std.f64.sqrt(limit)
+    let range_factor = 1.0 - 0.65 * std.num.min(1.0, distance / weapon_range(shooter))
+    let cover: f64 = if sheltered(grid, shooter.pos, target) { 0.45 } else { 1.0 }
+    let stance_factor: f64 = if targets[best].stance == 2 { 0.72 } else if targets[best].stance == 1 { 0.88 } else { 1.0 }
+    let landscape = landscape_cover(grid, target, shooter.pos)
+    let foliage_target: f64 = std.num.min(1.0, (1.0 - landscape) / cover)
+    let line_foliage = std.num.min(8.0, foliage_obstruction(grid, shooter.pos, target))
+    let foliage_line = std.f64.pow(0.88, line_foliage)
+    let suppression_factor = 1.0 - 0.6 * std.num.min(1.0, shooter.suppression / 12.0)
+    let xp_level = std.num.min(shooter.xp, 5).to_f64()
+    let chance = std.num.clamp(accuracy * range_factor * shooter.training.aim * ground_accuracy(grid, shooter.pos)
+        * (0.68 + 0.4 * shooter.morale / 100.0) * (1.0 + 0.025 * xp_level) * suppression_factor
+        * cover * stance_factor * foliage_target * foliage_line, 0.03, 0.95)
+    let roll = random(mut rng)
+    let hit = roll < chance
+    let tree_cell: Option<u64> = if hit && roll < chance * 0.92 { .None } else {
+        tree_on_shot(grid, shooter.pos, target,
+            surface(grid.elevation, shooter.pos).height + eye_height(grid, shooter),
+            surface(grid.elevation, target).height + eye_height(grid, targets[best]))
+    }
+    if tree_cell is .Some(cell) {
+        hit = false
+        damage_tree(mut grid, cell, weapon_damage(shooter, friendly) * 0.35)
+    }
+    shooter.last_hit = hit
+    let killed = if hit {
+        let damage = weapon_damage(shooter, friendly)
+        targets[best].health -= damage
+        if targets[best].health <= 0.0 {
+            shooter.xp += 1
+            for j in 0..targets.len() {
+                if targets[j].health > 0.0 && distance2(targets[j].pos, target) <= 128.0 * 128.0 {
+                    targets[j].morale = std.num.max(0.0, targets[j].morale - 10.0)
+                }
+            }
+            true
+        } else { false }
+    } else { false }
+    let amount = weapon_suppression(shooter, friendly)
+    let suppress: f64 = if hit { amount } else { amount * 0.5 }
+    let radius = weapon_suppression_range(shooter, friendly)
+    for j in 0..targets.len() {
+        if targets[j].health <= 0.0 { continue }
+        if distance2(targets[j].pos, target) <= radius * radius {
+            targets[j].suppression = std.num.min(30.0, targets[j].suppression + suppress)
+        }
+    }
+    let result = if killed { if friendly { kill_value(targets[best].role) } else { 1 } } else { 0 }
+    if shooter.burst_remaining > 0 { shooter.burst_remaining -= 1 }
+    shooter.shot_timer = weapon_interval(shooter, friendly)
+    if shooter.burst_remaining == 0 { shooter.cooldown = reload_ticks(shooter, friendly, grid, tick) }
+    result
+}
+@overflow(wrap)
+priv fn advance_flip(id: u64) -> bool {
+    (id.to_u32() * 2654435761u32) % 2 == 0
+}
+
+priv fn squad_start(plan: u64, slot: u64) -> u64 {
+    if plan == 0 || plan == 1 { slot - slot % 2 } else { slot - slot % 3 }
+}
+
+priv fn squad_mate(plan: u64, a: Soldier, b: Soldier) -> bool {
+    squad_start(plan, a.wave_slot) == squad_start(plan, b.wave_slot)
+}
+
+priv fn bounding_offset(enemy: Soldier, attackers: Vec<Soldier>, plan: u64) -> u64 {
+    let group: Vec<Soldier> = []
+    for ally in attackers {
+        if ally.health > 0.0 && !ally.pinned && (ally.id == enemy.id || ally.target_id == enemy.target_id) {
+            group.push(ally.clone())
+        }
+    }
+    for i in 0..group.len() {
+        for j in (i + 1)..group.len() {
+            if group[j].id < group[i].id {
+                let swap = group[i].clone()
+                group[i] = group[j].clone()
+                group[j] = swap
+            }
+        }
+    }
+    let assigned: Vec<u64> = []
+    let partner: u64 = 0
+    for i in 0..group.len() {
+        let member = group[i]
+        let taken = for id in assigned { if id == member.id { break true } } else { false }
+        if taken { continue }
+        let best: i64 = -1
+        let best_mate = false
+        let best_dist: f64 = 1e20
+        for j in 0..group.len() {
+            if j == i { continue }
+            let other = group[j]
+            let used = for id in assigned { if id == other.id { break true } } else { false }
+            if used { continue }
+            let dist = std.f64.sqrt(distance2(member.pos, other.pos))
+            if dist > 240.0 { continue }
+            let mate = squad_mate(plan, member, other)
+            if best < 0 || (mate && !best_mate) ||
+                (mate == best_mate && (dist < best_dist || (dist == best_dist && other.id < group[best.to_u64()].id))) {
+                best = j.to_i64()
+                best_mate = mate
+                best_dist = dist
+            }
+        }
+        if best < 0 { continue }
+        let mate_unit = group[best.to_u64()]
+        assigned.push(member.id)
+        assigned.push(mate_unit.id)
+        if member.id == enemy.id { partner = mate_unit.id }
+        else if mate_unit.id == enemy.id { partner = member.id }
+    }
+    if partner != 0 {
+        if enemy.id < partner { 0 } else { 60 }
+    } else if advance_flip(enemy.id) { 0 } else { 60 }
+}
+priv fn is_solid(grid: Grid, x: f64, y: f64) -> bool {
+    if y < 0.0 { return false }
+    let size = grid.cell.to_f64()
+    let col = std.num.min(grid.cols.to_i64() - 1, std.num.max(0, std.f64.floor(x / size).to_i64()))
+    let row = std.num.min(grid.rows.to_i64() - 1, std.num.max(0, std.f64.floor(y / size).to_i64()))
+    grid.blocked[row.to_u64() * grid.cols + col.to_u64()] == 1
+}
+
+priv fn nudge(mut unit: Soldier, grid: Grid, dx: f64, dy: f64) {
+    if unit.pinned { return }
+    let width = grid.cols.to_f64() * grid.cell.to_f64()
+    let height = grid.rows.to_f64() * grid.cell.to_f64()
+    let nx = std.num.min(width - 2.0, std.num.max(2.0, unit.pos.x + dx))
+    let ny = std.num.min(height - 2.0, std.num.max(-16.0, unit.pos.y + dy))
+    let try_x = Point { x: nx, y: unit.pos.y }
+    if !is_solid(grid, try_x.x, try_x.y) && elevation_traversal(grid.elevation, unit.pos, try_x).allowed {
+        unit.pos = try_x
+    }
+    if ny > -16.0 {
+        let try_y = Point { x: unit.pos.x, y: ny }
+        if !is_solid(grid, try_y.x, try_y.y) && elevation_traversal(grid.elevation, unit.pos, try_y).allowed {
+            unit.pos = try_y
+        }
+    }
+}
+
+priv fn separate(mut team: Vec<Soldier>, grid: Grid) {
+    let radius = 13.0
+    for i in 0..team.len() {
+        if team[i].health <= 0.0 { continue }
+        for j in (i + 1)..team.len() {
+            if team[j].health <= 0.0 { continue }
+            let moving_a = !team[i].pinned && !team[i].route.is_empty()
+            let moving_b = !team[j].pinned && !team[j].route.is_empty()
+            if moving_a && moving_b { continue }
+            let dx = team[j].pos.x - team[i].pos.x
+            let dy = team[j].pos.y - team[i].pos.y
+            let d = std.f64.sqrt(dx * dx + dy * dy)
+            if d >= radius || d < 0.0001 { continue }
+            let push = (radius - d) / radius * 0.6
+            if moving_a != moving_b && !team[i].pinned && !team[j].pinned {
+                let mover = if moving_a { team[i].clone() } else { team[j].clone() }
+                let yielding = if moving_a { j } else { i }
+                let waypoint = mover.route[mover.route.len() - 1]
+                let length = std.f64.sqrt(distance2(waypoint, mover.pos))
+                if length > 0.001 {
+                    let px = -(waypoint.y - mover.pos.y) / length
+                    let py = (waypoint.x - mover.pos.x) / length
+                    let side = (team[yielding].pos.x - mover.pos.x) * px + (team[yielding].pos.y - mover.pos.y) * py
+                    let av = if side < 0.0 { -side } else { side }
+                    let sign: f64 = if av > 0.01 { if side < 0.0 { -1.0 } else { 1.0 } }
+                        else if team[yielding].id % 2 == 1 { 1.0 } else { -1.0 }
+                    nudge(mut team[yielding], grid, px * push * 2.0 * sign, py * push * 2.0 * sign)
+                    continue
+                }
+            }
+            let nx = dx / d
+            let ny = dy / d
+            let a_push = if team[j].pinned { 2.0 } else { 1.0 }
+            let b_push = if team[i].pinned { 2.0 } else { 1.0 }
+            nudge(mut team[i], grid, -nx * push * a_push, -ny * push * a_push)
+            nudge(mut team[j], grid, nx * push * b_push, ny * push * b_push)
+        }
+    }
+}
+priv fn crew_arc_contains(enemy: Soldier, point: Point) -> bool {
+    if !enemy.deployment_init { return true }
+    let bearing = std.f64.atan2(point.y - enemy.pos.y, point.x - enemy.pos.x)
+    let angle = std.f64.atan2(std.f64.sin(bearing - enemy.deployment_facing), std.f64.cos(bearing - enemy.deployment_facing))
+    let half_arc = 70.0 * 3.141592653589793 / 360.0
+    let aa = if angle < 0.0 { -angle } else { angle }
+    aa <= half_arc
+}
+
+priv fn update_crew(mut enemy: Soldier, target: Option<Point>, moved: bool) -> bool {
+    if enemy.role != 1 { return true }
+    if !enemy.deployment_init {
+        enemy.deployment_init = true
+        enemy.deployment_ticks = 90
+        enemy.deployment_facing = 1.5707963267948966
+        enemy.packing_ticks = 0
+    }
+    if moved || !enemy.route.is_empty() || enemy.pinned {
+        enemy.deployment_ticks = 90
+        enemy.burst_remaining = 0
+        return false
+    }
+    if target is .Some(at) {
+        let bearing = std.f64.atan2(at.y - enemy.pos.y, at.x - enemy.pos.x)
+        let angle = std.f64.atan2(std.f64.sin(bearing - enemy.deployment_facing), std.f64.cos(bearing - enemy.deployment_facing))
+        let aa = if angle < 0.0 { -angle } else { angle }
+        if aa > 70.0 * 3.141592653589793 / 360.0 {
+            let step = 0.6 / 30.0
+            let turn = std.num.min(aa, step)
+            enemy.deployment_facing += if angle < 0.0 { -turn } else { turn }
+            enemy.deployment_ticks = 90
+            enemy.burst_remaining = 0
+            return false
+        }
+    }
+    if enemy.packing_ticks > 0 { return false }
+    if enemy.deployment_ticks > 0 { enemy.deployment_ticks -= 1 }
+    enemy.deployment_ticks == 0
+}
+priv fn prepare(mut sector: Sector) {
+    init_trees(mut sector.grid)
+    let seed = sector.initial.seed
+    for unit in mut sector.initial.units {
+        unit.training = training(seed, unit.id, 0.92)
+    }
+}
+
+priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
+    psychology_step(mut sector.initial.units, sector.initial.seed, b.tick + 1)
+    cohesion(mut sector.initial.units)
+    update_morale_team(mut sector.initial.units)
+    update_friendly_stance(mut sector.initial.units, sector.initial.seed)
+    for unit in mut sector.initial.units {
+        if unit.health <= 0.0 { continue }
+        if unit.panic_ticks > 0 {
+            unit.running = false
+            continue
+        }
+        if unit.pinned || unit.route.is_empty() {
+            unit.running = false
+            continue
+        }
+        if unit.crawling || unit.stamina <= 0.0 { unit.running = false }
+        let moved = advance_unit(mut unit, sector.grid, 34.0, b.tick + 1)
+        if unit.running && moved {
+            unit.stamina = std.num.max(0.0, unit.stamina - 1.0 / (240.0 * unit.training.endurance))
+            if unit.stamina == 0.0 { unit.running = false }
+        } else {
+            let recovery: f64 = if moved { 480.0 } else { 300.0 }
+            unit.stamina = std.num.min(1.0, unit.stamina + unit.training.strength / recovery)
+        }
+        if unit.route.is_empty() { unit.running = false }
+    }
+    if !b.active {
+        b.tick += 1
+        if d.integrity == 0 { return }
+        if d.prep_ticks > 0 {
+            d.prep_ticks -= 1
+            if d.prep_ticks == 0 {
+                let _started = begin(mut b, mut d, sector)
+            }
+        }
+        return
+    }
+    b.tick += 1
+    let style = wave_style(b)
+    if arrival(mut b, d) is .Some(a) {
+        let slot = b.plan_size - b.queue.len() - 1
+        let x = planned_entry(b, slot, a.random_x, b.attackers)
+        let at = Point { x, y: -14.0 }
+        let entry = Point { x, y: 0.0 }
+        let id = sector.initial.nextEntityId
+        sector.initial.nextEntityId += 1
+        let health = if a.role == 1 { 100.0 } else if a.role == 2 { 80.0 } else { 70.0 }
+        let skill: f64 = if a.role == 2 { 0.75 } else { 0.8 }
+        let unit = Soldier { id, role: a.role, wave_slot: slot, pos: at, health, training: training(sector.initial.seed, id, skill) }
+        unit.route = approach(sector.grid, entry, b.attackers, style, b.plan, sector.initial.units, b.tick)
+        if !unit.route.is_empty() {
+            let destination = unit.route[0]
+            unit.lane = destination.x
+            unit.route = route(sector.grid, at, destination)
+            if style != 0 { repath_enemy(mut unit, sector.grid, style) }
+        }
+        b.attackers.push(move unit)
+    }
+    // The scheduler runs before impacts. A last kill clears the wave next tick.
+    let remaining = for attacker in b.attackers {
+        if attacker.health > 0.0 { break true }
+    } else { false }
+    projectiles(mut b, mut d, mut sector.grid, mut sector.initial.units)
+    for i in 0..sector.initial.units.len() {
+        if sector.initial.units[i].health <= 0.0 { continue }
+        if sector.initial.units[i].panic_ticks > 0 {
+            sector.initial.units[i].panic_ticks -= 1
+            if sector.initial.units[i].panic_ticks == 0 { sector.initial.units[i].composure_ticks = 360 }
+            continue
+        }
+        if sector.initial.units[i].composure_ticks > 0 { sector.initial.units[i].composure_ticks -= 1 }
+        if sector.initial.units[i].pinned || !sector.initial.units[i].route.is_empty() { continue }
+        if grenade_target(sector.initial.units[i], sector.initial.units, b.attackers, sector.grid) is .Some(goal) {
+            let pos = sector.initial.units[i].pos
+            b.grenades.push(Grenade { pos, goal, owner: sector.initial.units[i].id })
+            sector.initial.units[i].grenades -= 1
+            sector.initial.units[i].grenade_timer = 150
+            sector.initial.nextEntityId += 1
+            continue
+        }
+        let killed_value = fire(mut sector.initial.units[i], mut b.attackers, mut sector.grid, true, mut b.rng, b.tick, sector.initial.seed)
+        if killed_value > 0 {
+            d.score += killed_value
+            let pos = sector.initial.units[i].pos
+            for j in 0..sector.initial.units.len() {
+                if sector.initial.units[j].health > 0.0 && distance2(pos, sector.initial.units[j].pos) <= 128.0 * 128.0 {
+                    sector.initial.units[j].morale = std.num.min(100.0, sector.initial.units[j].morale + 4.0)
+                }
+            }
+        }
+    }
+    cohesion(mut b.attackers)
+    for idx in 0..b.attackers.len() {
+        let enemy = b.attackers[idx].clone()
+        if enemy.health <= 0.0 { continue }
+        update_morale_one(mut enemy, b.attackers, idx)
+        enemy.running = false
+        if enemy.pinned { enemy.run_pace = false; b.attackers[idx] = enemy; continue }
+        if update_building_order(mut enemy, sector.grid, b.tick) {
+            b.attackers[idx] = enemy
+            continue
+        }
+        let was_engaged = enemy.engaged
+        let target_index = acquire(enemy, sector.initial.units, sector.grid, b.tick, false)
+        let engaged = target_index < sector.initial.units.len()
+        let just_acquired = engaged && !was_engaged
+        enemy.engaged = engaged
+        enemy.target_id = if engaged { sector.initial.units[target_index].id } else { 0 }
+        if enemy.building_site > 0 {
+            if !engaged && (b.tick + enemy.id) % 90 == 0 { let _left = leave_building(mut enemy, sector.grid) }
+            enemy.route.clear()
+            enemy.running = false
+            enemy.run_pace = false
+            let crew_ready = update_crew(mut enemy, if engaged { .Some(sector.initial.units[target_index].pos) } else { .None }, false)
+            if engaged && enemy.pos.y >= 0.0 && crew_ready {
+                let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0)
+                if killed > 0 { b.losses += killed }
+            }
+            enemy.stamina = std.num.min(1.0, enemy.stamina + enemy.training.strength / 300.0)
+            b.attackers[idx] = enemy
+            continue
+        }
+        if !enemy.pinned && seek_building(mut enemy, sector.grid, sector.initial.units, b.attackers, b.tick) {
+            enemy.running = false
+            enemy.run_pace = false
+            b.attackers[idx] = enemy
+            continue
+        }
+        let nearby: Vec<Soldier> = if engaged { visible_threats(enemy, sector.initial.units, sector.grid, b.tick) } else { [] }
+        let protected_now = engaged && enemy_has_cover(enemy, nearby, sector.grid)
+        let offset = bounding_offset(enemy, b.attackers, b.plan)
+        let target_point = if engaged { sector.initial.units[target_index].pos } else { enemy.pos }
+        let engage_mult: f64 = if enemy.role == 1 { 0.95 } else { 0.8 }
+        let in_position = engaged && distance2(enemy.pos, target_point) <= weapon_range(enemy) * engage_mult * weapon_range(enemy) * engage_mult
+        let advance_ticks: u64 = if in_position { 42 } else { 60 }
+        let bound = !engaged || (was_engaged && (b.tick + offset) % 120 < advance_ticks)
+        let max_health = if enemy.role == 1 { 100.0 } else if enemy.role == 2 { 80.0 } else { 70.0 }
+        let breaking_off = (enemy.morale <= 20.0 || enemy.health <= max_health * 35.0 / 100.0) && (engaged || !nearby.is_empty())
+        let mg_stationary = enemy.role == 1 && engaged
+        let advancing = if mg_stationary {
+            enemy.route.clear()
+            false
+        } else if protected_now {
+            enemy.route.clear()
+            false
+        } else if enemy.order.is_none() && (breaking_off || (engaged && !just_acquired && !nearby.is_empty())) {
+            if enemy.cover_goal is .Some(goal) {
+                if !enemy.route.is_empty() && !nearby.is_empty() && protected_from(goal, nearby, sector.grid) {
+                    true
+                } else if !nearby.is_empty() && move_enemy_to_cover(mut enemy, nearby, sector.grid) {
+                    true
+                } else if breaking_off {
+                    enemy.route.clear()
+                    false
+                } else { bound }
+            } else if !nearby.is_empty() && move_enemy_to_cover(mut enemy, nearby, sector.grid) {
+                true
+            } else if breaking_off {
+                enemy.route.clear()
+                false
+            } else { bound }
+        } else { bound }
+        let moved_enemy = false
+        if advancing && enemy.order.is_none() {
+            if enemy.role != 1 && !enemy.pinned && !enemy.crawling && !enemy.terrain_crawling && enemy.stance == 0
+                && enemy.stamina >= 0.75 && (enemy.target_id != 0 || enemy.suppression > 5.0) { enemy.run_pace = true }
+            enemy.running = enemy.run_pace && enemy.role != 1 && !enemy.pinned && !enemy.crawling && !enemy.terrain_crawling && enemy.stance == 0 && enemy.stamina > 0.0
+            if enemy.route.is_empty() { repath_enemy(mut enemy, sector.grid, style) }
+            if enemy.role == 1 && !enemy.route.is_empty() && enemy.deployment_init && enemy.deployment_ticks < 90 {
+                enemy.deployment_ticks = 90
+                enemy.packing_ticks = 60
+            }
+            if enemy.role == 1 && enemy.packing_ticks > 0 {
+                enemy.packing_ticks -= 1
+            } else {
+                let enemy_base = if enemy.role == 1 { 21.0 } else if enemy.role == 2 { 34.0 } else { 26.0 }
+                moved_enemy = advance_unit(mut enemy, sector.grid, enemy_base, b.tick)
+            }
+            if enemy.running && moved_enemy {
+                enemy.stamina = std.num.max(0.0, enemy.stamina - 1.0 / (240.0 * enemy.training.endurance))
+                if enemy.stamina == 0.0 { enemy.running = false }
+            } else {
+                let recovery: f64 = if moved_enemy { 480.0 } else { 300.0 }
+                enemy.stamina = std.num.min(1.0, enemy.stamina + enemy.training.strength / recovery)
+            }
+            if !enemy.running || enemy.route.is_empty() { enemy.run_pace = false }
+        } else {
+            enemy.running = false
+            enemy.run_pace = false
+            enemy.stamina = std.num.min(1.0, enemy.stamina + enemy.training.strength / 300.0)
+            if engaged { enemy.route.clear() }
+        }
+        let target_pos: Option<Point> = if engaged { .Some(sector.initial.units[target_index].pos) } else { .None }
+        let crew_ready = update_crew(mut enemy, target_pos, moved_enemy)
+        if enemy.pos.y >= 664.0 {
+            let at = enemy.pos
+            enemy.health = 0.0
+            for j in 0..b.attackers.len() {
+                if j != idx && b.attackers[j].health > 0.0 && distance2(b.attackers[j].pos, at) <= 128.0 * 128.0 {
+                    b.attackers[j].morale = std.num.max(0.0, b.attackers[j].morale - 10.0)
+                }
+            }
+            breakthrough(mut d, 1)
+        } else if !advancing && enemy.pos.y >= 0.0 && crew_ready {
+            let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0)
+            if killed > 0 { b.losses += killed }
+        }
+        b.attackers[idx] = enemy
+    }
+    separate(mut sector.initial.units, sector.grid)
+    separate(mut b.attackers, sector.grid)
+    let weather_rate = weather_exposure_rate(b.tick)
+    weather_step(mut sector.initial.units, weather_rate)
+    weather_step(mut b.attackers, weather_rate)
+    if d.integrity == 0 {
+        b.active = false
+    } else if !remaining && b.queue.is_empty() {
+        let _reward = clear_wave(mut d, b.losses, false)
+        b.active = false
+    }
+}
+
+test "first contact spawn timing and positions from the seed 11 reference" {
+    let b = Battle { rng: 11 }
+    let d = Defense {}
+    let sector = Sector {
+        grid: Grid { cols: 40, rows: 30, cell: 24,
+            kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) },
+        initial: Deployment { units: [], points: 22, integrity: 20, nextEntityId: 21, seed: 11 },
+        waves: [Wave { label: "First Contact", composition: [WavePart { archetype: "rifle", count: 4 }],
+            spawnIntervalSeconds: 2.2 }]
+    }
+    assert begin(mut b, mut d, sector)
+    let ticks: Vec<u32> = [1, 74, 132, 200]
+    let xs: Vec<f64> = [537.7008870244026, 504.33427035808563, 499.5235274732113, 448.20793002843857]
+    let i: u64 = 0
+    for t in 1..=200 {
+        if arrival(mut b, d) is .Some(p) {
+            assert t == ticks[i]
+            assert p.random_x == xs[i]
+            i += 1
+        }
+    }
+    assert i == 4
+    assert b.rng == 2967354770
+}
+
+priv fn simulate_first(mut sector: Sector, benchmark: bool, waves: u64) -> u8 needs { std.sys.Stdio, Desktop } fails { std.sys.IoError } {
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    prepare(mut sector)
+    let b = Battle { rng: sector.initial.seed }
+    let .Some(goal) = snap(sector.grid, Point { x: 330.0, y: 576.0 }, 2) else { return 1 }
+    let origin = sector.initial.units[0].pos
+    sector.initial.units[0].route = route(sector.grid, origin, goal)
+    if deploy(mut sector, mut d, Point { x: 340.0, y: 610.0 }).is_none() { return 1 }
+    if !begin(mut b, mut d, sector) { return 1 }
+    let timing = Timings {}
+    let start = Desktop.ms()
+    if benchmark && Desktop.open() == 0 {
+        Desktop.close()
+        return 1
+    }
+    defer finish_benchmark(benchmark)
+    let no_selection: Vec<u64> = []
+    let ticks: u64 = 0
+    let grenades_thrown: u64 = 0
+    let ceiling: u64 = if waves >= 3 { 30000 } else { 12000 }
+    while ticks < ceiling && d.integrity > 0 && d.cleared < waves {
+        if !b.active {
+            if !begin(mut b, mut d, sector) { return 1 }
+        }
+        let before = Desktop.ms()
+        let thrown = b.grenades.len()
+        let score = d.score
+        step(mut b, mut d, mut sector)
+        ticks += 1
+        if waves == 3 && !benchmark && ticks > 9213 && ticks % 100 == 0 {
+            for unit in sector.initial.units {
+                if unit.health > 0.0 { std.sys.Stdio.write_out("wave3 $ticks ${unit.id} friendly ${unit.pos.x} ${unit.pos.y} ${unit.lane}\n")? }
+            }
+            for unit in b.attackers {
+                if unit.health > 0.0 { std.sys.Stdio.write_out("wave3 $ticks ${unit.id} enemy ${unit.pos.x} ${unit.pos.y} ${unit.lane}\n")? }
+            }
+        }
+        if waves == 4 && !benchmark && ticks > 13592 && ticks % 100 == 0 {
+            for unit in sector.initial.units {
+                if unit.health > 0.0 { std.sys.Stdio.write_out("wave4 $ticks ${unit.id} friendly ${unit.pos.x} ${unit.pos.y} ${unit.lane}\n")? }
+            }
+            for unit in b.attackers {
+                if unit.health > 0.0 { std.sys.Stdio.write_out("wave4 $ticks ${unit.id} enemy ${unit.pos.x} ${unit.pos.y} ${unit.lane}\n")? }
+            }
+        }
+        if waves == 2 && !benchmark && wave2_tick(ticks) {
+            for unit in sector.initial.units {
+                std.sys.Stdio.write_out("wave2 $ticks ${unit.id} friendly ${unit.pos.x} ${unit.pos.y} ${unit.lane}\n")?
+            }
+            for unit in b.attackers {
+                std.sys.Stdio.write_out("wave2 $ticks ${unit.id} enemy ${unit.pos.x} ${unit.pos.y} ${unit.lane}\n")?
+            }
+        }
+        if !benchmark && (ticks == 1 || ticks == 200) {
+            for unit in sector.initial.units { checkpoint(ticks, unit)? }
+            for unit in b.attackers { checkpoint(ticks, unit)? }
+        }
+        if !benchmark && (ticks == 400 || ticks == 600 || ticks == 800 || ticks == 1000 || ticks == 1105 || ticks == 1030 || ticks == 1056) {
+            for unit in b.attackers {
+                std.sys.Stdio.write_out("approach $ticks ${unit.id} ${unit.pos.x} ${unit.pos.y}\n")?
+            }
+        }
+        if !benchmark && ticks > 200 {
+            let fired = false
+            for unit in sector.initial.units { if unit.flash == 4 { fired = true } }
+            for unit in b.attackers { if unit.flash == 4 { fired = true } }
+            if fired {
+                std.sys.Stdio.write_out("shot tick=$ticks rng=${b.rng}\n")?
+                if waves >= 2 {
+                    for unit in sector.initial.units {
+                        if unit.flash == 4 { std.sys.Stdio.write_out("fire tick=$ticks friendly ${unit.id} ${unit.last_hit}\n")? }
+                    }
+                    for unit in b.attackers {
+                        if unit.flash == 4 { std.sys.Stdio.write_out("fire tick=$ticks enemy ${unit.id} ${unit.last_hit}\n")? }
+                    }
+                }
+            }
+        }
+        if !benchmark && score != d.score {
+            std.sys.Stdio.write_out("score tick=$ticks score=${d.score}\n")?
+        }
+        if !benchmark && b.grenades.len() != thrown {
+            grenades_thrown += 1
+            std.sys.Stdio.write_out("grenade tick=$ticks count=$grenades_thrown\n")?
+        }
+        if benchmark {
+            let end = Desktop.ms()
+            timing.tick_ms.push(end - before)
+            if ticks % 5 == 0 || !b.active {
+                if Desktop.frame() != 1 { return 1 }
+                draw(sector, b, d, no_selection.view_of(), false, false, false, "")
+                Desktop.present()
+                let done = Desktop.ms()
+                if timing.first_frame_ms == 0.0 { timing.first_frame_ms = done - start }
+                timing.frame_ms.push(done - end)
+            }
+        }
+    }
+    if benchmark {
+        timing.peak_bytes = Desktop.peak_bytes()
+        std.sys.Stdio.write_out(std.json.encode(timing))?
+        std.sys.Stdio.write_out("\n")?
+    }
+    let label = if waves == 1 { "Native first defense" } else if waves == 2 { "Native two-wave" } else if waves == 3 { "Native three-wave" } else { "Native four-wave" }
+    std.sys.Stdio.write_out("$label tick=$ticks points=${d.points} integrity=${d.integrity} score=${d.score} cleared=${d.cleared}\n")?
+    if b.active || d.cleared != waves { 1 } else { 0 }
+}
+
+test "breach fixture defeats the line before granting wave rewards" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let defender = Soldier { id: 17, pos: Point { x: 330.0, y: 600.0 }, health: 100.0 }
+    let initial = Deployment { units: [move defender], points: 22, integrity: 1, nextEntityId: 22, seed: 11 }
+    let sector = Sector { grid: move grid, initial: move initial }
+    let enemy = Soldier { id: 21, pos: Point { x: 120.0, y: 719.0 }, lane: 120.0, health: 70.0 }
+    let b = Battle { attackers: [move enemy], rng: 11, active: true }
+    let d = Defense { integrity: 1 }
+    step(mut b, mut d, mut sector)
+    assert !b.active && b.tick == 1
+    assert d.integrity == 0 && d.points == 22 && d.score == 0 && d.cleared == 0
+}
+
+test "last projectile kill pays the next tick only once" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [0], blocked: [0] }
+    let p = Point { x: 12.0, y: 12.0 }
+    let defender = Soldier { id: 1, pos: p, health: 100.0 }
+    let initial = Deployment { units: [move defender], points: 22, integrity: 20, nextEntityId: 4, seed: 11 }
+    let sector = Sector { grid: move grid, initial: move initial }
+    let enemy = Soldier { id: 2, pos: p, health: 2.0 }
+    let b = Battle { attackers: [move enemy], grenades: [Grenade { pos: p, goal: p }], rng: 11, active: true }
+    let d = Defense {}
+    step(mut b, mut d, mut sector)
+    assert b.active && d.score == 10 && d.cleared == 0
+    step(mut b, mut d, mut sector)
+    assert !b.active && d.score == 25 && d.cleared == 1
+    step(mut b, mut d, mut sector)
+    assert d.score == 25 && d.cleared == 1
+}
+
+
+
+
+
+
+priv fn wave2_tick(t: u64) -> bool {
+    t == 1942 || t == 9213 ||
+        (t >= 2000 && t <= 4000 && (t % 50 == 0 || t == 3050 || t == 3150)) ||
+        (t >= 4000 && t <= 9000 && t % 500 == 0)
+}
+
+
+
+
+
+
+priv fn wave_style(b: Battle) -> u64 {
+    if b.wave_index == 0 { 0 } else { 1 + ((b.seed.to_u64() + b.wave_index) % 3) }
+}
+
+priv fn wave_checkpoint(enemy: Soldier, grid: Grid, style: u64) -> Option<Point> {
+    if style == 0 || style == 2 { return .None }
+    let height = grid.rows.to_f64() * grid.cell.to_f64()
+    let limit = height * 0.65
+    let target_y = height * 290.0 / 720.0
+    if style != 1 { return .None }
+    let best: Option<Point> = .None
+    let best_score: f64 = 1e20
+    for site in grid.buildings {
+        if site.health <= 0.0 { continue }
+        let x = site.pos.x + site.cols.to_f64() * grid.cell.to_f64() / 2.0
+        let y = site.pos.y + (site.rows + 1).to_f64() * grid.cell.to_f64()
+        if y < enemy.pos.y + 60.0 || y > limit { continue }
+        let score = std.num.max(x - enemy.lane, enemy.lane - x) + std.num.max(y - target_y, target_y - y) * 0.24
+        if score < best_score && score < 200.0 {
+            best_score = score
+            best = .Some(Point { x, y })
+        }
+    }
+    best
+}
+
+priv fn repath_enemy(mut enemy: Soldier, grid: Grid, style: u64) {
+    enemy.cover_goal = .None
+    if wave_checkpoint(enemy, grid, style) is .Some(waypoint) {
+        if snap(grid, waypoint, 2) is .Some(dest) && dest.y > enemy.pos.y + 32.0 {
+            let path = route(grid, enemy.pos, dest)
+            if !path.is_empty() {
+                enemy.route = path
+                return
+            }
+        }
+    }
+    if snap(grid, Point { x: enemy.lane, y: 672.0 }, 5) is .Some(goal) {
+        enemy.route = route(grid, enemy.pos, goal)
+    }
+}
+
+
+
+
+
+
+test "second wave plans recon lanes and rally arrival pace" {
+    let b = Battle { rng: 11, plan_size: 6, wave_index: 1, seed: 11, plan: 0,
+        queue: Vec.filled<u64>(5, 0) }
+    let expected: Vec<f64> = [748.8, 774.8, 211.2, 237.2, 480.0, 506.0]
+    for i in 0..expected.len() {
+        let none: Vec<Soldier> = []
+        let value = planned_entry(b, i, 0.0, none)
+        let difference = std.num.max(value - expected[i], expected[i] - value)
+        assert difference < 1e-9
+    }
+    let d = Defense { integrity: 20 }
+    let scale = arrival_scale(b, d)
+    assert std.num.max(scale - 0.7872, 0.7872 - scale) < 1e-12
+    assert spawn_spacing(b) == 0.7
+    b.queue.pop() ?? 0
+    assert spawn_spacing(b) == 1.45
+}
+
+
+
+test "fourth wave plans infiltration pairs and assault spacing" {
+    let b = Battle { rng: 11, plan_size: 8, wave_index: 3, seed: 11, plan: 1,
+        queue: Vec.filled<u64>(7, 0) }
+    let expected: Vec<f64> = [153.6, 179.6, 153.6, 179.6, 153.6, 179.6, 153.6, 179.6]
+    for i in 0..expected.len() {
+        let none: Vec<Soldier> = []
+        let value = planned_entry(b, i, 0.0, none)
+        let difference = std.num.max(value - expected[i], expected[i] - value)
+        assert difference < 1e-9
+    }
+    assert spawn_spacing(b) == 0.8
+    b.queue.pop() ?? 0
+    assert spawn_spacing(b) == 1.4
+}
+test "the preparation countdown starts the second wave automatically" {
+    let sector = Sector {
+        grid: Grid { cols: 40, rows: 30, cell: 24,
+            kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) },
+        initial: Deployment { units: [], points: 32, integrity: 20, nextEntityId: 31, seed: 11 },
+        waves: [
+            Wave { label: "First Contact", composition: [WavePart { archetype: "rifle", count: 4 }], spawnIntervalSeconds: 2.2 },
+            Wave { label: "Patrol", composition: [WavePart { archetype: "rifle", count: 6 }], spawnIntervalSeconds: 2.0 }
+        ]
+    }
+    let b = Battle { rng: 2335519100 }
+    let d = Defense { cleared: 1, prep_ticks: 1 }
+    step(mut b, mut d, mut sector)
+    assert b.active && b.wave_index == 1 && b.plan_size == 6 && b.queue.len() == 6
+    assert d.prep_ticks == 0 && b.tick == 1
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
