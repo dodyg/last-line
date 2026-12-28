@@ -102,7 +102,13 @@ priv fn personnel_card(u: Soldier, index: u64, y: i32, selected: bool) needs { D
     Desktop.hit(1354, y, 231, 61, 2000 + index.to_i32())
 }
 
-priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64]) needs { Desktop } {
+priv fn camera_row(y: i32, decrease: i32, increase: i32, title: str) needs { Desktop } {
+    Desktop.label(1166, y, 32, 30, decrease, "−")
+    Desktop.label(1198, y + 6, 96, 18, 0, title)
+    Desktop.label(1294, y, 32, 30, increase, "+")
+}
+
+priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], view: Orbit) needs { Desktop } {
     frame_panel(1344, 105, 251, 786)
     for i in 0..3 {
         let k = 1500 + i.to_i32()
@@ -209,11 +215,14 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64]) n
         Desktop.label(26, 757, 149, 32, 112, "Plan orders")
         Desktop.label(26, 796, 149, 32, 1520, "Halt selected")
     } else if ui.tools == 1512 {
-        frame_panel(1156, 674, 180, 165)
-        Desktop.label(1166, 684, 76, 30, 43, "+")
-        Desktop.label(1250, 684, 76, 30, 45, "−")
-        Desktop.label(1166, 722, 160, 30, 120, "Focus selection")
-        Desktop.label(1166, 760, 160, 30, 48, "Reset camera")
-        Desktop.label(1166, 798, 160, 30, 118, "Switch 3D / 2D")
+        let top: i32 = if view.lift == 0.0 { 712 } else { 636 }
+        frame_panel(1156, top, 180, 839 - top)
+        if view.lift != 0.0 {
+            camera_row(646, 1550, 1551, "Tilt ${view.tilt}°")
+            camera_row(684, 1552, 1553, "Rotate ${view.heading}°")
+        }
+        camera_row(722, 45, 43, "Zoom")
+        Desktop.label(1166, 760, 160, 30, 120, "Focus selection")
+        Desktop.label(1166, 798, 160, 30, 48, "Reset camera")
     }
 }

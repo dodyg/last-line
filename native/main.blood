@@ -17,7 +17,7 @@ priv extern service Desktop {
     fn peak_bytes() -> u64 = "ll_peak_bytes"
     fn gpu_ready() -> bool = "ll_gpu_ready"
     fn mesh(data: [f32]) -> bool = "ll_mesh"
-    fn scene(tilt: f32, parts: [f32], sky: [f32], opaque: u64) -> bool = "ll_scene"
+    fn scene(parts: [f32], sky: [f32], opaque: u64) -> bool = "ll_scene"
     fn view(x: f32, y: f32, zoom: f32) = "ll_view"
     fn pan_x() -> f64 = "ll_pan_x"
     fn pan_y() -> f64 = "ll_pan_y"

@@ -206,7 +206,7 @@ void ll_focus(float x, float y, float z) {
     focus[3]=1;
 }
 
-bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt, const float *data, size_t length, const float *sky, size_t opaque) {
+bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, const float *data, size_t length, const float *sky, size_t opaque) {
     if (opaque > length || opaque % PART_FLOATS) return false;
     if (length % PART_FLOATS || length > SDL_MAX_UINT32 / sizeof(float)) return false;
     if (!pipeline || !vertices) return false;
@@ -216,8 +216,8 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt
         SDL_CancelGPUCommandBuffer(cmd);
         return false;
     }
-    float view[12] = {x, y, 0, tilt};
-    SDL_memcpy(view + 4, sky, 8 * sizeof(float));
+    float view[16] = {x, y};
+    SDL_memcpy(view + 4, sky, 12 * sizeof(float));
     SDL_GPUColorTargetInfo out = { .texture = color, .clear_color = {.12f,.17f,.15f,1},
         .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE };
     SDL_GPUTextureSamplerBinding shadows = { .texture = shadow, .sampler = filter };
@@ -229,9 +229,10 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt
         if (camera) {
             view[2] = zoom;
             SDL_BindGPUFragmentSamplers(pass, 0, &shadows, 1);
-            float light[12];
+            float light[16];
             SDL_memcpy(light,sky,8*sizeof(float));
             SDL_memcpy(light+8,focus,sizeof focus);
+            SDL_memcpy(light+12,sky+8,4*sizeof(float));
             focus[3]=0;
             SDL_PushGPUFragmentUniformData(cmd, 0, light, sizeof light);
         }

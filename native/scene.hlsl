@@ -1,7 +1,11 @@
-// Orthographic view. Compensate for foreshortening on the ground plane so
-// the same map coordinates, zoom and pan work in both tactical views.
-cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; };
-cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; };
+cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; float4 basis; };
+cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; float4 fadeBasis; };
+
+// Match projected() in scene.blood for geometry, trails and occlusion.
+float2 screenDelta(float3 d, float4 b) {
+    return float2(b.x*d.x - b.y*d.y, (b.y*d.x + b.x*d.y)*b.z - d.z*b.w);
+}
+
 Texture2D<float> shadowMap : register(t0, space2);
 SamplerComparisonState shadowFilter : register(s0, space2);
 
@@ -46,8 +50,10 @@ Fragment vertex(float4 data : TEXCOORD0) {
         f.clip = float4(uv.xy * float2(2,-2) + float2(-1,1), uv.z, 1);
         return f;
     }
-    float2 pixel = (data.xy - camera.xy - float2(0, data.z * camera.w)) * camera.z;
-    float depth = 0.85 - (data.z + camera.w * data.y) / 640;
+    float2 center = map.zw * .5;
+    float3 delta = float3(data.xy - center, data.z);
+    float2 pixel = (center + screenDelta(delta, basis) - camera.xy) * camera.z;
+    float depth = .5 - (delta.z*basis.z + dot(delta.xy, basis.yx)*basis.w) / (length(map.zw) + 512);
     f.clip = float4(pixel / float2(560, -360) + float2(-1, 1), depth, 1);
     return f;
 }
@@ -167,8 +173,7 @@ float4 fragment(Fragment f) : SV_Target {
     }
     // Cut a stippled sight window through opaque scenery above the selected unit.
     if (f.pigment == rgb && focus.w > 0 && f.world.z > focus.z + 3) {
-        float2 delta = f.world.xy - focus.xy;
-        delta.y -= (f.world.z - focus.z) * (10.8 / 38);
+        float2 delta = screenDelta(f.world - focus.xyz, fadeBasis);
         float fade = 1 - smoothstep(10, 21, length(delta));
         clip(noise(floor(f.clip.xy)) - fade * .88);
     }
@@ -270,7 +275,7 @@ Particle particle(float4 start : TEXCOORD0, float4 end : TEXCOORD1,
     float2 offset = p.uv * shape.x;
     if (shape.y == 0 || shape.y == 5) {
         float3 d = end.xyz - start.xyz;
-        float2 axis = float2(d.x, d.y - camera.w * d.z);
+        float2 axis = screenDelta(d, basis);
         world += d * (.5 + .5 * p.uv.x);
         offset = float2(-axis.y, axis.x) * (p.uv.y * shape.x / max(.01, length(axis)));
     }

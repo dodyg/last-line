@@ -653,14 +653,14 @@ priv fn sapper_advance(mut enemy: Soldier, grid: Grid, tick: u64) -> bool {
     moved
 }
 
-priv fn sapper_draw(battle: Battle, grid: Grid, raised: bool) needs { Desktop } {
+priv fn sapper_draw(battle: Battle, grid: Grid, view: Orbit) needs { Desktop } {
     for team in battle.sappers {
         if team.charge_id != 0 || !team.has_target { continue }
         let plant = Point { x: team.plant_x, y: team.plant_y }
-        support_ring(plant, grid, raised, sapper_blast_radius(), 0xe4a052)
+        support_ring(plant, grid, view, sapper_blast_radius(), 0xe4a052)
         for unit in battle.attackers {
             if unit.id != team.sapper_id || unit.health <= 0.0 { continue }
-            let p = projected(grid, unit.pos, raised)
+            let p = projected(grid, unit.pos, view)
             let x = p.x.to_f32()
             let y = p.y.to_f32()
             Desktop.rect(x - 3.0, y - 17.0, 6.0, 6.0, 0xe4a052)
@@ -675,8 +675,8 @@ priv fn sapper_draw(battle: Battle, grid: Grid, raised: bool) needs { Desktop } 
     }
     for charge in battle.charges {
         let pos = Point { x: charge.x, y: charge.y }
-        support_ring(pos, grid, raised, sapper_blast_radius(), 0xd65c43)
-        let p = projected(grid, pos, raised)
+        support_ring(pos, grid, view, sapper_blast_radius(), 0xd65c43)
+        let p = projected(grid, pos, view)
         let x = p.x.to_f32()
         let y = p.y.to_f32()
         Desktop.rect(x - 5.0, y - 4.0, 10.0, 8.0, 0x985849)
@@ -687,7 +687,7 @@ priv fn sapper_draw(battle: Battle, grid: Grid, raised: bool) needs { Desktop } 
             let angle = -1.5707963 + i.to_f64() * 6.2831853 / 24.0
             let at = Point { x: pos.x + 22.0 * std.f64.cos(angle), y: pos.y + 22.0 * std.f64.sin(angle) }
             if at.x < 0.0 || at.y < 0.0 || at.x >= width(grid) || at.y >= height(grid) { continue }
-            let q = projected(grid, at, raised)
+            let q = projected(grid, at, view)
             Desktop.rect(q.x.to_f32() - 1.0, q.y.to_f32() - 1.0, 2.0, 2.0, 0xffbc65)
         }
     }

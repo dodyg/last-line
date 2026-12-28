@@ -1,6 +1,7 @@
 namespace lastline
 
 priv struct Scene {
+    orbit: Orbit = Orbit {}
     motion: Vec<Motion> = []
     effects: Vec<Effect> = []
     tick: u64 = 0
@@ -467,18 +468,29 @@ priv fn landscape_mesh(grid: Grid, country: u8, season: str, seed: u32, zones: G
     mesh
 }
 
-priv fn tilt() -> f64 { 10.8 / 38.0 }
-
-priv fn projected(grid: Grid, pos: Point, raised: bool) -> Point {
-    if !raised { return pos }
-    Point { x: pos.x, y: pos.y - surface(grid.elevation, pos).height * tilt() }
+priv fn projected(grid: Grid, pos: Point, view: Orbit) -> Point {
+    if view.lift == 0.0 { return pos }
+    let cx = width(grid) / 2.0
+    let cy = height(grid) / 2.0
+    let x = pos.x - cx
+    let y = pos.y - cy
+    Point { x: cx + view.c * x - view.s * y,
+        y: cy + (view.s * x + view.c * y) * view.scale - surface(grid.elevation, pos).height * view.lift }
 }
 
-priv fn pick_ground(grid: Grid, point: Point, raised: bool) -> Point {
-    if !raised { return point }
-    let pos = point
-    for _ in 0..8 {
-        pos.y = point.y + surface(grid.elevation, pos).height * tilt()
+priv fn pick_ground(grid: Grid, point: Point, view: Orbit) -> Point {
+    if view.lift == 0.0 { return point }
+    let cx = width(grid) / 2.0
+    let cy = height(grid) / 2.0
+    let x = point.x - cx
+    let y = (point.y - cy) / view.scale
+    let base = Point { x: cx + view.c * x + view.s * y, y: cy - view.s * x + view.c * y }
+    let pos = base
+    for _ in 0..24 {
+        let offset = surface(grid.elevation, pos).height * view.lift / view.scale
+        let next = Point { x: base.x + view.s * offset, y: base.y + view.c * offset }
+        if distance2(pos, next) < 0.000000001 { return next }
+        pos = next
     }
     pos
 }
@@ -514,7 +526,7 @@ test "terrain mesh and picking follow both triangles of an elevation cell" {
     assert mesh.len() == 24 && mesh[2] == 0.0 && mesh[6] == 6.0 && mesh[10] == 3.0 && mesh[18] == 12.0
     for i in 1..23 {
         let p = Point { x: i.to_f64(), y: i.to_f64() }
-        let hit = pick_ground(grid, projected(grid, p, true), true)
+        let hit = pick_ground(grid, projected(grid, p, Orbit {}), Orbit {})
         assert distance2(p, hit) < 0.000001
     }
 }

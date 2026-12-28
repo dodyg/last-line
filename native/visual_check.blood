@@ -35,7 +35,7 @@ priv fn visual_capture(mut scene: Scene, sector: Sector, d: Defense, b: Battle, 
     Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
     if !fade || selected.is_empty() { Desktop.focus(-9999.0, -9999.0, -9999.0) }
     draw(mut scene, sector, b, d, camera.zoom.to_f32(), selected, false, true, false, "")
-    sidebar(ConsoleState {}, sector, d, selected)
+    sidebar(ConsoleState {}, sector, d, selected, scene.orbit)
     let bytes = std.bytes.of_str(path)
     let ok = Desktop.capture_named(bytes.view_of())
     Desktop.present()

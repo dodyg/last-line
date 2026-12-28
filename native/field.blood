@@ -49,20 +49,21 @@ priv fn overhead(grid: Grid) needs { Desktop } {
     for building in grid.buildings { draw_building(building) }
 }
 
-priv fn markings(grid: Grid, raised: bool) needs { Desktop } {
-    for i in 0..grid.cols {
-        let x = i.to_f64() * 24.0 + 6.5
-        Desktop.rect(i.to_f32() * 24.0, projected(grid, Point { x, y: height(grid) - 160.0 }, raised).y.to_f32(), 13.0, 2.0, 0xffdd8a)
-        Desktop.rect(i.to_f32() * 24.0, projected(grid, Point { x, y: height(grid) - 56.0 }, raised).y.to_f32(), 13.0, 2.0, 0xff9574)
+priv fn field_line(grid: Grid, view: Orbit, y: f64, color: u32, dashed: bool) needs { Desktop } {
+    for i in 0..grid.cols * 12 {
+        if dashed && i % 12 >= 7 { continue }
+        let p = projected(grid, Point { x: i.to_f64() * 2.0, y }, view)
+        Desktop.rect(p.x.to_f32(), p.y.to_f32(), 2.5, 2.5, color)
     }
 }
 
-priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
+priv fn draw_soldier(grid: Grid, view: Orbit, zoom: f32, unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
     if unit.health <= 0.0 { return }
-    let x = unit.pos.x.to_f32()
-    let y = projected(grid, unit.pos, raised).y.to_f32()
-    if !raised && unit.firing_at is .Some(target) {
-        let end_y = projected(grid, target, raised).y.to_f32()
+    let screen = projected(grid, unit.pos, view)
+    let x = screen.x.to_f32()
+    let y = screen.y.to_f32()
+    if view.lift == 0.0 && unit.firing_at is .Some(target) {
+        let end_y = projected(grid, target, view).y.to_f32()
         for step in 1..24 {
             let f = step.to_f32() / 24.0
             Desktop.rect(x + (target.x.to_f32() - x) * f, y + (end_y - y) * f, 3.0, 2.0, 0xffdd87)
@@ -75,9 +76,9 @@ priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selecte
             Desktop.rect(x + edge, y - 15.0, stroke, 24.0, 0xffda72)
             Desktop.rect(x - 12.0, y + edge - 3.0, 24.0, stroke, 0xffda72)
         }
-        let last = projected(grid, unit.pos, raised)
+        let last = screen
         for j in 0..unit.route.len() {
-            let next = projected(grid, unit.route[unit.route.len() - j - 1], raised)
+            let next = projected(grid, unit.route[unit.route.len() - j - 1], view)
             for k in 1..5 {
                 let f = k.to_f64() / 4.0
                 Desktop.rect((last.x + (next.x - last.x) * f).to_f32() - 1.0,
@@ -99,7 +100,7 @@ priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selecte
         }
     }
     if unit.pinned { Desktop.rect(x - 6.0, y - 19.0, 12.0, 3.0, 0xff8042) }
-    if !raised {
+    if view.lift == 0.0 {
         Desktop.rect(x - 8.0, y - 8.0, 18.0, 19.0, 0x272c23)
         let coat: u32 = if enemy { 0x9d4940 } else { 0x496355 }
         Desktop.rect(x - 7.0, y - 7.0, 14.0, 15.0, coat)
@@ -108,7 +109,7 @@ priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selecte
     }
     let maximum = if enemy { enemy_health(unit.role) } else { army_role(unit.specialty).health }
     if !selected && unit.health >= maximum && !unit.pinned { return }
-    let bar_y = if raised && is_vehicle_role(unit.role) { y + 26.0 } else { y + 13.0 }
+    let bar_y = if view.lift != 0.0 && is_vehicle_role(unit.role) { y + 26.0 } else { y + 13.0 }
     let half = (if is_vehicle_role(unit.role) { 13.0 } else { 9.0 }) / std.f32.sqrt(zoom)
     let border = 1.0 / zoom
     Desktop.rect(x - half - border, bar_y - border, 2.0 * (half + border), stroke * 2.0 + 2.0 * border, 0x242923)
@@ -258,6 +259,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 battle = Battle { rng: sector.initial.seed }
                 campaign_start(mut battle, mut sector, mut d)
                 camera = sector_camera(sector.grid)
+                scene.orbit = camera.orbit
                 Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
                 scene.seed = 0
                 scene.effects.clear()
@@ -294,7 +296,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             gate_boosts += 1
         }
         let scripted = if gate {
-            gate_policy(gate_phase, scene.enabled && Desktop.gpu_ready(), battle, d, sector,
+            gate_policy(gate_phase, scene.orbit, battle, d, sector,
                 selected.view_of(), planning)
         } else { GateInput {} }
         if gate && scripted.finished {
@@ -346,7 +348,8 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             page = 1450
             key = 0
         }
-        if key != 0 && key != 27 && (key < 1510 || key > 1512) { ui.tools = 0 }
+        let adjusting = ui.tools == 1512 && ((key >= 1550 && key <= 1553) || key == 43 || key == 45 || key == 48)
+        if key != 0 && key != 27 && (key < 1510 || key > 1512) && !adjusting { ui.tools = 0 }
         if page != 0 {
             if page == 110 && key == 13 {
                 if ui.return_page == 1450 && !returning {
@@ -558,17 +561,14 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 }
             }
         }
-        if key == 109 {
-            camera = sector_camera(sector.grid)
-            scene.enabled = !scene.enabled
-            note = if scene.enabled { "3D view" } else { "Tactical map" }
-            note_until = now + 1400.0
+        if scene.enabled && key >= 1550 && key <= 1553 {
+            adjust_orbit(mut camera, sector.grid, key)
         }
         if key == 116 { scene.show_range = !scene.show_range }
         if key == 120 {
             for u in sector.initial.units {
                 if u.health > 0.0 && selected_id(selected.view_of(), u.id) {
-                    let p = projected(sector.grid, u.pos, scene.enabled)
+                    let p = projected(sector.grid, u.pos, scene.orbit)
                     camera.zoom = std.num.max(1.0, camera.zoom)
                     camera.x = p.x - 560.0 / camera.zoom
                     camera.y = p.y - 360.0 / camera.zoom
@@ -577,8 +577,8 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             }
         }
         if page == 0 { update_camera(mut camera, now - last, key, pointer, prefs) }
+        scene.orbit = if scene.enabled && Desktop.gpu_ready() { camera.orbit } else { Orbit { lift: 0.0 } }
         let inside = pointer.x >= 0.0 && pointer.x < 1120.0 && pointer.y >= 0.0 && pointer.y < 720.0
-        if key == 118 { scene.enabled = !scene.enabled }
         if key == 119 {
             scene.weather_motion = !scene.weather_motion
             prefs.weatherEffects = scene.weather_motion
@@ -588,7 +588,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         // The gate script drives simulation coordinates directly so its results
         // stay identical to the headless check whatever the camera fits.
         let world_pointer = if gate { pointer } else { world(camera, pointer) }
-        let pos = pick_ground(sector.grid, world_pointer, scene.enabled && Desktop.gpu_ready())
+        let pos = pick_ground(sector.grid, world_pointer, scene.orbit)
         if pos.x < 0.0 || pos.x >= width(sector.grid) || pos.y < 0.0 || pos.y >= height(sector.grid) { inside = false }
         if key == 1 && inside && running {
             let clicked: Option<u64> = .None
@@ -605,7 +605,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             let z = world(camera, pointer)
             if !Desktop.shift() { selected.clear() }
             for u in sector.initial.units {
-                let p = projected(sector.grid, u.pos, scene.enabled)
+                let p = projected(sector.grid, u.pos, scene.orbit)
                 if u.aboard == 0 && u.health > 0.0 && p.x >= std.num.min(a.x, z.x) && p.x <= std.num.max(a.x, z.x) &&
                     p.y >= std.num.min(a.y, z.y) && p.y <= std.num.max(a.y, z.y) && !selected_id(selected.view_of(), u.id) {
                     selected.push(u.id)
@@ -709,6 +709,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             if before != battle.map_number {
                 scene.effects.clear()
                 camera = sector_camera(sector.grid)
+                scene.orbit = camera.orbit
                 Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
                 if d.campaign.victory {
                     note = "${campaign_story_title(d.campaign.country)} - campaign complete. [E] continue endless"
@@ -773,12 +774,12 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             else if ui.placing >= 2200 { "Choose a support target    /    Esc cancels" } else if ui.placing != 0 { "Click below the gold line to deploy    /    Esc cancels" } else if now < note_until { note } else { "" }
         draw(mut scene, sector, battle, d, camera.zoom.to_f32(), selected.view_of(), planning, paused || page != 0, fast, visible_note)
         if inside && (ui.placing == 1532 || ui.placing == 1535) && page == 0 {
-            support_ring(pos, sector.grid, scene.enabled, if ui.placing == 1532 { 48.0 } else { 55.0 }, 0xefbc62)
+            support_ring(pos, sector.grid, scene.orbit, if ui.placing == 1532 { 48.0 } else { 55.0 }, 0xefbc62)
         }
         if inside && ui.placing >= 2200 && page == 0 {
-            support_preview((ui.placing - 2200).to_u64(), pos, sector.grid, scene.enabled)
+            support_preview((ui.placing - 2200).to_u64(), pos, sector.grid, scene.orbit)
         }
-        sidebar(ui, sector, d, selected.view_of())
+        sidebar(ui, sector, d, selected.view_of(), scene.orbit)
         if page == 1450 { briefing(d, battle, sector, ui.detail) }
         else if page != 0 { draw_panel(page, prefs) }
         Desktop.present()
@@ -797,17 +798,21 @@ priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom:
         }
     }
     if scene.enabled { draw_models(mut scene, sector, battle) }
-    if !scene.enabled { overhead(sector.grid) }
-    support_draw(d, sector.grid, scene.enabled)
-    sapper_draw(battle, sector.grid, scene.enabled)
-    markings(sector.grid, scene.enabled)
+    if !scene.enabled {
+        scene.orbit = Orbit { lift: 0.0 }
+        overhead(sector.grid)
+    }
+    support_draw(d, sector.grid, scene.orbit)
+    sapper_draw(battle, sector.grid, scene.orbit)
+    field_line(sector.grid, scene.orbit, height(sector.grid) - 160.0, 0xffdd8a, true)
+    field_line(sector.grid, scene.orbit, height(sector.grid) - 56.0, 0xff9574, true)
     if operation_mode(d.campaign) && d.integrity > 0 && !d.campaign.victory && !captured(d, sector) {
-        let target = projected(sector.grid, campaign_target(d.campaign), scene.enabled)
+        let target = projected(sector.grid, campaign_target(d.campaign), scene.orbit)
         if operation_hold_seconds(d.campaign) > 0 {
             for i in 0..72 {
                 let a = i.to_f64() * 0.0872664626
                 let p = projected(sector.grid, Point { x: d.campaign.target_x + 72.0 * std.f64.cos(a),
-                    y: d.campaign.target_y + 72.0 * std.f64.sin(a) }, scene.enabled)
+                    y: d.campaign.target_y + 72.0 * std.f64.sin(a) }, scene.orbit)
                 Desktop.rect(p.x.to_f32() - 1.5, p.y.to_f32() - 1.5, 3.0, 3.0,
                     if d.campaign.capture_ticks > 0 { 0x94ffce } else { 0xffd24a })
             }
@@ -822,15 +827,15 @@ priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom:
                 let angle = i.to_f64() * 0.0436332313
                 let point = Point { x: u.pos.x + radius * std.f64.cos(angle), y: u.pos.y + radius * std.f64.sin(angle) }
                 if point.x < 0.0 || point.x >= width(sector.grid) || point.y < 0.0 || point.y >= height(sector.grid) { continue }
-                let pos = projected(sector.grid, point, scene.enabled)
+                let pos = projected(sector.grid, point, scene.orbit)
                 Desktop.rect(pos.x.to_f32(), pos.y.to_f32(), 2.0, 2.0, 0xffdc91)
             }
             for enemy in battle.attackers {
                 if enemy.pos.y < 0.0 || !can_see(u, enemy, sector.grid, battle.tick) { continue }
-                let pos = projected(sector.grid, enemy.pos, scene.enabled)
+                let pos = projected(sector.grid, enemy.pos, scene.orbit)
                 Desktop.rect(pos.x.to_f32() - 5.0, pos.y.to_f32() - 16.0, 10.0, 3.0, 0xff6042)
                 if directional_cover(sector.grid, u.pos, enemy.pos) || landscape_cover(sector.grid, u.pos, enemy.pos) > 0.0 {
-                    let p = projected(sector.grid, u.pos, scene.enabled)
+                    let p = projected(sector.grid, u.pos, scene.orbit)
                     Desktop.rect(p.x.to_f32() - 9.0, p.y.to_f32() + 19.0, 18.0, 3.0, 0x71ebd1)
                 }
             }
@@ -838,26 +843,29 @@ priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom:
         }
     }
     if captured(d, sector) {
-        Desktop.rect(0.0, 56.0, width(sector.grid).to_f32(), 3.0, 0x94ffce)
+        field_line(sector.grid, scene.orbit, 56.0, 0x94ffce, false)
     }
     for unit in sector.initial.units {
         if unit.aboard != 0 { continue }
         let chosen = selected_id(selected, unit.id)
         if chosen && unit.health > 0.0 {
-            for stop in unit.stops { support_ring(stop, sector.grid, scene.enabled, 48.0, 0x94ffce) }
+            for stop in unit.stops { support_ring(stop, sector.grid, scene.orbit, 48.0, 0x94ffce) }
         }
-        draw_soldier(sector.grid, scene.enabled, zoom, unit, chosen, false)
+        draw_soldier(sector.grid, scene.orbit, zoom, unit, chosen, false)
     }
     for enemy in battle.attackers {
-        draw_soldier(sector.grid, scene.enabled, zoom, enemy, false, true)
+        draw_soldier(sector.grid, scene.orbit, zoom, enemy, false, true)
         if enemy.report_until > battle.tick && enemy.health > 0.0 {
-            let p = projected(sector.grid, enemy.report_pos, scene.enabled)
+            let p = projected(sector.grid, enemy.report_pos, scene.orbit)
             Desktop.rect(p.x.to_f32() - 6.0, p.y.to_f32() - 1.0, 12.0, 2.0, 0xffbc49)
             Desktop.rect(p.x.to_f32() - 1.0, p.y.to_f32() - 6.0, 2.0, 12.0, 0xffbc49)
         }
     }
     for g in battle.grenades {
-        if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, projected(sector.grid, g.pos, scene.enabled).y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
+        if !g.exploded {
+            let p = projected(sector.grid, g.pos, scene.orbit)
+            Desktop.rect(p.x.to_f32() - 3.0, p.y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49)
+        }
     }
     let speed = if planning { "PLANNING" } else if paused { "PAUSED" } else if fast { "2x" } else { "1x" }
     let c = d.campaign

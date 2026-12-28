@@ -248,7 +248,11 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     if scene.ambient && scene.weather_motion { air_particles(mut data, scene, sector.grid, sky[1].to_f64()) }
     headlights(mut data, scene.motion, sector.grid, b.tick)
     effects_data(mut data, scene.effects, b.tick)
-    scene.enabled = Desktop.scene(tilt().to_f32(), data.view_of(), sky.view_of(), opaque)
+    sky.push(scene.orbit.c.to_f32())
+    sky.push(scene.orbit.s.to_f32())
+    sky.push(scene.orbit.scale.to_f32())
+    sky.push(scene.orbit.lift.to_f32())
+    scene.enabled = Desktop.scene(data.view_of(), sky.view_of(), opaque)
 }
 
 // Fixed visual fixture, isolated from the player's roster and save files.

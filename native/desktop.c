@@ -10,7 +10,7 @@ bool sound_init(MIX_Mixer *mixer);
 void sound_close(void);
 bool sound_check(void);
 bool scene_open(SDL_Renderer *);
-bool scene_draw(SDL_Renderer *, float, float, float, float, const float *, size_t, const float *, size_t);
+bool scene_draw(SDL_Renderer *, float, float, float, const float *, size_t, const float *, size_t);
 void scene_close(void);
 static bool gpu_ready;
 static bool gpu_drawn;
@@ -406,8 +406,8 @@ int ll_frame(void) {
             action=118;
         }
         if (frame == 19) {
-            if (gpu_drawn) return -1;
-            action=118;
+            if (!gpu_drawn) return -1;
+            action=109;
         }
         if (frame == 20) {
             if (!gpu_drawn) return -1;
@@ -443,7 +443,14 @@ int ll_frame(void) {
             if (!strstr(hud_text,"Start a new run?")) return -1;
             action = 27;
         }
-        if (frame == 29) return gpu_drawn ? 0 : -1;
+        if (frame == 29) action = button_at(1280,865);
+        if (frame >= 30 && frame <= 35) action = button_at(1310,660);
+        if (frame == 36) action = button_at(1310,698);
+        if (frame == 37) {
+            if (!gpu_drawn || !strstr(hud_text,"Tilt 46") || !strstr(hud_text,"Rotate 15")) return -1;
+            action = button_at(1220,810);
+        }
+        if (frame == 38) return gpu_drawn && strstr(hud_text,"Tilt 16") && strstr(hud_text,"Rotate 0") ? 0 : -1;
         }
     }
     if (field_test && (action==1 || action==2 || action==114)) {
@@ -528,6 +535,7 @@ void ll_present(void) {
     if (italy_test && frame == 1) capture_frame("army.png");
     if (italy_test && frame == 2) capture_frame("support.png");
     if (italy_test && frame == 6) capture_frame("italy-sources.png");
+    if (field_test && frame == 36 && !capture_frame("orbit.png")) gpu_drawn = false;
     if (field_test && frame == 20 && !capture_frame("roster.png")) gpu_drawn = false;
     if (field_test && frame == 22 && !capture_frame("settings.png")) gpu_drawn = false;
     if (field_test && frame == 8) {
@@ -590,9 +598,9 @@ Uint64 ll_peak_bytes(void) {
 
 bool ll_gpu_ready(void) { return gpu_ready; }
 
-bool ll_scene(float tilt, const float *data, size_t length, const float *sky, size_t sky_len, Uint64 opaque) {
-    if (sky_len != 8) return false;
-    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt, data, length, sky, opaque);
+bool ll_scene(const float *data, size_t length, const float *sky, size_t sky_len, Uint64 opaque) {
+    if (sky_len != 12) return false;
+    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, data, length, sky, opaque);
     if (!gpu_drawn) report("3D scene");
     return gpu_drawn;
 }

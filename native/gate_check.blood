@@ -20,11 +20,11 @@ priv struct GateInput {
     finished: bool = false
 }
 
-priv fn gate_policy(phase: u64, raised: bool, b: Battle, d: Defense, sector: Sector,
+priv fn gate_policy(phase: u64, view: Orbit, b: Battle, d: Defense, sector: Sector,
     selected: [u64], planning: bool) -> GateInput {
     if phase < 4 {
         let unit = sector.initial.units[phase]
-        return GateInput { key: 1, pointer: projected(sector.grid, unit.pos, raised), shift: phase > 0 }
+        return GateInput { key: 1, pointer: projected(sector.grid, unit.pos, view), shift: phase > 0 }
     }
     if phase == 4 { return GateInput { key: 112 } }
     if phase == 5 { return GateInput { key: 2, pointer: Point { x: 432.0, y: 324.0 } } }
@@ -41,7 +41,7 @@ priv fn gate_policy(phase: u64, raised: bool, b: Battle, d: Defense, sector: Sec
         }
         for unit in sector.initial.units {
             if unit.health > 0.0 && !selected_id(selected, unit.id) {
-                return GateInput { key: 1, pointer: projected(sector.grid, unit.pos, raised),
+                return GateInput { key: 1, pointer: projected(sector.grid, unit.pos, view),
                     shift: !selected.is_empty() }
             }
         }
@@ -60,8 +60,8 @@ priv fn gate_inside(pointer: Point) -> bool {
     pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0
 }
 
-priv fn gate_select(sector: Sector, selected: Vec<u64>, pointer: Point, raised: bool, shift: bool) -> Vec<u64> {
-    let pos = pick_ground(sector.grid, pointer, raised)
+priv fn gate_select(sector: Sector, selected: Vec<u64>, pointer: Point, view: Orbit, shift: bool) -> Vec<u64> {
+    let pos = pick_ground(sector.grid, pointer, view)
     let clicked: Option<u64> = .None
     for unit in sector.initial.units {
         if unit.health > 0.0 && distance2(unit.pos, pos) < 400.0 { clicked = .Some(unit.id) }
@@ -69,8 +69,8 @@ priv fn gate_select(sector: Sector, selected: Vec<u64>, pointer: Point, raised: 
     choose_selection(selected.view_of(), clicked, shift)
 }
 
-priv fn gate_order(mut sector: Sector, selected: [u64], pointer: Point, raised: bool, running: bool) {
-    let pos = pick_ground(sector.grid, pointer, raised)
+priv fn gate_order(mut sector: Sector, selected: [u64], pointer: Point, view: Orbit, running: bool) {
+    let pos = pick_ground(sector.grid, pointer, view)
     if snap(sector.grid, pos, 2) is .Some(goal) {
         for unit in mut sector.initial.units {
             if selected_id(selected, unit.id) && unit.health > 0.0 && !unit.pinned {
@@ -133,18 +133,18 @@ priv fn gate_check(mut sector: Sector, next: Battlefield) -> u8 needs { std.sys.
             d.integrity = 100
             boosts += 1
         }
-        let input = gate_policy(phase, true, b, d, sector, selected.view_of(), planning)
+        let input = gate_policy(phase, Orbit {}, b, d, sector, selected.view_of(), planning)
         if phase == 6 && planning {
             route_staged = !sector.initial.units[0].route.is_empty()
             staged_frozen = b.tick == plan_tick
         }
         if input.key == 1 && gate_inside(input.pointer) && d.integrity > 0 {
-            selected = gate_select(sector, selected, input.pointer, true, input.shift)
+            selected = gate_select(sector, selected, input.pointer, Orbit {}, input.shift)
         }
         if input.key == 2 && gate_inside(input.pointer) && d.integrity > 0 {
-            let pos = pick_ground(sector.grid, input.pointer, true)
+            let pos = pick_ground(sector.grid, input.pointer, Orbit {})
             let double = is_double_right(now, last_right, pos.x, pos.y, right_x, right_y)
-            gate_order(mut sector, selected.view_of(), input.pointer, true, double)
+            gate_order(mut sector, selected.view_of(), input.pointer, Orbit {}, double)
             last_right = now
             right_x = pos.x
             right_y = pos.y
@@ -158,7 +158,7 @@ priv fn gate_check(mut sector: Sector, next: Battlefield) -> u8 needs { std.sys.
             }
         }
         if input.key == 114 && d.integrity > 0 && !planning && gate_inside(input.pointer) {
-            let pos = pick_ground(sector.grid, input.pointer, true)
+            let pos = pick_ground(sector.grid, input.pointer, Orbit {})
             if sector.initial.units.len() + b.crossed.len() + b.recovering.len() < roster_limit(sector.grid) &&
                 deploy(mut sector, mut d, pos) is .Some(id) {
                 selected.clear()

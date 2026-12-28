@@ -1,7 +1,32 @@
 namespace lastline
 
+// Screen axes in world space, shared with the GPU. Keep the original
+// tactical projection at 16 degrees, including its vertical scale.
 @derive(Copy)
+priv struct Orbit {
+    heading: i32 = 0
+    tilt: i32 = 16
+    c: f64 = 1.0
+    s: f64 = 0.0
+    scale: f64 = 1.0
+    lift: f64 = 0.28421052631578947 // 10.8 / 38
+}
+
+priv fn orbit_at(heading: i32, tilt: i32) -> Orbit {
+    let radians = 0.017453292519943295
+    let yaw = heading.to_f64() * radians
+    let view = Orbit { heading, tilt, c: std.f64.cos(yaw), s: std.f64.sin(yaw) }
+    if tilt != 16 {
+        let pitch = tilt.to_f64() * radians
+        let normalization = std.f64.sqrt(1.0 + view.lift * view.lift)
+        view.scale = std.f64.cos(pitch) * normalization
+        view.lift = std.f64.sin(pitch) * normalization
+    }
+    view
+}
+
 priv struct Camera {
+    orbit: Orbit = Orbit {}
     x: f64 = 0.0
     y: f64 = 0.0
     zoom: f64 = 1.0
@@ -9,11 +34,17 @@ priv struct Camera {
     map_height: f64 = 720.0
 }
 
-// Fit the whole sector like the Three.js orthographic camera: the field fills
-// the height of the 1120 x 720 play area and centres across the extra width.
+priv fn camera_extent(camera: Camera) -> Point {
+    let c = std.f64.abs(camera.orbit.c)
+    let s = std.f64.abs(camera.orbit.s)
+    Point { x: c * camera.map_width + s * camera.map_height,
+        y: (s * camera.map_width + c * camera.map_height) * camera.orbit.scale }
+}
+
 priv fn fit_camera(camera: Camera) -> Camera {
-    let zoom = std.num.min(1120.0 / camera.map_width, 720.0 / camera.map_height)
-    Camera { map_width: camera.map_width, map_height: camera.map_height,
+    let extent = camera_extent(camera)
+    let zoom = std.num.min(1120.0 / extent.x, 720.0 / extent.y)
+    Camera { orbit: camera.orbit, map_width: camera.map_width, map_height: camera.map_height,
         x: (camera.map_width - 1120.0 / zoom) / 2.0,
         y: (camera.map_height - 720.0 / zoom) / 2.0, zoom }
 }
@@ -28,18 +59,41 @@ priv fn world(camera: Camera, p: Point) -> Point {
 
 priv fn move_camera(mut camera: Camera, anchor: Point, factor: f64, dx: f64, dy: f64) {
     let fixed = world(camera, anchor)
-    let minimum = std.num.min(1120.0 / camera.map_width, 720.0 / camera.map_height)
+    let extent = camera_extent(camera)
+    let minimum = std.num.min(1120.0 / extent.x, 720.0 / extent.y)
     camera.zoom = std.num.clamp(camera.zoom * factor, minimum, 4.0)
-    let right = camera.map_width - 1120.0 / camera.zoom
-    let left = fixed.x + (dx - anchor.x) / camera.zoom
-    camera.x = if right < 0.0 { right / 2.0 } else { std.num.clamp(left, 0.0, right) }
-    let bottom = camera.map_height - 720.0 / camera.zoom
-    let top = fixed.y + (dy - anchor.y) / camera.zoom
-    camera.y = if bottom < 0.0 { bottom / 2.0 } else { std.num.clamp(top, 0.0, bottom) }
+    let cx = (camera.map_width - 1120.0 / camera.zoom) / 2.0
+    let cy = (camera.map_height - 720.0 / camera.zoom) / 2.0
+    let rx = std.num.max(0.0, (extent.x - 1120.0 / camera.zoom) / 2.0)
+    let ry = std.num.max(0.0, (extent.y - 720.0 / camera.zoom) / 2.0)
+    camera.x = std.num.clamp(fixed.x + (dx - anchor.x) / camera.zoom, cx - rx, cx + rx)
+    camera.y = std.num.clamp(fixed.y + (dy - anchor.y) / camera.zoom, cy - ry, cy + ry)
+}
+
+priv fn adjust_orbit(mut camera: Camera, grid: Grid, key: i32) {
+    let heading = camera.orbit.heading
+    let tilt = camera.orbit.tilt
+    if key == 1550 { tilt = std.num.max(5, tilt - 5) }
+    if key == 1551 { tilt = std.num.min(56, tilt + 5) }
+    if key == 1552 { heading -= 15 }
+    if key == 1553 { heading += 15 }
+    if heading > 180 { heading -= 360 }
+    if heading < -180 { heading += 360 }
+    let center = Point { x: 560.0, y: 360.0 }
+    let anchor = pick_ground(grid, world(camera, center), camera.orbit)
+    let fitted = camera.zoom <= fit_camera(camera).zoom + 0.000001
+    camera.orbit = orbit_at(heading, tilt)
+    if fitted { camera = fit_camera(camera) }
+    else {
+        let p = projected(grid, anchor, camera.orbit)
+        camera.x = p.x - center.x / camera.zoom
+        camera.y = p.y - center.y / camera.zoom
+    }
 }
 
 priv fn update_camera(mut camera: Camera, elapsed: f64, key: i32, pointer: Point, prefs: Preferences) needs { Desktop } {
-    if key == 48 { camera = fit_camera(camera) }
+    if key == 48 { camera.orbit = Orbit {} }
+    if key == 48 || key == 109 { camera = fit_camera(camera) }
     let ratio = 1.0 + 0.2 * prefs.zoomSensitivity
     let factor: f64 = if key == 43 || key == 61 { ratio } else if key == 45 { 1.0 / ratio } else { 1.0 }
     let speed = std.num.min(100.0, elapsed) * 0.55 * prefs.panSpeed
@@ -67,4 +121,32 @@ test "camera zoom preserves the pointer and pan stays inside the map" {
     assert camera.x == 0.0 && camera.y == 360.0
     move_camera(mut camera, p, 0.25, 0.0, 0.0)
     assert camera.zoom == 1.0 && camera.x == -80.0 && camera.y == 0.0
+}
+
+test "orbit keeps elevated terrain under the pointer and zoomed center" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds: [], blocked: [],
+        elevation: Elevation { cols: 2, rows: 2, cell: 960, heights: [0.0, 32.0, 18.0, 48.0] } }
+    let p = Point { x: 370.0, y: 240.0 }
+    for i in 0..25 {
+        let view = orbit_at(i.to_i32() * 15 - 180, 56)
+        assert distance2(p, pick_ground(grid, projected(grid, p, view), view)) < 0.000001
+    }
+    let camera = Camera { x: 100.0, y: 80.0, zoom: 2.0 }
+    let center = Point { x: 560.0, y: 360.0 }
+    let anchor = pick_ground(grid, world(camera, center), camera.orbit)
+    adjust_orbit(mut camera, grid, 1553)
+    adjust_orbit(mut camera, grid, 1551)
+    assert camera.orbit.heading == 15 && camera.orbit.tilt == 21
+    assert distance2(projected(grid, anchor, camera.orbit), world(camera, center)) < 0.000001
+}
+
+test "orbit fits the rotated sector and clamps pitch" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds: [], blocked: [] }
+    let camera = sector_camera(grid)
+    for _ in 0..6 { adjust_orbit(mut camera, grid, 1552) }
+    assert camera.orbit.heading == -90 && std.f64.abs(camera.zoom - 0.75) < 0.000001
+    for _ in 0..12 { adjust_orbit(mut camera, grid, 1551) }
+    assert camera.orbit.tilt == 56
+    for _ in 0..12 { adjust_orbit(mut camera, grid, 1550) }
+    assert camera.orbit.tilt == 5
 }
