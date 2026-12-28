@@ -36,9 +36,12 @@ describe('Radio voice accents', () => {
     expect(speak).not.toHaveBeenCalled();
   });
 
-  it('preserves German enemy speech', () => {
+  it('preserves German enemy speech without layering a recorded clip under it', () => {
     const { audio, speak } = fixture([{ name: 'German voice', lang: 'de-DE' }]);
-    audio.speakChatter('Achtung!', 'enemy');
+    const recorded = vi.spyOn(audio as unknown as { playRecordedClip: (...args: unknown[]) => void }, 'playRecordedClip').mockImplementation(() => {});
+    audio.speakChatter('Achtung!', 'enemy', 'shout', 0, 'wave', 'radio');
+    expect(speak).toHaveBeenCalledOnce();
     expect(speak.mock.calls[0]![0].lang).toBe('de-DE');
+    expect(recorded).not.toHaveBeenCalled();
   });
 });

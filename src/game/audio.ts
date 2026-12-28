@@ -2,7 +2,7 @@ import { Soundscape, type AtmosphereContext } from './soundscape';
 import { DEFAULT_PREFS, type Preferences } from '../persistence';
 import type { WeatherKind } from '../simulation/types';
 import type { RadioCue } from './radio';
-import { SOLDIER_VOICE_CLIPS, selectSoldierClip, soldierVoice, clearLegacyVoiceCache, type SoldierVoiceClip } from './soldier-voices';
+import { selectSoldierClip, soldierVoice, clearLegacyVoiceCache, type SoldierVoiceClip } from './soldier-voices';
 
 type VoiceDelivery = 'shout' | 'tense' | 'panic';
 
@@ -163,12 +163,12 @@ export class AudioSys {
     });
   }
 
-  speakChatter(text: string, team: 'friendly' | 'enemy', delivery: 'shout' | 'tense' | 'panic' = 'shout', speakerId = 0, cue: RadioCue = 'contact', confirmation?: string, channel: 'field' | 'radio' = 'radio', reply?: { text: string; speakerId: number }): void {
+  speakChatter(text: string, team: 'friendly' | 'enemy', delivery: 'shout' | 'tense' | 'panic' = 'shout', speakerId = 0, cue: RadioCue = 'contact', channel: 'field' | 'radio' = 'radio', reply?: { text: string; speakerId: number }): void {
     if (this.prefs.muted || this.effectiveVolume() <= 0 || this.prefs.voiceVolume <= 0) return;
     // Let short recorded lines finish; support exchanges can still interrupt.
     if (this.activeChatterGeneration !== null || this.pendingRadioExchangeCancel !== null) return;
     if (team !== 'friendly') {
-      this.speakSystemChatter(text, team, delivery, speakerId, cue, confirmation, channel, reply);
+      this.speakSystemChatter(text, team, delivery, speakerId, cue, channel, reply);
       return;
     }
     if (!this.ctx || !this.voiceBus) return;
@@ -195,7 +195,7 @@ export class AudioSys {
           await new Promise<void>((resolve) => setTimeout(resolve, 250));
           if (generation !== this.chatterGeneration) return;
           await this.playSoldierLine(answer, reply.speakerId, 'field', generation);
-        } else if (confirmation !== undefined) await this.speakRadioConfirmation(confirmation, generation);
+        }
       } finally {
         if (this.activeChatterGeneration === generation) this.activeChatterGeneration = null;
       }
@@ -203,18 +203,19 @@ export class AudioSys {
   }
 
   /** German speech uses the system engine; friendly dialogue uses bundled clips. */
-  private speakSystemChatter(text: string, team: 'friendly' | 'enemy', delivery: VoiceDelivery, speakerId: number, cue: RadioCue, confirmation?: string, channel: 'field' | 'radio' = 'radio', reply?: { text: string; speakerId: number }): void {
+  private speakSystemChatter(text: string, team: 'friendly' | 'enemy', delivery: VoiceDelivery, speakerId: number, cue: RadioCue, channel: 'field' | 'radio' = 'radio', reply?: { text: string; speakerId: number }): void {
     this.cancelChatter(false);
     if (channel === 'radio') this.radioSquelch(team);
     if (this.ctx) this.voiceDuckUntil = this.ctx.currentTime + Math.min(12, 1 + text.length / 12);
     const generation = this.chatterGeneration;
     const utteranceSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
-    const clip = channel === 'radio' ? this.chooseRecordedClip(team, cue, speakerId) : null;
+    const voice = utteranceSupported ? this.chooseRadioVoice(team, speakerId) : null;
+    // Prefer one German radio voice. Fall back to a recorded clip only when no German system voice is available.
+    const clip = channel === 'radio' && voice === null ? this.chooseRecordedClip(team, cue, speakerId) : null;
     if (clip !== null) this.playRecordedClip(clip, team, generation);
     if (!utteranceSupported) return;
     try {
       const utterance = new SpeechSynthesisUtterance(text);
-      const voice = this.chooseRadioVoice(team, speakerId);
       // Never fall back to the browser's default voice: its gender is not specified.
       if (voice !== null) {
         utterance.voice = voice;
@@ -229,9 +230,8 @@ export class AudioSys {
       utterance.onend = () => {
         if (generation !== this.chatterGeneration) return;
         if (this.ctx) this.voiceDuckUntil = this.ctx.currentTime;
-        if (reply) { this.speakChatter(reply.text, team, 'tense', reply.speakerId, cue, undefined, 'field'); return; }
-        if (confirmation !== undefined) this.speakRadioConfirmation(confirmation, generation);
-        else this.endRadioStatic();
+        if (reply) { this.speakChatter(reply.text, team, 'tense', reply.speakerId, cue, 'field'); return; }
+        this.endRadioStatic();
       };
       utterance.onerror = () => { if (generation === this.chatterGeneration) this.endRadioStatic(); };
       const startSpeech = () => {
@@ -284,20 +284,6 @@ export class AudioSys {
       if (generation !== this.chatterGeneration || completed) return;
       finish(answered);
     })();
-  }
-
-  /** Radio Control answers over the set after the field operator finishes speaking. */
-  private async speakRadioConfirmation(text: string, generation: number): Promise<void> {
-    const clip = selectSoldierClip(text, 'supplies', -3, 0, true);
-    if (clip && this.ctx && this.voiceBus) {
-      this.activeChatterGeneration = generation;
-      try {
-        await this.playSoldierLine(clip, -3, 'radio', generation);
-      } finally {
-        if (this.activeChatterGeneration === generation) this.activeChatterGeneration = null;
-      }
-      return;
-    }
   }
 
   cancelChatter(includeMedicCalls = true): void {
@@ -582,8 +568,7 @@ export class AudioSys {
       this.unlocked = true;
       void this.loadSelectionClips();
       void clearLegacyVoiceCache();
-      // Small audio files decode once after the first user gesture, with no model.
-      for (const clip of SOLDIER_VOICE_CLIPS) if (clip.kind !== 'banter') void this.loadFieldCall(clip.url);
+      // Selection, medic and support shouts load first; chatter clips load on demand and stay cached.
       void this.loadMedicCall();
       void this.loadFieldCall(grenadeSupplyRecording);
       this.loadRadioVoices();

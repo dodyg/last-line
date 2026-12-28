@@ -70,7 +70,7 @@ describe('lull soldier banter', () => {
     const warning = consider(6.1, [{ type: 'shot', shooterId: shooter.id, shooterTeam: 'friendly', from: shooter.pos, to: { x: 100, y: 100 }, hit: false, weapon: 'M1 Garand', targetId: null }]);
     expect(radio.takeBanterInterruption()).toBe(true);
     expect(radio.takeBanterInterruption()).toBe(false);
-    expect(warning?.text).toContain('Contact!'); expect(warning?.reply).toBeUndefined();
+    expect(warning?.text).toContain('eyes up!'); expect(warning?.reply).toBeUndefined();
     expect(consider(7)).toBeNull();
   });
 
@@ -116,5 +116,43 @@ describe('relevant field chatter', () => {
     const chatter = radio.consider([{ type: 'weatherChanged', weather: 'heavyRain' }], sim.state.units, 100, 'heavyRain', undefined, 'prep', 0);
     expect(chatter?.text).toMatch(/rain|hedge|coat|biscuit/i);
     expect(chatter?.cue).toBe('ambient');
+  });
+});
+
+describe('chatter context and pools', () => {
+
+  it('draws combat chatter from authored pools instead of one fixed line', () => {
+    const { sim, radio } = fixture();
+    sim.spawnEnemy('rifle', { x: 500, y: 200 });
+    const enemy = sim.state.units.find((unit) => unit.team === 'enemy')!;
+    const chatter = radio.consider([{ type: 'unitDied', unitId: enemy.id, team: 'enemy', role: 'rifle',
+      pos: enemy.pos, killerId: sim.state.units[0]!.id }], sim.state.units, 100, 'clear', undefined, 'active');
+    expect(chatter?.cue).toBe('kill');
+    expect(chatter?.text.length).toBeGreaterThan(0);
+    expect(chatter?.text).not.toBe('Ziel ausgeschaltet. Weiter beobachten.');
+  });
+
+  it('keeps weather, time and pre-combat chatter in context', () => {
+    const sim = new Simulation(2026);
+    sim.state.units = sim.state.units.filter((unit) => unit.team === 'friendly').slice(0, 1);
+    const unit = sim.state.units[0]!;
+    unit.pinned = false; unit.suppression = 0; unit.targetId = null; unit.health = 100;
+    unit.running = false; unit.pos = { x: 492, y: 612 };
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+    const night = new RadioDirector().consider([{ type: 'weatherChanged', weather: 'clear' }],
+      sim.state.units, 100, 'clear', undefined, 'prep', 0, CONFIG.field, true);
+    expect(night?.text).not.toMatch(/sun|sunshine|good light|beautiful day/i);
+    const prep = new RadioDirector();
+    prep.consider([], sim.state.units, 0, undefined, undefined, 'prep', 0);
+    const early = prep.consider([], sim.state.units, 6 * CONFIG.tickRate, undefined, undefined, 'prep', 0);
+    expect(early?.text).not.toMatch(/barrage|smoke/i);
+    const dry = new RadioDirector();
+    dry.consider([], sim.state.units, 0, 'clear', undefined, 'prep', 0);
+    const dryLine = dry.consider([], sim.state.units, 6 * CONFIG.tickRate, 'clear', undefined, 'prep', 0);
+    expect(dryLine?.text).not.toMatch(/\brain\b|drizzle/i);
+  });
+
+  it('keeps American banter free of British usage', () => {
+    expect(LULL_BANTER.flatMap((entry) => [entry.line, entry.reply]).join(' ')).not.toMatch(/\b(bloody|trousers)\b|proper breakfast/i);
   });
 });

@@ -1306,12 +1306,13 @@ export class GameController {
   private updateChatter(events: readonly SimEvent[]): void {
     const sim = this.sim;
     if (sim !== null && !sim.paused && sim.state.phase === 'running' && !this.radioTransmissionPending) {
-      const chatter = this.radio.consider(events, sim.state.units, sim.state.ticks, sim.state.weather, sim.state.campaignCountry, sim.state.scheduler.phase, sim.state.scheduler.waveIndex, this.metrics);
+      const night = dayNightAtTick(sim.state.ticks, sim.state.dayNightStartTick).night;
+      const chatter = this.radio.consider(events, sim.state.units, sim.state.ticks, sim.state.weather, sim.state.campaignCountry, sim.state.scheduler.phase, sim.state.scheduler.waveIndex, this.metrics, night);
       if (this.radio.takeBanterInterruption()) { this.audio.cancelChatter(false); this.hud.clearChatter(); }
       if (chatter !== null) {
         const caption = chatter.reply ? `${chatter.text} — ${this.soldierLabel(chatter.reply.speakerId)}: ${chatter.reply.text}` : chatter.text;
         this.hud.chatter(chatter.team, caption, chatter.channel, chatter.reply ? 10000 : Math.max(6200, Math.min(25000, chatter.text.length * 75)));
-        this.audio.speakChatter(chatter.text, chatter.team, chatter.delivery, chatter.speakerId, chatter.cue, chatter.confirmation, chatter.channel, chatter.reply);
+        this.audio.speakChatter(chatter.text, chatter.team, chatter.delivery, chatter.speakerId, chatter.cue, chatter.channel, chatter.reply);
       }
     }
   }
@@ -1411,7 +1412,9 @@ export class GameController {
       if (kind === 'airSupport') this.hud.setAirSupportRequestPending(false);
       if (this.sim !== sim || sim.state.phase !== 'running') return;
       if (!confirmed) {
-        this.hud.notice('No voice confirmation received. Request canceled.', 'warn');
+        const canceled = sim.paused || this.prefs.muted || this.prefs.volume <= 0 || this.prefs.voiceVolume <= 0;
+        this.hud.notice(canceled ? 'Radio request canceled.' : 'No voice confirmation received. Request canceled.',
+          canceled ? 'info' : 'warn');
         return;
       }
       this.hud.chatter('friendly', response);

@@ -2,16 +2,16 @@
 
 American soldier dialogue plays ordinary bundled WAV files. There is no model,
 inference worker, GPU requirement, API key, or third-party speech request in the
-game. Audio files load from the same host as the game. Common combat lines decode
-after the first audio interaction; longer banter loads when selected and stays
-cached. Replies prefetch while the opening line plays. Downloaded clips play offline.
+game. Audio files load from the same host as the game. Soldier chatter clips load
+on first use and stay cached; banter replies prefetch while the opening line
+plays. Downloaded clips play offline.
 The first interaction also removes this game's obsolete voice-model cache,
 preserving unrelated cached data.
 
 The combat and ambient phrase pack contains 214 clips: two American soldier voices,
 two variations for each of the 13 chatter cues, exact common event reports and
 support requests, a preview for each soldier voice, two Control acknowledgments,
-and 58 weather, food and role complaint lines recorded in both soldier voices. The
+and 60 weather, food and role complaint lines recorded in both soldier voices. The
 manifest at `src/assets/ww2/voices/soldiers/manifest.json` lists every transcript and file.
 Speaker IDs select a consistent soldier voice; Control has its own voice.
 
@@ -32,15 +32,17 @@ Support requests play the operator's recorded request followed by Control's
 recorded reply. Completion fires once, after the reply ends. Mute, pause, and
 cancellation stop active clips and suppress pending playback. Field lines play
 unfiltered; radio lines receive filtering, compression, and static through the
-existing voice volume control.
+existing voice volume control. German chatter uses an installed German system
+voice; bundled German recordings are the fallback when no such voice exists.
 
 To hear the pack, open Settings > Audio > Preview American voice. It loads and
 plays a local file; the resulting status says "Played bundled American voice".
 
 The original pack was synthesized once during asset authoring with Kokoro-82M and
 Kokoro.js, then trimmed, normalized, and exported as mono 24 kHz 16-bit PCM.
-The additional conversations and recollections were synthesized offline with
-Windows System.Speech using Microsoft David and Microsoft Mark, respectively.
+Additional conversations, recollections, added weather/field chatter, and four
+revised early exchanges were synthesized offline with Windows System.Speech
+using Microsoft David and Microsoft Mark, respectively.
 These recordings sound different from the original voices in the same slots.
 Those authoring dependencies and their model are not included in the project
 runtime or package dependencies. See the voice assets' SOURCES.md for provenance.
