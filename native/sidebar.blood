@@ -181,8 +181,10 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], s
                 if u.health <= 0.0 || !selected_id(selected, u.id) { continue }
                 Desktop.line(1354, y + 37, 226, -15, t.accent, personnel_name(u))
                 Desktop.line(1354, y + 61, 226, 13, t.text, unit_summary(u))
+                let building_status = unit_building_status(u)
                 let status = if u.aboard != 0 && u.dropoff == 0 { "Aboard Jeep · manual drop-off" }
                     else if u.aboard != 0 { "Aboard Jeep · destination D${u.dropoff}" }
+                    else if building_status.len() > 0 { building_status }
                     else if u.specialty == 11 && u.transport_retry > 0 { "Stop unreachable · retrying" }
                     else if u.specialty == 11 { "Seats ${u.transport_passengers}/4 · Stops ${u.stops.len()}/4" }
                     else if u.specialty == 3 { "Crates ${u.supply_stock} · Forward stock ${u.duty_stock.to_u64()}" }
@@ -198,8 +200,15 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], s
                 let compact = separate && order.len() >= 6
                 let step: i32 = if compact { 33 } else { 35 }
                 let top = y + (if compact { 110 } else { 116 })
-                Desktop.label(1354, top, 111, 29, 120, "Focus")
-                Desktop.label(1472, top, 111, 29, if planning { 0 } else { 116 }, if planning { "Range on" } else if scene.show_range { "Hide range" } else { "Show range" })
+                if unit_building_site(u) is .Some(_) {
+                    Desktop.label(1354, top, 73, 29, 120, "Focus")
+                    Desktop.label(1432, top, 73, 29, 2400 + index.to_i32(), "Position")
+                    Desktop.label(1510, top, 73, 29, if planning { 0 } else { 116 },
+                        if planning { "Range on" } else if scene.show_range { "Hide" } else { "Range" })
+                } else {
+                    Desktop.label(1354, top, 111, 29, 120, "Focus")
+                    Desktop.label(1472, top, 111, 29, if planning { 0 } else { 116 }, if planning { "Range on" } else if scene.show_range { "Hide range" } else { "Show range" })
+                }
                 Desktop.label(1354, top + step, 111, 29, 1520, "Halt")
                 Desktop.label(1472, top + step, 111, 29, 1521, "Select all")
                 let calls = top + 2 * step
@@ -302,7 +311,7 @@ priv fn toolbar(ui: ConsoleState, view: Orbit, planning: bool, selected: bool, v
     }
 }
 
-priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldier>, index: u64, active: bool) needs { Desktop } {
+priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldier>, index: u64, active: bool, grid: Grid) needs { Desktop } {
     let u = team[index]
     let role = army_role(u.specialty)
     let supply = role.grenades > 0 || ammo_capacity(u.specialty) > 0
@@ -348,8 +357,13 @@ priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldi
             Desktop.label(1200, actions + 38, 126, 32, 1566, if u.patrol.is_empty() { "Set patrol" } else { "Stop patrol" })
         }
         if !is_vehicle_role(u.role) {
-            Desktop.label(1068, training, 258, 31, 1577, if u.building_site != 0 { "Leave building" }
-                else if u.specialty == 14 { "Enter / clear building" } else { "Enter building" })
+            let building = unit_building_site(u)
+            if building is .Some(site_index) && site_index < grid.buildings.len() {
+                Desktop.label(1068, training, 126, 31, 1569, if ui.building_picker { "Position ▲" } else { "Position" })
+                Desktop.label(1200, training, 126, 31, 1577, "Leave")
+            } else {
+                Desktop.label(1068, training, 258, 31, 1577, if u.specialty == 14 { "Enter / clear building" } else { "Enter building" })
+            }
         }
         if armed {
             Desktop.text(1068, upgrades, 258, -11, 0xefbc62, if u.upgrade_ticks > 0 {
@@ -383,6 +397,26 @@ priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldi
                     }
                 }
                 Desktop.label(835, gear, 204, 28, 1578, "Back")
+            }
+        }
+        if ui.building_picker {
+            if unit_building_site(u) is .Some(site_index) && site_index < grid.buildings.len() {
+                let site = grid.buildings[site_index]
+                let spots = building_spots(site)
+                let top = training - 42
+                let height = spots.len().to_i32() * 28 + 54
+                frame_panel(790, top, 260, height)
+                Desktop.hit(790, top, 260, height, 1599)
+                Desktop.text(800, top + 10, 240, -13, 0xefbc62, "FIGHTING POSITION")
+                Desktop.line(800, top + 30, 240, 11, 0xb7c1ae, building_label(site))
+                let current = unit_building_spot(u)
+                for k in 0..spots.len() {
+                    let spot = spots[k]
+                    let y = top + 48 + k.to_i32() * 28
+                    let chosen = if current is .Some(selected_spot) { spot_same(selected_spot, spot) } else { false }
+                    if chosen { accent_button(800, y, 240, 25, 1900 + k.to_i32(), building_spot_label(spot)) }
+                    else { Desktop.label(800, y, 240, 25, 1900 + k.to_i32(), building_spot_label(spot)) }
+                }
             }
         }
         if u.xp >= 3 && u.perk == "" {

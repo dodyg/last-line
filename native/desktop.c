@@ -606,8 +606,38 @@ int ll_frame(void) {
         }
         if (frame == 70) {
             if (!gpu_drawn || strstr(hud_text,"Reset defaults") || button_at(1370,190)!=2100) return -1;
-            return 0;
+            action = 2000;
         }
+        if (frame == 71) {
+            if (!gpu_drawn || strstr(hud_text,"No unit selected") || button_at(1106,867)!=1513) return -1;
+            action = button_at(1106,867);
+        }
+        if (frame == 72) {
+            if (!gpu_drawn || !strstr(hud_text,"Exit POV") || !strstr(hud_text,"POV ·") ||
+                !strstr(hud_text,"V or Esc returns")) return -1;
+            action = 27;
+        }
+        if (frame == 73) {
+            if (!gpu_drawn || strstr(hud_text,"Exit POV") || button_at(1370,190)!=2100) return -1;
+            action = 2; pointer_x = 350; pointer_y = 185;
+        }
+        if (frame == 74) {
+            if (!strstr(hud_text,"Moving to Floor")) return -1;
+            action = 1500;
+        }
+        if (frame == 75) {
+            if (!strstr(hud_text,"Position") || button_at(1450,700)!=2400) return -1;
+            action = button_at(1450,700);
+        }
+        if (frame == 76) {
+            if (!strstr(hud_text,"FIGHTING POSITION") || button_at(850,480)!=1900) return -1;
+            action = button_at(850,480);
+        }
+        if (frame == 77) {
+            if (!gpu_drawn || strstr(hud_text,"FIGHTING POSITION") || !strstr(hud_text,"Moving to Floor")) return -1;
+            action = 27;
+        }
+        if (frame == 78) return 0;
         }
     }
     if (field_test && (action==1 || action==2 || action==114)) {
@@ -705,6 +735,7 @@ void ll_present(void) {
     if (field_test && !italy_test && frame == 23 && !capture_frame("settings-accessibility.png")) gpu_drawn = false;
     if (field_test && !italy_test && frame == 57 && !capture_frame("settings-graphics.png")) gpu_drawn = false;
     if (field_test && !italy_test && frame == 64 && !capture_frame("settings-controls.png")) gpu_drawn = false;
+    if (field_test && !italy_test && frame == 71 && !capture_frame("pov.png")) gpu_drawn = false;
     if (field_test && frame == 8) {
         printf("3D scene=%d\n", (int)gpu_drawn);
         if (!capture_frame("deployment.png")) gpu_drawn = false;

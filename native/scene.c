@@ -7,6 +7,8 @@ static SDL_Renderer *view_renderer;
 static SDL_Texture *image;
 static float render_scale = 1.0f;
 static bool shadows_enabled = true;
+static bool pov_active;
+static float pov_eye[3], pov_forward[3];
 static SDL_GPUTexture *color, *depth, *shadow;
 static SDL_GPUSampler *filter;
 static SDL_GPUGraphicsPipeline *terrain_shadow, *unit_shadow;
@@ -192,6 +194,9 @@ void scene_close(void) {
     view_renderer = NULL;
     render_scale = 1.0f;
     shadows_enabled = true;
+    pov_active = false;
+    SDL_zero(pov_eye);
+    SDL_zero(pov_forward);
 }
 
 bool ll_mesh(const float *data, size_t length) {
@@ -243,12 +248,45 @@ static bool upload_parts(SDL_GPUCommandBuffer *cmd, const float *data, Uint32 si
     return true;
 }
 
+static float smooth_range(float low, float high, float value) {
+    float t = (value - low) / (high - low);
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    return t * t * (3 - 2 * t);
+}
+
+static SDL_FColor sky_clear_color(const float *sky) {
+    float sun = sky[1];
+    float day = smooth_range(-.12f, .45f, sun);
+    float absSun = sun < 0 ? -sun : sun;
+    float dusk = 1.0f - smooth_range(0.0f, .38f, absSun);
+    float rain = sky[2] > 0 ? sky[2] : 0;
+    float cloud = sky[3] * .55f + rain * .45f;
+    if (cloud > .85f) cloud = .85f;
+    float r = .09f + .42f * day + .30f * dusk;
+    float g = .13f + .50f * day + .14f * dusk;
+    float b = .22f + .52f * day + .02f * dusk;
+    float gray = .34f + .24f * day;
+    r = r * (1 - cloud) + gray * cloud;
+    g = g * (1 - cloud) + (gray + .03f) * cloud;
+    b = b * (1 - cloud) + (gray + .05f) * cloud;
+    return (SDL_FColor){r, g, b, 1};
+}
+
 static float focus[4];
 void ll_focus(float x, float y, float z) {
     focus[0]=x;
     focus[1]=y;
     focus[2]=z;
     focus[3]=1;
+}
+void ll_focus_clear(void) {
+    focus[3]=0;
+}
+void ll_pov(bool active, float x, float y, float z, float fx, float fy, float fz) {
+    pov_active = active;
+    pov_eye[0]=x; pov_eye[1]=y; pov_eye[2]=z;
+    pov_forward[0]=fx; pov_forward[1]=fy; pov_forward[2]=fz;
 }
 
 bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, const float *data, size_t length, const float *sky, size_t opaque) {
@@ -261,9 +299,11 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, const floa
         SDL_CancelGPUCommandBuffer(cmd);
         return false;
     }
-    float view[16] = {x, y};
+    float view[24] = {x, y};
     SDL_memcpy(view + 4, sky, 12 * sizeof(float));
-    SDL_GPUColorTargetInfo out = { .texture = color, .clear_color = {.12f,.17f,.15f,1},
+    SDL_memcpy(view + 16, pov_eye, sizeof pov_eye);
+    SDL_memcpy(view + 20, pov_forward, sizeof pov_forward);
+    SDL_GPUColorTargetInfo out = { .texture = color, .clear_color = sky_clear_color(sky),
         .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE };
     SDL_GPUTextureSamplerBinding shadows = { .texture = shadow, .sampler = filter };
     for (int camera = shadows_enabled ? 0 : 1; camera <= 1; ++camera) {
@@ -273,6 +313,7 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, const floa
         SDL_BindGPUGraphicsPipeline(pass, camera ? pipeline : terrain_shadow);
         if (camera) {
             view[2] = zoom;
+            view[3] = pov_active ? 1.0f : 0.0f;
             SDL_BindGPUFragmentSamplers(pass, 0, &shadows, 1);
             float light[20];
             SDL_memcpy(light,sky,8*sizeof(float));

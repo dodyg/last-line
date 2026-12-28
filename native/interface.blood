@@ -12,12 +12,14 @@ priv struct ConsoleState {
     soldier_menu: u64 = 0
     confirm_withdraw: bool = false
     armory: bool = false
+    building_picker: bool = false
     command_link: bool = false
     operator_id: u64 = 0
     corner: Point = Point { x: 0.0, y: 0.0 }
     settings_tab: i32 = 0
     capture_key: i32 = -1
     settings_status: str = ""
+    pov: bool = false
 }
 
 priv fn stat(x: i32, w: i32, title: str, value: str) needs { Desktop } {
@@ -69,7 +71,7 @@ priv fn season_label(season: str) -> str {
 }
 
 priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: str, fast: bool, note: str,
-    preview_season: str) needs { Desktop } {
+    preview_season: str, pov: bool) needs { Desktop } {
     let c = d.campaign
     let t = theme()
     frame_panel(5, 5, 1590, 94)
@@ -118,10 +120,12 @@ priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: 
     Desktop.label(128, 852, 78, 30, 1511, "Tactics")
     Desktop.label(1160, 852, 72, 30, 109, "Fit map")
     Desktop.label(1238, 852, 94, 30, 1512, "Camera")
+    if pov { accent_button(1060, 852, 92, 30, 1513, "Exit POV") }
+    else { Desktop.label(1060, 852, 92, 30, 1513, "POV") }
     if speed == "PLANNING" {
         Desktop.line(220, 857, 368, -14, 0xefbc62, "PLANNING · P commits · Esc discards")
-        Desktop.line(594, 857, 548, 14, 0xf0efdf, note)
-    } else { Desktop.label(214, 855, 930, 23, -1, note) }
+        Desktop.line(594, 857, 456, 14, 0xf0efdf, note)
+    } else { Desktop.label(214, 855, 836, 23, -1, note) }
     if d.integrity == 0 || c.victory {
         Desktop.shade()
         frame_panel(552, 345, 496, 210)
@@ -254,8 +258,9 @@ priv fn draw_panel(page: i32, ui: ConsoleState, prefs: Preferences) needs { Desk
         y += 28
         let selection: Vec<str> = [
             "Drag a box to select   /   Shift-click to add   /   ${key_label(prefs.keys.panel)} cycles panels",
-            "Right-click to move   /   Double right-click to run",
+            "Right-click to move or enter a building with infantry   /   Double right-click to run",
             "Shift-right-click queues a waypoint   /   T toggles range",
+            "Position sets the building floor, facing, balcony or roof   /   Leave exits",
             "P stages or commits orders   /   Esc discards staged orders",
             "R recruits at the pointer below the gold line   /   C calls a wave"
         ]
@@ -267,7 +272,8 @@ priv fn draw_panel(page: i32, ui: ConsoleState, prefs: Preferences) needs { Desk
         let camera: Vec<str> = [
             "Arrows or Ctrl-drag to pan   /   Wheel or ${key_label(prefs.keys.zoomIn)}/${key_label(prefs.keys.zoomOut)} to zoom",
             "X focuses selection   /   M fits map   /   ${key_label(prefs.keys.resetCamera)} resets camera",
-            "Camera adjusts tilt and rotation   /   W toggles weather motion"
+            "Camera adjusts tilt and rotation   /   W toggles weather motion",
+            "V toggles POV for the selected soldier   /   Esc returns"
         ]
         for line in camera { Desktop.line(x, y, 560, 14, t.text_dim, line); y += 26 }
         y += 12

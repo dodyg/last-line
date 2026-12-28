@@ -209,6 +209,7 @@ priv fn team_models(mut data: Vec<f32>, mut current: Vec<Motion>, previous: [Mot
         m.damaged = unit.health < enemy_health(unit.role) * 0.5
         current.push(m)
         let base = ground_vertex(grid, unit.pos.x, unit.pos.y)
+        base.z += unit_building_offset(grid, unit)
         let hull = Pose { base, facing: m.facing }
         let aim = hull
         if unit.firing_at is .Some(target) {
@@ -239,7 +240,16 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     wear_models(mut data, sector.grid)
     work_models(mut data, sector.grid)
     let advanced = scene.tick != b.tick
-    team_models(mut data, mut current, scene.motion.view_of(), sector.initial.units, b.attackers, sector.grid, false, scene.friendly_color, advanced)
+    if scene.pov_id != 0 {
+        let friendly: Vec<Soldier> = []
+        for unit in sector.initial.units {
+            if unit.id != scene.pov_id { friendly.push(unit.clone()) }
+        }
+        team_models(mut data, mut current, scene.motion.view_of(), friendly, b.attackers, sector.grid, false, scene.friendly_color, advanced)
+        for m in scene.motion { if m.id == scene.pov_id { current.push(m); break } }
+    } else {
+        team_models(mut data, mut current, scene.motion.view_of(), sector.initial.units, b.attackers, sector.grid, false, scene.friendly_color, advanced)
+    }
     team_models(mut data, mut current, scene.motion.view_of(), b.attackers, sector.initial.units, sector.grid, true, scene.enemy_color, advanced)
     scene.motion = move current
     scene.tick = b.tick

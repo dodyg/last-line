@@ -22,6 +22,8 @@ priv extern service Desktop {
     fn scene(parts: [f32], sky: [f32], opaque: u64) -> bool = "ll_scene"
     fn quality(scale: f32, shadows: bool) -> bool = "ll_quality"
     fn view(x: f32, y: f32, zoom: f32) = "ll_view"
+    fn pov(active: bool, x: f32, y: f32, z: f32, fx: f32, fy: f32, fz: f32) = "ll_pov"
+    fn clear_focus() = "ll_focus_clear"
     fn pan_x() -> f64 = "ll_pan_x"
     fn pan_y() -> f64 = "ll_pan_y"
     fn drag_x() -> f64 = "ll_drag_x"

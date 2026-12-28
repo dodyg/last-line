@@ -140,6 +140,7 @@ priv fn collapse_soldier(mut unit: Soldier, grid: Grid, site_index: u64, centre:
         unit.building_site = 0
         unit.building_level = 0
         unit.building_roof = false
+        unit.building_balcony = false
         unit.building_slot = 0
     }
     // Soldiers still approaching lose only their entry order; they are outside
@@ -334,6 +335,7 @@ priv struct Garrison {
     climb: u64
     level: u64 = 0
     roof: bool = false
+    balcony: bool = false
     slot: u64 = 0
 }
 
@@ -531,6 +533,7 @@ priv fn update_building_order(mut enemy: Soldier, grid: Grid, tick: u64) -> bool
             enemy.building_site = next.site + 1
             enemy.building_level = next.level
             enemy.building_roof = next.roof
+            enemy.building_balcony = next.balcony
             enemy.building_slot = next.slot
             enemy.pos = next.window
             enemy.order = .None
@@ -559,6 +562,7 @@ priv fn leave_building(mut enemy: Soldier, grid: Grid) -> bool {
     enemy.building_site = 0
     enemy.building_level = 0
     enemy.building_roof = false
+    enemy.building_balcony = false
     enemy.building_slot = 0
     enemy.building_delay = 450
     enemy.route.clear()
@@ -571,25 +575,280 @@ priv fn leave_building(mut enemy: Soldier, grid: Grid) -> bool {
 
 
 
-priv fn enter_structure(mut u: Soldier, grid: Grid, enemies: Vec<Soldier>, p: Point) -> str {
-    if u.pinned || u.aboard != 0 || is_vehicle_role(u.role) { return "Select available infantry" }
+@derive(Copy)
+priv struct BuildingSpot {
+    level: u64 = 0
+    roof: bool = false
+    balcony: bool = false
+    facing: u64 = 0
+}
+
+priv struct GarrisonResult {
+    ok: bool
+    message: str
+}
+
+priv fn building_label(site: Building) -> str {
+    if site.name.len() > 0 { site.name.clone() } else { site.kind.clone() }
+}
+
+priv fn facing_label(facing: u64) -> str {
+    if facing == 0 { "North" } else if facing == 1 { "East" }
+    else if facing == 2 { "South" } else if facing == 3 { "West" } else { "All" }
+}
+
+priv fn building_spot_label(spot: BuildingSpot) -> str {
+    if spot.roof { "Rooftop · all directions" }
+    else if spot.balcony { "Balcony · South-facing" }
+    else { "Floor ${spot.level + 1} · ${facing_label(spot.facing)}-facing windows" }
+}
+
+priv fn spot_same(a: BuildingSpot, b: BuildingSpot) -> bool {
+    a.level == b.level && a.roof == b.roof && a.balcony == b.balcony && a.facing == b.facing
+}
+
+priv fn spot_from_slot(level: u64, roof: bool, balcony: bool, slot: u64) -> BuildingSpot {
+    let facing = if roof { 4 } else if balcony { 2 } else { slot / 2 }
+    BuildingSpot { level, roof, balcony, facing }
+}
+
+priv fn building_spots(site: Building) -> Vec<BuildingSpot> {
+    let spots: Vec<BuildingSpot> = []
+    for level in 0..site.floors {
+        for facing in 0..4 { spots.push(BuildingSpot { level, facing }) }
+    }
+    if site.balcony {
+        spots.push(BuildingSpot { level: if site.floors > 1 { 1 } else { 0 }, balcony: true, facing: 2 })
+    }
+    if site.rooftopAccess { spots.push(BuildingSpot { level: site.floors, roof: true, facing: 4 }) }
+    spots
+}
+
+priv fn unit_building_site(u: Soldier) -> Option<u64> {
+    if u.order is .Some(order) { return .Some(order.site) }
+    if u.building_site > 0 { return .Some(u.building_site - 1) }
+    .None
+}
+
+priv fn unit_building_spot(u: Soldier) -> Option<BuildingSpot> {
+    if u.order is .Some(order) {
+        return .Some(spot_from_slot(order.level, order.roof, order.balcony, order.slot))
+    }
+    if u.building_site > 0 {
+        return .Some(spot_from_slot(u.building_level, u.building_roof, u.building_balcony, u.building_slot))
+    }
+    .None
+}
+
+priv fn unit_building_status(u: Soldier) -> str {
+    if unit_building_spot(u) is .Some(spot) { "Building · ${building_spot_label(spot)}".clone() } else { "" }
+}
+
+priv fn building_spot_window(site: Building, slot: u64, spot: BuildingSpot) -> Point {
+    if spot.balcony {
+        let w = site.cols.to_f64() * 24.0
+        let h = site.rows.to_f64() * 24.0
+        let f: f64 = if slot % 2 == 0 { 0.28 } else { 0.72 }
+        Point { x: site.pos.x + w * f, y: site.pos.y + h + 6.0 }
+    } else {
+        window_at(site, slot, spot.roof)
+    }
+}
+
+priv fn unit_building_offset(grid: Grid, unit: Soldier) -> f64 {
+    if unit.building_site == 0 || unit.building_site > grid.buildings.len() { return 0.0 }
+    let site = grid.buildings[unit.building_site - 1]
+    if !building_standing(site) { return 0.0 }
+    let center = building_centre(grid, site)
+    let floor = if unit.building_roof { site.floors.to_f64() * 20.0 + 2.0 }
+        else if unit.building_balcony { 20.0 } else { unit.building_level.to_f64() * 20.0 }
+    let center_z = ground_vertex(grid, center.x, center.y).z
+    center_z + floor - surface(grid.elevation, unit.pos).height
+}
+
+priv fn building_at_screen(grid: Grid, view: Orbit, camera: Camera, pointer: Point) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_area: f64 = 1e20
     for i in 0..grid.buildings.len() {
         let site = grid.buildings[i]
-        if !building_standing(site) || !contains_building(site, p, grid.cell.to_f64()) { continue }
-        let occupied = for enemy in enemies {
-            if enemy.health > 0.0 && enemy.building_site == i + 1 { break true }
-        } else { false }
-        if occupied && u.specialty != 14 { return "Use assault infantry to clear this building" }
-        for entry in building_doors(grid, site) {
-            let path = route(grid, u.pos, entry)
-            if path.is_empty() { continue }
-            u.patrol.clear()
-            u.duty = false
-            u.route = move path
-            u.order = .Some(Garrison { site: i, entrance: entry, window: window_at(site, 0, false), climb: 30, level: 0 })
-            return if occupied { "Clearing building" } else { "Moving into building" }
+        if !building_standing(site) { continue }
+        let cell = grid.cell.to_f64()
+        let x = site.pos.x
+        let y = site.pos.y
+        let w = site.cols.to_f64() * cell
+        let h = site.rows.to_f64() * cell
+        let centre = building_centre(grid, site)
+        let base = ground_vertex(grid, centre.x, centre.y).z
+        let top = base + 12.0 + 12.0 * site.floors.to_f64() +
+            (if site.roofStyle == "pitched" { 18.0 } else { 3.0 })
+        let corners: Vec<Point> = [Point { x, y }, Point { x: x + w, y },
+            Point { x: x + w, y: y + h }, Point { x, y: y + h }]
+        let min_x: f64 = 1e20
+        let max_x: f64 = -1e20
+        let min_y: f64 = 1e20
+        let max_y: f64 = -1e20
+        for corner in corners {
+            let p = projected(grid, corner, view)
+            let local = surface(grid.elevation, corner).height
+            let screen_x = (p.x - camera.x) * camera.zoom
+            let base_y = (p.y + (local - base) * view.lift - camera.y) * camera.zoom
+            let top_y = base_y - (top - base) * view.lift * camera.zoom
+            min_x = std.num.min(min_x, screen_x)
+            max_x = std.num.max(max_x, screen_x)
+            min_y = std.num.min(min_y, top_y)
+            max_y = std.num.max(max_y, base_y)
         }
-        return "No accessible entrance"
+        if pointer.x >= min_x - 4.0 && pointer.x <= max_x + 4.0 &&
+            pointer.y >= min_y - 4.0 && pointer.y <= max_y + 4.0 {
+            let area = (max_x - min_x) * (max_y - min_y)
+            if area < best_area { best_area = area; best = .Some(i) }
+        }
     }
-    "Choose a standing building"
+    best
+}
+
+priv fn default_building_spot(sector: Sector, site_index: u64, unit_index: u64,
+    enemies: Vec<Soldier>) -> BuildingSpot {
+    let site = sector.grid.buildings[site_index]
+    let centre = building_centre(sector.grid, site)
+    let unit = sector.initial.units[unit_index]
+    let aim = Point { x: centre.x, y: 0.0 }
+    let aim_distance: f64 = 1e20
+    for enemy in enemies {
+        if enemy.health <= 0.0 { continue }
+        let d = distance2(enemy.pos, unit.pos)
+        if d < aim_distance { aim_distance = d; aim = enemy.pos }
+    }
+    let best = BuildingSpot { level: 0, facing: 0 }
+    let best_distance: f64 = 1e20
+    for facing in 0..4 {
+        let spot = BuildingSpot { level: 0, facing }
+        let p = building_spot_window(site, facing * 2, spot)
+        let d = distance2(p, aim)
+        if d < best_distance { best_distance = d; best = spot }
+    }
+    best
+}
+
+priv fn garrison_unit(mut sector: Sector, index: u64, site_index: u64, spot: BuildingSpot,
+    enemies: Vec<Soldier>) -> GarrisonResult {
+    if index >= sector.initial.units.len() || site_index >= sector.grid.buildings.len() {
+        return GarrisonResult { ok: false, message: "Choose a standing building" }
+    }
+    let site = sector.grid.buildings[site_index]
+    if !building_standing(site) {
+        return GarrisonResult { ok: false, message: "Choose a standing building" }
+    }
+    let unit = sector.initial.units[index].clone()
+    if unit.pinned || unit.aboard != 0 || is_vehicle_role(unit.role) {
+        return GarrisonResult { ok: false, message: "Select available infantry" }
+    }
+    let valid = for option in building_spots(site) {
+        if spot_same(option, spot) { break true }
+    } else { false }
+    if !valid {
+        return GarrisonResult { ok: false, message: "That fighting position is unavailable" }
+    }
+    let occupied = for enemy in enemies {
+        if enemy.health > 0.0 && enemy.building_site == site_index + 1 { break true }
+    } else { false }
+    if occupied && unit.specialty != 14 {
+        return GarrisonResult { ok: false, message: "Use assault infantry to clear this building" }
+    }
+    if unit.building_site != 0 && unit.building_site != site_index + 1 {
+        let _ = leave_building(mut unit, sector.grid)
+    }
+    let used: Vec<u64> = []
+    for other in sector.initial.units {
+        if other.id == unit.id || other.health <= 0.0 { continue }
+        if other.building_site == site_index + 1 && other.building_level == spot.level &&
+            other.building_roof == spot.roof && other.building_balcony == spot.balcony {
+            used.push(other.building_slot)
+        } else if other.order is .Some(order) && order.site == site_index &&
+            order.level == spot.level && order.roof == spot.roof && order.balcony == spot.balcony {
+            used.push(order.slot)
+        }
+    }
+    let slots: Vec<u64> = []
+    if spot.roof { for slot in 0..8 { slots.push(slot) } }
+    else if spot.balcony { slots.push(0); slots.push(1) }
+    else { slots.push(spot.facing * 2); slots.push(spot.facing * 2 + 1) }
+    let aim = Point { x: unit.pos.x, y: 0.0 }
+    let aim_distance: f64 = 1e20
+    for enemy in enemies {
+        if enemy.health <= 0.0 { continue }
+        let d = distance2(enemy.pos, unit.pos)
+        if d < aim_distance { aim_distance = d; aim = enemy.pos }
+    }
+    let chosen = std.u64.MAX
+    let chosen_distance: f64 = 1e20
+    for slot in slots {
+        let blocked = for taken in used { if taken == slot { break true } } else { false }
+        if blocked { continue }
+        let p = building_spot_window(site, slot, spot)
+        let d = distance2(p, aim)
+        if d < chosen_distance { chosen_distance = d; chosen = slot }
+    }
+    if chosen == std.u64.MAX {
+        return GarrisonResult { ok: false, message: "No free position in that direction" }
+    }
+    let same_building = unit.building_site == site_index + 1
+    let same_order = false
+    let old_entrance = Point { x: unit.pos.x, y: unit.pos.y }
+    if unit.order is .Some(order) && order.site == site_index {
+        same_order = true
+        old_entrance = order.entrance
+    }
+    let entrance = Point { x: unit.pos.x, y: unit.pos.y }
+    let path: Vec<Point> = []
+    if same_building {
+        entrance = unit.pos
+        path.clear()
+    } else if same_order {
+        entrance = old_entrance
+        path = unit.route.clone()
+    } else {
+        let found = for entry in building_doors(sector.grid, site) {
+            let candidate = route(sector.grid, unit.pos, entry)
+            if candidate.is_empty() { continue }
+            entrance = entry
+            path = move candidate
+            break true
+        } else { false }
+        if !found {
+            return GarrisonResult { ok: false, message: "No accessible entrance" }
+        }
+    }
+    let old_level = if unit.building_roof { site.floors }
+        else if unit.building_balcony { 1 } else { unit.building_level }
+    let difference = if spot.level > old_level { spot.level - old_level } else { old_level - spot.level }
+    let climb = if same_building { 12 + difference * 18 } else { 30 + spot.level * 24 }
+    unit.patrol.clear()
+    unit.duty = false
+    unit.building_delay = 0
+    unit.route = move path
+    unit.order = .Some(Garrison { site: site_index, entrance, window: building_spot_window(site, chosen, spot),
+        climb, level: spot.level, roof: spot.roof, balcony: spot.balcony, slot: chosen })
+    sector.initial.units[index] = unit.clone()
+    let message = if occupied { "Clearing building" }
+        else if same_building { "Changing to ${building_spot_label(spot)}" }
+        else { "Moving to ${building_spot_label(spot)}" }
+    GarrisonResult { ok: true, message }
+}
+
+priv fn garrison_unit_default(mut sector: Sector, index: u64, site_index: u64,
+    enemies: Vec<Soldier>) -> GarrisonResult {
+    if index >= sector.initial.units.len() || site_index >= sector.grid.buildings.len() {
+        return GarrisonResult { ok: false, message: "Choose a standing building" }
+    }
+    let site = sector.grid.buildings[site_index]
+    let preferred = default_building_spot(sector, site_index, index, enemies)
+    let first = garrison_unit(mut sector, index, site_index, preferred, enemies)
+    if first.ok { return first }
+    for spot in building_spots(site) {
+        if spot_same(spot, preferred) { continue }
+        let result = garrison_unit(mut sector, index, site_index, spot, enemies)
+        if result.ok { return result }
+    }
+    first
 }

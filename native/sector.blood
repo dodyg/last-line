@@ -61,6 +61,7 @@ priv struct Soldier {
     building_site: u64 = 0
     building_level: u64 = 0
     building_roof: bool = false
+    building_balcony: bool = false
     building_slot: u64 = 0
     crawling: bool = false
     terrain_crawling: bool = false

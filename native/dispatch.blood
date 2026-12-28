@@ -243,7 +243,8 @@ priv fn dispatch_team(mut team: Vec<Soldier>, grid: Grid, lull: bool) {
                     if path.is_empty() { continue }
                     team[i].route = move path
                     team[i].order = .Some(Garrison { site, entrance: entry, window: goal, climb: 30,
-                        level: team[target].building_level, roof: team[target].building_roof })
+                        level: team[target].building_level, roof: team[target].building_roof,
+                        balcony: team[target].building_balcony, slot: team[target].building_slot })
                     break
                 }
             }

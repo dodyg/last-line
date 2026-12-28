@@ -1,4 +1,4 @@
-cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; float4 basis; };
+cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; float4 basis; float4 eye; float4 forward; };
 cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; float4 fadeBasis; float4 quality; };
 
 // Match projected() in scene.blood for geometry, trails and occlusion.
@@ -48,6 +48,18 @@ Fragment vertex(float4 data : TEXCOORD0) {
     if (camera.z == 0) {
         float3 uv = lightSpace(f.world, orbit.xy, map.zw);
         f.clip = float4(uv.xy * float2(2,-2) + float2(-1,1), uv.z, 1);
+        return f;
+    }
+    if (camera.w > .5) {
+        float3 fwd = normalize(forward.xyz);
+        float3 right = normalize(cross(float3(0,0,1), fwd));
+        float3 up = cross(fwd, right);
+        float3 rel = f.world - eye.xyz;
+        float camZ = dot(rel, fwd);
+        float focal = 1.55;
+        float aspect = 1120.0 / 720.0;
+        float nz = saturate((camZ - 0.5) / 4000.0);
+        f.clip = float4(dot(rel, right) * focal / aspect, dot(rel, up) * focal, nz * camZ, camZ);
         return f;
     }
     float2 center = map.zw * .5;
@@ -260,6 +272,15 @@ struct Particle {
     nointerpolation float3 style : TEXCOORD2;
 };
 
+float2 povPlane(float3 world) {
+    float3 fwd = normalize(forward.xyz);
+    float3 right = normalize(cross(float3(0,0,1), fwd));
+    float3 up = cross(fwd, right);
+    float3 rel = world - eye.xyz;
+    float d = max(dot(rel, fwd), .1);
+    return float2(dot(rel, right) / (d * (1120.0 / 720.0)), dot(rel, up) / d);
+}
+
 Particle particle(float4 start : TEXCOORD0, float4 end : TEXCOORD1,
                   float4 shape : TEXCOORD2, uint id : SV_VertexID) {
     static const float2 corners[6] = {
@@ -273,14 +294,37 @@ Particle particle(float4 start : TEXCOORD0, float4 end : TEXCOORD1,
     p.tint = float4(float3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255, end.w);
     float3 world = start.xyz;
     float2 offset = p.uv * shape.x;
-    if (shape.y == 0 || shape.y == 5) {
+    float2 povOffset = float2(0, 0);
+    bool streak = shape.y == 0 || shape.y == 5;
+    if (streak) {
         float3 d = end.xyz - start.xyz;
-        float2 axis = screenDelta(d, basis);
-        world += d * (.5 + .5 * p.uv.x);
-        offset = float2(-axis.y, axis.x) * (p.uv.y * shape.x / max(.01, length(axis)));
+        if (camera.w > .5) {
+            float2 a = povPlane(start.xyz);
+            float2 b = povPlane(end.xyz);
+            float2 dir = b - a;
+            float len = length(dir);
+            float2 perp = len > .0001 ? float2(-dir.y, dir.x) / len : float2(0, 1);
+            world += d * (.5 + .5 * p.uv.x);
+            float aspect = 1120.0 / 720.0;
+            povOffset = float2(perp.x * p.uv.y * shape.x * 1.55 / aspect,
+                               perp.y * p.uv.y * shape.x * 1.55);
+        } else {
+            float2 axis = screenDelta(d, basis);
+            world += d * (.5 + .5 * p.uv.x);
+            offset = float2(-axis.y, axis.x) * (p.uv.y * shape.x / max(.01, length(axis)));
+        }
     }
     p.clip = vertex(float4(world, 0)).clip;
-    p.clip.xy += offset * camera.z / float2(560, -360);
+    if (camera.w > .5) {
+        if (streak) {
+            p.clip.xy += povOffset;
+        } else {
+            p.clip.xy += float2(p.uv.x * shape.x * 1.55 / (1120.0 / 720.0),
+                                -p.uv.y * shape.x * 1.55);
+        }
+    } else {
+        p.clip.xy += offset * camera.z / float2(560, -360);
+    }
     return p;
 }
 
