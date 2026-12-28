@@ -58,11 +58,6 @@ priv fn army_cost(index: u64, sector: Sector) -> u64 {
     recruit_cost(army_role(index).price, copies)
 }
 
-priv fn army_label(index: u64, sector: Sector) -> str {
-    if index >= army_count() { return "" }
-    "${army_role(index).label} (${army_cost(index, sector)})"
-}
-
 priv struct ArmyWeapon {
     damage: f64
     reach: f64

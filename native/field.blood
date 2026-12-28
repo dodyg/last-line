@@ -385,11 +385,9 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             ui.offset = 0
             ui.placing = 0
         } else if key == 1503 { ui.grouped = !ui.grouped; ui.offset = 0 }
-        else if key == 1800 && ui.offset > 0 { ui.offset -= 1 }
-        else if key == 1801 {
-            let size = if ui.tab == 1500 { sector.initial.units.len() } else if ui.tab == 1501 { army_count() } else { support_count() }
-            if ui.offset + (if ui.tab == 1500 { 6 } else { 13 }) < size { ui.offset += 1 }
-        } else if key >= 1510 && key <= 1512 {
+        else if key == 1800 && ui.tab == 1500 && ui.offset > 0 { ui.offset -= 1 }
+        else if key == 1801 && ui.tab == 1500 && ui.offset + 6 < sector.initial.units.len() { ui.offset += 1 }
+        else if key >= 1510 && key <= 1512 {
             ui.tools = if ui.tools == key { 0 } else { key }
         } else if key >= 2000 && key < 2028 {
             let index = (key - 2000).to_u64()

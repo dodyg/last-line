@@ -23,8 +23,8 @@ test "army identity and role costs follow the reference without sharing the comb
     assert army_deploy(mut sector, mut d, pos, 2) is .Some(18)
     assert army_deploy(mut sector, mut d, pos, 2) is .Some(19)
     assert army_deploy(mut sector, mut d, pos, 2) is .Some(20)
-    assert d.points == 0 && army_label(2, sector) == "Medic (7)"
-    assert army_label(0, sector) == "Rifleman (4)"
+    assert d.points == 0 && army_cost(2, sector) == 7
+    assert army_cost(0, sector) == 4
     sector.initial.units[1].health = 0.0
     assert army_cost(2, sector) == 6
 }

@@ -358,11 +358,11 @@ int ll_frame(void) {
                 action=test_touch(1450,125,0,100000000);
             }
             if (frame == 2) {
-                if (!strstr(hud_text,"REINFORCEMENTS")) return -1;
+                if (!strstr(hud_text,"REINFORCEMENTS") || button_at(1370,190)!=2100 || button_at(1510,780)!=2117) return -1;
                 action=button_at(1550,125);
             }
             if (frame == 3) {
-                if (!strstr(hud_text,"FIELD SUPPORT")) return -1;
+                if (!strstr(hud_text,"FIELD SUPPORT") || button_at(1370,190)!=2200 || button_at(1370,650)!=2212) return -1;
                 action=button_at(1380,125);
             }
             if (frame == 4) action=32;
@@ -682,6 +682,11 @@ void ll_hit(int x,int y,int w,int h,int key) {
     item->bounds=(SDL_FRect){(float)x,(float)y,(float)w,(float)h};
     item->key=key;
     item->hit=true;
+    SDL_FPoint mouse = {pointer_x,pointer_y};
+    if (key >= 2100 && key < 2300 && SDL_PointInRectFloat(&mouse,&item->bounds)) {
+        SDL_SetRenderDrawColor(renderer,239,188,98,255);
+        SDL_RenderRect(renderer,&item->bounds);
+    }
 }
 
 // Negative sizes select the display face. Wrap at the measured logical width.

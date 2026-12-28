@@ -106,8 +106,8 @@ priv fn support_wait(index: u64, s: SupportState) -> u64 {
     }
 }
 
-priv fn support_label(index: u64, d: Defense) -> str {
-    let name = match index {
+priv fn support_name(index: u64) -> str {
+    match index {
         0 => "Barbed wire"
         1 => "Sandbags"
         2 => "Shelter"
@@ -123,9 +123,12 @@ priv fn support_label(index: u64, d: Defense) -> str {
         12 => "Rations +5"
         _ => "Unknown"
     }
+}
+
+priv fn support_cost_label(index: u64, d: Defense) -> str {
     let price = support_price(index)
     let seconds = (support_wait(index, d.support) + 29) / 30
-    if seconds > 0 { "$name  $price pt (${seconds}s)" } else { "$name  $price pt" }
+    if seconds > 0 { "$price pt (${seconds}s)" } else { "$price pt" }
 }
 
 priv fn support_water(kind: u64) -> bool { kind == 5 || kind == 9 }
@@ -441,7 +444,7 @@ test "support unused leaves simulation untouched" {
     let before = std.json.encode(sector)
     support_tick(mut d, mut sector, mut b)
     assert !d.support.used && b.rng == 42 && before == std.json.encode(sector)
-    assert support_count() == 13 && support_label(9, d) == "Artillery  8 pt"
+    assert support_count() == 13 && support_name(9) == "Artillery" && support_cost_label(9, d) == "8 pt"
 }
 
 test "support radio costs delays and friendly fire" {

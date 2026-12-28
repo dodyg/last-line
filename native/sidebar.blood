@@ -1,5 +1,60 @@
 namespace lastline
 
+// Eight rows of eight pixels, most significant bit at the top left.
+priv fn action_icon(key: i32) -> u64 {
+    match key {
+        2100 => 0x000103061c784000 // Rifle
+        2101 => 0x000078ff28500000 // MG
+        2102 => 0x181818ffff181818 // Medic
+        2103 => 0x00ffc3a599a5c3ff // Crate
+        2104 => 0x00060f1c3870e040 // Launcher
+        2105 => 0x183c5a81815a3c18 // Scope
+        2106 => 0x05070e1c3870e040 // Wrench
+        2107 => 0x40607e425a427e00 // Radio
+        2108 => 0x1818ff7e3c666600 // Star
+        2109 => 0x6030181c2a490f00 // Mortar
+        2110 => 0x003e10f8fef74400 // Truck
+        2111 => 0x00002427ff664200 // Jeep
+        2112 => 0x006666ff99ff6600 // Binoculars
+        2113 => 0x00707f3818244200 // Tripod
+        2114 => 0x183c6642183c6642 // Assault
+        2115 => 0x0001037ef8a87000 // Cannon
+        2116 => 0x1e183c7e7e7e3c00 // Grenade
+        2117 => 0x102834765a5a2400 // Flame
+        2200 => 0x004224ff24420000 // Wire
+        2201 => 0x003c3c6666dbdb00 // Sandbags
+        2202 => 0x0018244242666600 // Shelter
+        2203 => 0x0000e724243c0000 // Trench
+        2204 => 0x003c7eff81ffff00 // Bunker
+        2205 => 0x004242ff4242aa55 // Bridge
+        2206 => 0x6030180c8e817e00 // Pit
+        2207 => 0x001854387c440000 // AP
+        2208 => 0x0024247eff817e00 // AT
+        2209 => 0x8142185a3c7eff00 // Artillery
+        2210 => 0x18183cffff183c00 // Aircraft
+        2211 => 0x9244384492001808 // Flare
+        2212 => 0x003c423c42423c00 // Rations
+        _ => 0
+    }
+}
+
+priv fn action_card(x: i32, y: i32, key: i32, name: str, cost: str, selected: bool) needs { Desktop } {
+    Desktop.panel(x, y, 112, 65, if selected { 0xefbc62 } else { 0x424f41 })
+    Desktop.panel(x + 1, y + 1, 110, 63, if selected { 0x39412a } else { 0x272e20 })
+    let bits = action_icon(key)
+    for row in 0..8 {
+        for col in 0..8 {
+            if (bits >> 63) != 0 {
+                Desktop.panel(x + 7 + col.to_i32() * 2, y + 6 + row.to_i32() * 2, 2, 2, 0xefbc62)
+            }
+            bits = bits << 1
+        }
+    }
+    Desktop.text(x + 6, y + 26, 100, -12, 0xebf0dd, name)
+    Desktop.text(x + 30, y + 5, 80, 13, 0xefbc62, cost)
+    Desktop.hit(x, y, 112, 65, key)
+}
+
 priv fn roster_order(sector: Sector, grouped: bool) -> Vec<u64> {
     let order: Vec<u64> = []
     for i in 0..sector.initial.units.len() {
@@ -124,16 +179,17 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64]) n
         let army = ui.tab == 1501
         let count = if army { army_count() } else { support_count() }
         Desktop.text(1354, 157, 230, -13, 0xefbc62, if army { "REINFORCEMENTS" } else { "FIELD SUPPORT" })
-        for i in ui.offset..std.num.min(count, ui.offset + 13) {
+        for i in 0..count {
             let key = (if army { 2100 } else { 2200 }) + i.to_i32()
-            let title = if army { army_label(i, sector) } else { support_label(i, d) }
-            let y = 187 + (i - ui.offset).to_i32() * 44
-            Desktop.label(1354, y, 230, 38, key, title)
-            if ui.placing == key { Desktop.panel(1354, y, 3, 38, 0xefbc62) }
+            let name = if army { army_role(i).label } else { support_name(i) }
+            let cost = if army { "${army_cost(i, sector)} pt" } else { support_cost_label(i, d) }
+            let x = 1354 + (i % 2).to_i32() * 118
+            let y = 181 + (i / 2).to_i32() * 70
+            action_card(x, y, key, name, cost, ui.placing == key)
         }
-        Desktop.text(1354, 780, 230, 13, 0xb7c1ae, "Choose an action, then click a position on the field. Esc cancels.")
+        Desktop.text(1354, 181 + ((count + 1) / 2).to_i32() * 70 + 8, 230, 13, 0xb7c1ae, "Choose an action, then click a position on the field. Esc cancels.")
     }
-    if ui.tab == 1501 || (ui.tab == 1500 && sector.initial.units.len() > 6) {
+    if ui.tab == 1500 && sector.initial.units.len() > 6 {
         Desktop.label(1354, 850, 110, 29, 1800, "Up")
         Desktop.label(1473, 850, 110, 29, 1801, "Down")
     }
