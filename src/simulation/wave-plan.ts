@@ -4,6 +4,7 @@ import { sectorWaves } from '../content/operations';
 import { dayNightAtTick } from './daynight';
 import { seasonForSeed, seasonWeatherFor } from './seasons';
 import type { EnemyArchetype, SimState, Unit, WaveScheduler, WeatherKind } from './types';
+import { activeAdaptationNote, currentAdaptationNote } from './enemy-adaptation';
 
 export const plans = {
   recon: ['Reconnaissance', 'Small groups probe different lanes.'],
@@ -110,17 +111,26 @@ export function planEntry(s: SimState, slot: number, randomX: number): number {
   if (sched.waveIndex === 0 && sched.plan === 'recon') return randomX;
   const start = squadStart(sched, slot);
   const width = fieldWidth(s.terrain);
-  const left = ((s.seed ^ sched.waveIndex) & 1) === 0;
+  // Local scouts can commit this wave to the flank away from a kill zone or a
+  // fortified side; without an adaptation the original seed parity still rules.
+  const adaptedAxis = activeAdaptationNote(s)?.axis;
+  const left = adaptedAxis === 'left' ? true : adaptedAxis === 'right' ? false : ((s.seed ^ sched.waveIndex) & 1) === 0;
   const edge = (west: boolean) => width * (west ? .16 : .84);
   const offset = (slot - start) * 26 * (slot % 2 ? 1 : -1);
   switch (sched.plan) {
     case 'diversion': return edge(start === 0 ? left : !left) + offset;
     case 'night': return width * ((start % 2 === 0) === left ? .1 : .9) + offset;
     case 'infiltration': return edge((start % 2 === 0) === left) + offset;
-    case 'recon': return width * [.22, .5, .78][(start / 2 + (s.seed >>> 0)) % 3]! + offset;
+    case 'recon': {
+      const lanes = adaptedAxis === 'left' ? [.22, .5, .78] : adaptedAxis === 'right' ? [.78, .5, .22] : [.22, .5, .78];
+      const laneIndex = adaptedAxis ? Math.floor(start / 2) % lanes.length : (start / 2 + (s.seed >>> 0)) % 3;
+      return width * lanes[laneIndex]! + offset;
+    }
     default: {
       const member = s.units.find(u => u.waveSlot !== undefined && u.waveSlot >= start && u.waveSlot < slot && !u.dead);
-      return member ? Math.max(32, Math.min(width - 32, member.pos.x + offset)) : randomX;
+      if (member) return Math.max(32, Math.min(width - 32, member.pos.x + offset));
+      if (adaptedAxis !== undefined) return width * (adaptedAxis === 'left' ? .22 : .78) + offset;
+      return randomX;
     }
   }
 }
@@ -130,7 +140,8 @@ export function planIntel(s: SimState): string {
   const plan = sched.phase === 'prep' ? forecastPlan(s) : sched.plan;
   if (!plan) return '';
   if (plan !== 'diversion' || !sched.planSize) return plans[plan][0];
-  const left = ((s.seed ^ sched.waveIndex) & 1) === 0;
+  const adaptedAxis = currentAdaptationNote(s)?.axis;
+  const left = adaptedAxis === 'left' ? true : adaptedAxis === 'right' ? false : ((s.seed ^ sched.waveIndex) & 1) === 0;
   const opening = sched.planSize - sched.spawnQueue.length <= decoys(sched.planSize);
   return opening ? 'Diversion · Watch both sides' : 'Main push · ' + (left ? 'Right' : 'Left');
 }

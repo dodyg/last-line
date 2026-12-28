@@ -2478,6 +2478,9 @@ test.describe('Last Line smoke', () => {
     await expect(page.locator('.survivor-report tbody tr').filter({ hasText: name })).toContainText('3 kills');
     await expect(page.locator('.survivor-report')).toContainText('30 HP restored');
     await expect(page.locator('.survivor-report')).toContainText('2 fortifications built');
+    await expect(page.locator('.debrief-block')).toBeVisible();
+    await expect(page.locator('.debrief-table')).toContainText('Shots fired');
+    await expect(page.locator('.debrief-block')).toContainText('Axis adaptation');
     await page.locator('#btn-results-new').click();
     await page.locator('#btn-campaign-start').click();
     await expect(page.locator('#squad-count')).toHaveText('4/14');

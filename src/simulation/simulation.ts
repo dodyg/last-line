@@ -1,6 +1,8 @@
 import { landscapeAt, sightFactor, vegetationAt, vegetationLine } from './landscape-cover';
 import { waveStyle, waveCheckpoint, arrivalScale, lanePreference } from './wave-style';
 import { flankMember, forecastPlan, planEntry, planQueue, planSpacing, squadMate, weatherAdjustedPlan, type WavePlan } from './wave-plan';
+import { applyEnemyAdaptation, earlyArtilleryAdapted, recordEnemyKillZone, resetEnemyAdaptation } from './enemy-adaptation';
+import { afterActionReport, beginSectorDebrief, createDebriefState, ensureDebrief, finalizeSectorDebrief, recordDebriefDamage, recordDebriefEvent, recordDebriefMineDetonated, recordDebriefOrder, recordDebriefPoints, recordDebriefRefund, recordDebriefSuppression, recordDebriefWireLost } from './debrief';
 import { pointSegmentDistance } from './combat';
 import { steady, updatePsychology } from './psychology';
 import { FieldOrders, layout, type Formation } from './tactics';
@@ -281,6 +283,7 @@ export class Simulation {
       terrainHasBuildings: true,
     };
     this.state = state;
+    state.debrief = createDebriefState(state);
     this.instantiateBuildings();
     for (let index = 0; index < squad.length; index++) {
       this.spawnFriendly(squad[index]!.role, startPositions[index]!);
@@ -433,6 +436,7 @@ export class Simulation {
     s.points = snap.points;
     s.integrity = snap.integrity;
     s.score = snap.score;
+    s.enemyAdaptation = snap.enemyAdaptation === undefined ? undefined : structuredClone(snap.enemyAdaptation);
     s.scheduler = {
       ...snap.scheduler,
       spawnQueue: [...snap.scheduler.spawnQueue],
@@ -465,6 +469,7 @@ export class Simulation {
     s.routePending = snap.routePending === true;
     if (snap.nextRouteSeed !== undefined) s.nextRouteSeed = snap.nextRouteSeed;
     s.baseTerrainSeed = base >>> 0;
+    s.debrief = snap.debrief === undefined ? createDebriefState(s) : structuredClone(snap.debrief);
     s.crossedUnits = (snap.crossedUnits ?? []).map(cloneUnit);
     // The crossing flag is the inverse of field presence, so it is rebuilt from
     // the two arrays rather than trusted from the save.
@@ -507,6 +512,8 @@ export class Simulation {
       ticks: s.ticks,
       nextEntityId: s.nextEntityId,
       battleRecord: { ...s.battleRecord },
+      ...(s.enemyAdaptation === undefined ? {} : { enemyAdaptation: structuredClone(s.enemyAdaptation) }),
+      ...(s.debrief === undefined ? {} : { debrief: structuredClone(s.debrief) }),
       personnel: structuredClone(s.personnel ?? emptyPersonnel()),
       units: s.units.map(cloneUnit),
       animals: structuredClone(s.animals ?? []),
@@ -1140,6 +1147,8 @@ export class Simulation {
     s.enemyArtilleryExposedUntil = 0;
     s.foodSupplyCooldown = 0;
     const credited = s.sectorCaptured;
+    const finishedSector = finalizeSectorDebrief(s, credited);
+    resetEnemyAdaptation(s);
     const nextMapNumber = s.mapNumber + 1;
     const nextSectorIndex = s.mapsCleared + 1;
     if (credited) s.mapsCleared += 1;
@@ -1162,6 +1171,15 @@ export class Simulation {
     // The battery's stream is a property of the map, like the terrain: a fresh
     // battlefield gets a fresh fire plan rather than continuing the old one.
     s.enemyArtilleryRng = { s: deriveRng(s.seed, BATTERY_RNG_SALT).s };
+    const nextMapVictory = !s.endless && s.mapsCleared >= campaignGoal(s);
+    if (nextMapVictory) {
+      ensureDebrief(s).current = finishedSector;
+    } else {
+      const history = [...(s.debrief?.history ?? [])];
+      history.push(finishedSector);
+      if (history.length > 12) history.splice(0, history.length - 12);
+      beginSectorDebrief(s, history);
+    }
     const terrainData = generateTerrain(s.seed, true, 4, s.campaignCountry, s.season);
     this.terrainLayoutVersion = 4;
     this.terrainHasBuildings = true;
@@ -1498,6 +1516,7 @@ export class Simulation {
 
   private emit(event: SimEvent): void {
     if (event.type === 'shot') this.frightenAnimals(event.from, 150);
+    recordDebriefEvent(this.state, event);
     this.pendingEvents.push(event);
   }
 
@@ -1526,7 +1545,11 @@ export class Simulation {
     return this.orders.issue(cmd, this.applyOrder);
   }
 
-  private readonly applyOrder = (cmd: Command): CommandResult => this.executeOrder(cmd);
+  private readonly applyOrder = (cmd: Command): CommandResult => {
+    const result = this.executeOrder(cmd);
+    if (result.ok) recordDebriefOrder(this.state);
+    return result;
+  };
 
   private executeOrder(cmd: Command): CommandResult {
     switch (cmd.type) {
@@ -1534,7 +1557,7 @@ export class Simulation {
         const sched = this.state.scheduler;
         if (sched.phase !== 'prep' || sched.prepTicksLeft <= 0) return { ok: false, reason: 'A wave is already underway.' };
         const reward = earlyWaveReward(sched.prepTicksLeft);
-        this.state.points += reward;
+        this.earnPoints(reward);
         // Start immediately, so repeated clicks cannot collect the bonus twice.
         sched.prepTicksLeft = 0;
         this.startWave(true);
@@ -2108,7 +2131,7 @@ export class Simulation {
       if (recipient.pinned || recipient.buildingOrder || recipient.clearBuilding || (recipient.upgradeTimer ?? 0) > 0
         || this.state.points < issue.cost) return;
       if (!this.spendSupplyStock(officer)) { this.releaseSupplyAssignment(officer); return; }
-      this.state.points -= issue.cost;
+      this.payPoints(issue.cost);
       recipient.assignedWeaponId = weaponId;
       recipient.upgradeTimer = sec(WEAPON_ISSUE_SECONDS);
       recipient.reloadTimer = this.reloadTicksFor(recipient, this.content.weapons[weaponId]!);
@@ -2320,8 +2343,8 @@ export class Simulation {
     unit.revealedUntil = this.state.ticks + sec(4);
     recordNightGunfire(this.state, unit, this.terrainKinds, weapon);
     if (unit.team === 'enemy') this.releaseReturnFire(target);
-    if (hit && this.damageUnit(target, this.weaponDamage(unit, weapon.damage), 1).killed) this.killUnit(target, unit.id);
-    if (!target.dead) applySuppression(target, weapon.suppressionAmount * (hit ? 1 : .5), CONFIG);
+    if (hit && this.damageUnit(target, this.weaponDamage(unit, weapon.damage), 1, unit, unit.team).killed) this.killUnit(target, unit.id);
+    if (!target.dead) this.applySuppressionTo(target, weapon.suppressionAmount * (hit ? 1 : .5), unit, unit.team);
     this.emit({ type: 'shot', shooterId: unit.id, shooterTeam: unit.team, targetId: target.id,
       from: { ...unit.pos }, to: { ...target.pos }, weapon: weapon.name, hit });
     unit.shotTimer = weapon.shotIntervalTicks;
@@ -2737,7 +2760,7 @@ export class Simulation {
     }
     const dest = nearestOpenCell(this.state.terrain, pos, 2);
     if (dest === null || dest.y < this.map.deploymentZone.yMin) return { ok: false, reason: 'No room to deploy there.' };
-    this.state.points -= cost;
+    this.payPoints(cost);
     const unit = this.spawnFriendly(role, dest);
     if (prepared.build.weaponId && prepared.build.weaponId !== def.weapon) unit.assignedWeaponId = prepared.build.weaponId;
     unit.weaponUpgrades = { accuracy: 0, reload: 0, damage: 0, ...prepared.build.upgrades };
@@ -2768,7 +2791,7 @@ export class Simulation {
     }
     const builder = this.nearestAvailableEngineer(pos);
     if (builder === null) return { ok: false, reason: engineerError ?? 'No available engineer nearby.' };
-    this.state.points -= CONFIG.costs.sandbag;
+    this.payPoints(CONFIG.costs.sandbag);
     this.startConstruction('sandbag', pos, builder.id);
     return { ok: true };
   }
@@ -2778,7 +2801,7 @@ export class Simulation {
     if (reason !== null) return { ok: false, reason };
     const builder = this.nearestAvailableEngineer(pos);
     if (builder === null) return { ok: false, reason: 'No available engineer nearby.' };
-    this.state.points -= CONFIG.costs.trench;
+    this.payPoints(CONFIG.costs.trench);
     this.startConstruction('trench', pos, builder.id);
     return { ok: true };
   }
@@ -2788,7 +2811,7 @@ export class Simulation {
     if (reason !== null) return { ok: false, reason };
     const builder = this.nearestAvailableEngineer(pos);
     if (builder === null) return { ok: false, reason: 'No available engineer nearby.' };
-    this.state.points -= CONFIG.costs.shelter;
+    this.payPoints(CONFIG.costs.shelter);
     this.startConstruction('shelter', pos, builder.id);
     return { ok: true };
   }
@@ -2798,7 +2821,7 @@ export class Simulation {
     if (reason !== null) return { ok: false, reason };
     const builder = this.nearestAvailableEngineer(pos);
     if (builder === null) return { ok: false, reason: 'No available engineer nearby.' };
-    this.state.points -= CONFIG.costs.bunker;
+    this.payPoints(CONFIG.costs.bunker);
     this.startConstruction('bunker', pos, builder.id);
     return { ok: true };
   }
@@ -2808,7 +2831,7 @@ export class Simulation {
     if (reason !== null) return { ok: false, reason };
     const builder = this.nearestAvailableEngineer(pos);
     if (builder === null) return { ok: false, reason: 'No available engineer nearby.' };
-    this.state.points -= CONFIG.costs.mortarPit;
+    this.payPoints(CONFIG.costs.mortarPit);
     this.startConstruction('mortarPit', pos, builder.id);
     return { ok: true };
   }
@@ -2818,7 +2841,7 @@ export class Simulation {
     if (reason !== null) return { ok: false, reason };
     const builder = this.nearestAvailableEngineer(pos);
     if (builder === null) return { ok: false, reason: 'No available engineer nearby.' };
-    this.state.points -= CONFIG.costs.bridge;
+    this.payPoints(CONFIG.costs.bridge);
     this.startConstruction('bridge', pos, builder.id);
     return { ok: true };
   }
@@ -2869,7 +2892,7 @@ export class Simulation {
     const reason = this.barbedWirePlacementError(pos);
     if (reason !== null) return { ok: false, reason };
     const builder = this.nearestAvailableEngineer(pos)!;
-    this.state.points -= CONFIG.costs.barbedWire;
+    this.payPoints(CONFIG.costs.barbedWire);
     this.startConstruction('barbedWire', pos, builder.id);
     this.emit({ type: 'wireConstructionStarted', pos: { ...pos } });
     return { ok: true };
@@ -3019,7 +3042,7 @@ export class Simulation {
           this.emit({ type: 'structureDemolished', kind: 'bunker', pos: { ...bunker.pos } });
         } else if (target.kind === 'bridge') this.demolishBridge(target.key, charge.unitId);
       }
-      const victims = this.explodeAt(charge.pos, tuning.radius, tuning.damage, 1.5, tuning.suppression, charge.unitId);
+      const victims = this.explodeAt(charge.pos, tuning.radius, tuning.damage, 1.5, tuning.suppression, charge.unitId, true, false, 'enemy');
       if (target.kind === 'building') {
         const building = s.buildings.find((candidate) => candidate.id === target.id && !candidate.destroyed);
         if (building) this.damageBuilding(building, Math.max(0, tuning.structuralDamage - tuning.damage));
@@ -3036,12 +3059,13 @@ export class Simulation {
     s.builtBridges = s.builtBridges.filter((bridge) => bridgeKey({ ...bridge.pos, ...bridge }) !== key);
     this.zones.bridges = this.zones.bridges.filter((bridge) => bridgeKey(bridge) !== key);
     s.terrain.bridges = this.zones.bridges;
+    const demolitionSource = this.findUnit(sourceId) ?? null;
     for (const unit of s.units) {
       if (unit.bridgePosition?.key !== key) continue;
       const onDeck = unit.bridgePosition.level === 'deck';
       const goal = unit.path.length > 0 ? unit.moveGoal : null;
       delete unit.bridgePosition; unit.path = []; unit.moveGoal = null;
-      if (onDeck && unit.health > 0) { const hit = this.damageUnit(unit, 35, 1); if (hit.killed) this.killUnit(unit, sourceId); }
+      if (onDeck && unit.health > 0) { const hit = this.damageUnit(unit, 35, 1, demolitionSource); if (hit.killed) this.killUnit(unit, sourceId); }
       if (goal && unit.health > 0 && !unit.dead) {
         const route = this.findUnitPath(unit, unit.pos, goal);
         unit.path = route.reachable ? route.waypoints : []; unit.moveGoal = goal;
@@ -3066,6 +3090,7 @@ export class Simulation {
         wire.cutTicks++;
         if (wire.cutTicks >= sec(tuning.cutSeconds)) {
           this.state.barbedWire = this.state.barbedWire.filter((candidate) => candidate.id !== wire.id);
+          recordDebriefWireLost(this.state);
           this.emit({ type: 'wireBreached', unitId: unit.id, wireId: wire.id, pos: { ...wire.pos } });
           this.rerouteForWire();
         }
@@ -3175,7 +3200,7 @@ export class Simulation {
     if (reason !== null) return { ok: false, reason };
     const builder = this.mineOrderEngineer(pos);
     if (builder === null) return { ok: false, reason: 'No engineer can reach that location.' };
-    this.state.points -= CONFIG.mineKinds[kind].cost;
+    this.payPoints(CONFIG.mineKinds[kind].cost);
     this.startConstruction('mine', pos, builder.id, kind);
     return { ok: true };
   }
@@ -3232,7 +3257,7 @@ export class Simulation {
       if (builder) { builder.path = []; builder.moveGoal = null; builder.running = false; }
     }
     this.state.constructionSites.splice(index, 1);
-    this.state.points += this.constructionCostOf(site);
+    this.refundPoints(this.constructionCostOf(site));
     return { ok: true };
   }
 
@@ -3433,7 +3458,8 @@ export class Simulation {
       const animalTriggered = !tripped && laid.kind === 'ap' && (s.animals ?? []).some((animal) => dist(animal.pos, laid.pos) <= def.triggerRadius + 3);
       if (!tripped && !animalTriggered) continue;
       s.mines.splice(i, 1);
-      const victims = this.explodeAt(laid.pos, def.radius, def.damage * (laid.damageMult ?? 1), def.armorMult, def.suppression, null, CONFIG.mine.friendlyFire);
+      recordDebriefMineDetonated(s);
+      const victims = this.explodeAt(laid.pos, def.radius, def.damage * (laid.damageMult ?? 1), def.armorMult, def.suppression, null, CONFIG.mine.friendlyFire, false, 'friendly');
       this.emit({ type: 'mineTriggered', kind: laid.kind, pos: { ...laid.pos }, radius: def.radius, victims, animalTriggered });
     }
   }
@@ -3451,7 +3477,7 @@ export class Simulation {
           if (replacement) site.builderId = replacement.id;
           else if (this.livingEngineers().length === 0) {
             s.constructionSites.splice(i, 1);
-            const refund = this.constructionCostOf(site); s.points += refund;
+            const refund = this.constructionCostOf(site); this.refundPoints(refund);
             this.emit({ type: 'constructionAbandoned', kind: site.kind, pos: { ...site.pos }, refund });
           }
           continue;
@@ -3475,7 +3501,7 @@ export class Simulation {
           if (this.livingEngineers().length === 0) {
             s.constructionSites.splice(i, 1);
             const refund = this.constructionCostOf(site);
-            s.points += refund;
+            this.refundPoints(refund);
             this.emit({ type: 'constructionAbandoned', kind: site.kind, pos: { ...site.pos }, refund });
           }
           continue;
@@ -3533,7 +3559,7 @@ export class Simulation {
       x: Math.min(this.map.width - CONFIG.spawnMargin, Math.max(CONFIG.spawnMargin, pos.x)),
       y: Math.min(this.map.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
     };
-    this.state.points -= CONFIG.costs.artillery;
+    this.payPoints(CONFIG.costs.artillery);
     const operators = this.availableRadioEngineers();
     const cooldownMultiplier = operators.some((unit) => unit.specialization === 'signalOfficer')
       ? CONFIG.specialization.artilleryCooldownMult
@@ -3568,7 +3594,7 @@ export class Simulation {
       x: Math.min(this.map.width - CONFIG.spawnMargin - halfRun, Math.max(CONFIG.spawnMargin + halfRun, pos.x)),
       y: Math.min(this.map.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
     };
-    this.state.points -= CONFIG.costs.airSupport;
+    this.payPoints(CONFIG.costs.airSupport);
     this.state.airSupportCooldown = sec(CONFIG.airSupport.cooldownSeconds);
     const operators = this.availableRadioEngineers();
     const delayMultiplier = operators.some((unit) => unit.specialization === 'forwardObserver')
@@ -3595,7 +3621,7 @@ export class Simulation {
     const validation = this.validateRadioRequest('foodSupplies');
     if (!validation.ok) return validation;
     const points = CONFIG.foodSupply.points;
-    this.state.points += points;
+    this.earnPoints(points);
     this.state.foodSupplyCooldown = sec(CONFIG.foodSupply.cooldownSeconds);
     this.replenishSupplyStock(CONFIG.supplyStock.rationCrates);
     return { ok: true };
@@ -3609,7 +3635,7 @@ export class Simulation {
     const target = { x: pos.x, y: pos.y };
     const ticks = sec(CONFIG.flare.durationSeconds);
     const delayTicks = sec(CONFIG.flare.deploymentDelaySeconds);
-    this.state.points -= CONFIG.costs.flare;
+    this.payPoints(CONFIG.costs.flare);
     this.state.flareCooldown = sec(CONFIG.flare.cooldownSeconds);
     this.state.flares.push({ id: this.state.nextEntityId++, pos: target, radius: CONFIG.flare.radius, pendingTicksRemaining: delayTicks, ticksRemaining: ticks });
     this.emit({ type: 'flareOrdered', pos: target, landTick: this.state.ticks + delayTicks });
@@ -3654,7 +3680,7 @@ export class Simulation {
     const unit = this.findUnit(unitId);
     const reason = satchelError(this.state, unit, pos);
     if (reason) return { ok: false, reason };
-    this.state.points -= CONFIG.satchel.cost;
+    this.payPoints(CONFIG.satchel.cost);
     this.state.satchelCharges.push({ id: this.state.nextEntityId++, unitId, pos: { ...pos }, ticksRemaining: sec(CONFIG.satchel.fuseSeconds) });
     this.emit({ type: 'satchelPlanted', unitId, pos: { ...pos } });
     return { ok: true };
@@ -3665,7 +3691,7 @@ export class Simulation {
       if (--charge.ticksRemaining > 0) continue;
       this.state.satchelCharges = this.state.satchelCharges.filter((other) => other.id !== charge.id);
       const def = CONFIG.satchel;
-      const victims = this.explodeAt(charge.pos, def.radius, def.damage, def.armorMult, def.suppression, charge.unitId);
+      const victims = this.explodeAt(charge.pos, def.radius, def.damage, def.armorMult, def.suppression, charge.unitId, true, false, 'friendly');
       this.emit({ type: 'satchelDetonated', pos: { ...charge.pos }, radius: def.radius, victims });
     }
   }
@@ -4215,7 +4241,7 @@ export class Simulation {
     if (working > 0) {
       return { ok: false, reason: `This soldier is still working on his weapon (${Math.ceil(working / CONFIG.tickRate)}s) and cannot take another upgrade yet.` };
     }
-    this.state.points -= cost;
+    this.payPoints(cost);
     unit.weaponUpgrades[type] = level + 1;
     const ticks = sec(CONFIG.weaponUpgrades.upgradeSeconds);
     unit.upgradeTimer = ticks;
@@ -4261,6 +4287,11 @@ export class Simulation {
     return true;
   }
 
+  /** Final after-action debrief plus earlier sectors from this run. */
+  debriefReport(victory = false): ReturnType<typeof afterActionReport> {
+    return afterActionReport(this.state, victory || this.state.sectorCaptured);
+  }
+
   /** Patients and soldiers already across the line keep their places. */
   get rosterSize(): number {
     return this.livingFriendlies().length + this.crossingCount + (this.state.personnel?.recovering.length ?? 0);
@@ -4278,7 +4309,7 @@ export class Simulation {
 
     if (choice === 'points') {
       const reward = CONFIG.crossing.sectorSupplyPoints;
-      s.points += reward;
+      this.earnPoints(reward);
       s.sectorSupplyPending = false;
       return { ok: true, reward };
     }
@@ -4412,6 +4443,7 @@ export class Simulation {
     sched.startCasualties = s.battleRecord.casualties;
     sched.startBreakthroughs = s.battleRecord.breakthroughs;
     const built = buildSpawnQueue(s.rng, sched, s.endless, s.mapsCleared);
+    applyEnemyAdaptation(s, sched.waveIndex, built.queue);
     sched.plan = forecastPlan(s, s.ticks);
     sched.planSize = built.queue.length;
     sched.spawnQueue = planQueue(built.queue, sched.plan);
@@ -4494,7 +4526,7 @@ export class Simulation {
       sched.cleanStreak = clean ? (sched.cleanStreak ?? 0) + 1 : 0;
       const cleanBonus = Math.min(3, sched.cleanStreak);
       const reward = CONFIG.rewards.waveClearBase + Math.floor(wave / CONFIG.rewards.waveClearPerLevels) + cleanBonus;
-      s.points += reward;
+      this.earnPoints(reward);
       s.score += CONFIG.rewards.waveClearBonusScore;
       for (const unit of s.units) trainSoldierAttributes(unit);
       recordWave(s);
@@ -4574,9 +4606,10 @@ export class Simulation {
     // north does not put the battery back to sleep; authored play uses the wave
     // counter, which restarts at 1 on a fresh map.
     const wave = s.endless ? endlessWaveNumber(s.scheduler) : s.scheduler.waveIndex + 1;
-    if (wave < tuning.firstWaveWithBarrage) return;
+    const adapted = earlyArtilleryAdapted(s);
+    if (wave < tuning.firstWaveWithBarrage && !adapted) return;
 
-    const escalation = wave - tuning.firstWaveWithBarrage + 1;
+    const escalation = adapted ? Math.max(1, wave - tuning.firstWaveWithBarrage + 1) : wave - tuning.firstWaveWithBarrage + 1;
     const baseChance = Math.min(tuning.maxChancePerSecond, tuning.chancePerWave * escalation);
     const exposed = s.ticks < (s.enemyArtilleryExposedUntil ?? 0);
     const chancePerSecond = exposed
@@ -4672,6 +4705,7 @@ export class Simulation {
         strike.sourceId ?? null,
         !isAirSupport,
         !isAirSupport,
+        strike.source ?? 'friendly',
       );
     }
   }
@@ -4684,7 +4718,7 @@ export class Simulation {
       if (d <= p.speed) {
         s.projectiles.splice(i, 1);
         this.emit({ type: 'explosion', pos: p.target, radius: p.splashRadius });
-        this.explodeAt(p.target, p.splashRadius, p.damage, p.armorMult, p.suppressionAmount, p.sourceId);
+        this.explodeAt(p.target, p.splashRadius, p.damage, p.armorMult, p.suppressionAmount, p.sourceId, true, false, p.team);
       } else {
         const t = p.speed / d;
         p.pos = { x: p.pos.x + (p.target.x - p.pos.x) * t, y: p.pos.y + (p.target.y - p.pos.y) * t };
@@ -4851,8 +4885,11 @@ export class Simulation {
     sourceId: number | null,
     friendlyFire = true,
     artilleryBlast = false,
+    sourceTeam?: Team,
   ): number {
     const s = this.state;
+    const source = sourceId === null ? null : this.findUnit(sourceId) ?? null;
+    const blastTeam = sourceTeam ?? source?.team;
     let victims = 0;
     this.frightenAnimals(pos, radius + 150);
     s.animals = (s.animals ?? []).filter((animal) => dist(animal.pos, pos) > radius);
@@ -4897,7 +4934,7 @@ export class Simulation {
       const inMortarPit = artilleryBlast && unit.team === 'friendly' && unit.role === 'mortarman'
         && s.mortarPits.some((pit) => dist(pit.pos, unit.pos) <= CONFIG.mortarPit.occupyRadius);
       const structureDamageMult = inMortarPit ? CONFIG.mortarPit.artilleryDamageMult : inTrench ? CONFIG.trench.artilleryDamageMult : 1;
-      const applied = this.damageUnit(unit, damage * structureDamageMult, armorMult);
+      const applied = this.damageUnit(unit, damage * structureDamageMult, armorMult, source, blastTeam);
       victims += 1;
       if (applied.killed) this.killUnit(unit, sourceId);
     }
@@ -4909,7 +4946,7 @@ export class Simulation {
         const inMortarPit = artilleryBlast && unit.team === 'friendly' && unit.role === 'mortarman'
           && s.mortarPits.some((pit) => dist(pit.pos, unit.pos) <= CONFIG.mortarPit.occupyRadius);
         const structureSuppressionMult = inMortarPit ? CONFIG.mortarPit.artillerySuppressionMult : inTrench ? CONFIG.trench.artillerySuppressionMult : 1;
-        applySuppression(unit, suppression * structureSuppressionMult, CONFIG);
+        this.applySuppressionTo(unit, suppression * structureSuppressionMult, source, blastTeam);
       }
     }
     return victims;
@@ -6495,9 +6532,9 @@ export class Simulation {
           || Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) > Math.PI / 9
           || !targetIsValid(this.content, s.terrain, s.sandbags, unit, victim, weapon, CONFIG, s.trenches, s.smokes)
           || this.buildingOnSegment(unit.pos, victim.pos, unit, victim) !== null) continue;
-        const applied = this.damageUnit(victim, this.weaponDamage(unit, weapon.damage), weapon.armorMult);
+        const applied = this.damageUnit(victim, this.weaponDamage(unit, weapon.damage), weapon.armorMult, unit, unit.team);
         if (applied.killed) this.killUnit(victim, unit.id);
-        else applySuppression(victim, weapon.suppressionAmount * (unit.specialization === 'suppressor' ? CONFIG.specialization.suppressionMult : 1), CONFIG);
+        else this.applySuppressionTo(victim, weapon.suppressionAmount * (unit.specialization === 'suppressor' ? CONFIG.specialization.suppressionMult : 1), unit, unit.team);
       }
       this.emit({ type: 'shot', shooterId: unit.id, shooterTeam: unit.team, from: { ...unit.pos }, to: { ...target.pos }, hit: true, weapon: weapon.name, targetId: target.id });
     } else if (weapon.kind === 'hitscan') {
@@ -6512,7 +6549,7 @@ export class Simulation {
       }
       if (hit) {
         const tankBonus = target.role === 'vehicle' && unit.specialization === 'tankHunter' ? CONFIG.specialization.armorDamageMult : 1;
-        const applied = this.damageUnit(target, this.weaponDamage(unit, weapon.damage) * tankBonus, weapon.armorMult);
+        const applied = this.damageUnit(target, this.weaponDamage(unit, weapon.damage) * tankBonus, weapon.armorMult, unit, unit.team);
         if (applied.killed) this.killUnit(target, unit.id);
       }
       // Nearby shots suppress the victim's comrades whether they hit or not. A
@@ -6532,6 +6569,9 @@ export class Simulation {
         weapon.suppressionRadius * (emplacement?.suppressionRadiusMult ?? 1),
         weapon.suppressionAmount * (ambushBonus ? CONFIG.ambush.suppressionMult : 1) * (emplacement?.suppressionMult ?? 1) * (unit.specialization === 'suppressor' ? CONFIG.specialization.suppressionMult : 1) * (hit ? 1 : 0.5),
         CONFIG,
+        (victim, before, after) => {
+          if (after > before) recordDebriefSuppression(s, unit.id, unit.team, victim.team, after - before);
+        },
       );
       if (treeCell === null) this.emit({ type: 'shot', shooterId: unit.id, shooterTeam: unit.team, from: { ...unit.pos }, to: { ...target.pos }, hit, weapon: weapon.name, targetId: target.id });
     } else {
@@ -6569,9 +6609,12 @@ export class Simulation {
 
   // ------------------------------------------------------------------ units
 
-  private damageUnit(target: Unit, damage: number, armorMult: number): ReturnType<typeof applyDamageToUnit> {
+  private damageUnit(target: Unit, damage: number, armorMult: number, source: Unit | null = null, sourceTeam?: Team): ReturnType<typeof applyDamageToUnit> {
     const applied = applyDamageToUnit(this.content, target, damage, armorMult);
-    if (applied.damageDealt > 0) this.releaseReturnFire(target);
+    if (applied.damageDealt > 0) {
+      recordDebriefDamage(this.state, source?.id ?? null, sourceTeam ?? source?.team, target.team, applied.damageDealt);
+      this.releaseReturnFire(target);
+    }
     if (applied.killed) return applied;
     const component = damageTankComponent(target, applied.damageDealt, armorMult, this.state.rng);
     if (component) {
@@ -6611,7 +6654,10 @@ export class Simulation {
       this.state.battleRecord.casualties += 1;
       removeComrade(this.state, unit, true);
     }
-    else if (!escaped) this.state.battleRecord.enemyKills += 1;
+    else if (!escaped) {
+      this.state.battleRecord.enemyKills += 1;
+      recordEnemyKillZone(this.state, unit.pos);
+    }
     let killer: Unit | null = null;
     if (killerId !== null) {
       killer = this.state.units.find((u) => u.id === killerId && u.health > 0) ?? null;
@@ -6637,6 +6683,7 @@ export class Simulation {
       if (passengers > 0) {
         unit.transport!.passengers = 0;
         this.state.battleRecord.enemyKills += passengers;
+        recordEnemyKillZone(this.state, unit.pos, passengers);
         this.state.score += passengers * this.content.enemy.rifle.killValue;
         if (killer && killer.team !== unit.team) {
           killer.kills += passengers; killer.xp += passengers * CONFIG.xp.infantryKillXp;
@@ -6838,6 +6885,28 @@ export class Simulation {
     };
   }
 
+  private payPoints(cost: number): void {
+    this.state.points -= cost;
+    recordDebriefPoints(this.state, -cost);
+  }
+
+  private earnPoints(amount: number): void {
+    this.state.points += amount;
+    recordDebriefPoints(this.state, amount);
+  }
+
+  private refundPoints(amount: number): void {
+    this.state.points += amount;
+    recordDebriefRefund(this.state, amount);
+  }
+
+  private applySuppressionTo(target: Unit, amount: number, source?: Unit | null, sourceTeam?: Team): void {
+    const before = target.suppression;
+    applySuppression(target, amount, CONFIG);
+    const applied = target.suppression - before;
+    if (applied > 0) recordDebriefSuppression(this.state, source?.id ?? null, sourceTeam ?? source?.team, target.team, applied);
+  }
+
   private initialAccuracySkill(team: Team, role: Unit['role'], id: number): number {
     const baseline = team === 'friendly'
       ? this.content.friendly[role as FriendlyRole].initialAccuracySkill
@@ -6934,7 +7003,7 @@ export class Simulation {
     recordNightGunfire(this.state, unit, this.terrainKinds, weapon);
     for (const target of this.state.units) if (target.team !== unit.team && !target.dead && target.health > 0 && !isVehicle(this.content, target)
       && dist(target.pos, point) <= 55 && targetIsValid(this.content, this.state.terrain, this.state.sandbags, unit, target, weapon, CONFIG, this.state.trenches, this.state.smokes, (candidate) => this.visibilityMultiplierFor(unit, candidate))) {
-      applySuppression(target, weapon.suppressionAmount * .75, CONFIG);
+      this.applySuppressionTo(target, weapon.suppressionAmount * .75, unit, unit.team);
     }
     this.emit({ type: 'shot', shooterId: unit.id, shooterTeam: unit.team, from: { ...unit.pos }, to: { ...point }, hit: false, weapon: weapon.name, targetId: null });
   }

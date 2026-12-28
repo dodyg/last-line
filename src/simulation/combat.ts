@@ -451,11 +451,14 @@ export function suppressNear(
   radius: number,
   amount: number,
   config: GameConfig,
+  onApplied?: (unit: Unit, before: number, after: number) => void,
 ): void {
   for (const unit of units) {
     if (unit.team !== victimTeam || unit.health <= 0) continue;
     if (dist(unit.pos, pos) <= radius) {
+      const before = unit.suppression;
       applySuppression(unit, amount, config);
+      onApplied?.(unit, before, unit.suppression);
     }
   }
 }

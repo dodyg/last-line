@@ -12,7 +12,7 @@ import { renderCampaignBriefing } from './campaign-briefing';
 import type { CampaignRouteOption } from './campaign-route';
 import { RecruitmentScreen } from './recruitment';
 import { personnelReport } from './personnel';
-import type { Personnel, SimState } from '../simulation/types';
+import type { Personnel, SectorDebrief, SimState } from '../simulation/types';
 
 /**
  * Overlay menus: title, pause, results, help, settings, and the one-slot
@@ -56,6 +56,7 @@ export interface RunSummary {
   integrity: number;
   bestScore: number;
   newBest: boolean;
+  debrief?: { current: SectorDebrief; history: SectorDebrief[] };
 }
 
 interface Overlays {
@@ -302,6 +303,7 @@ export class Menus {
       table.append(tr);
     }
     this.resSummary.replaceChildren(table);
+    if (summary.debrief) this.resSummary.append(this.debriefBlock(summary.debrief));
     if (summary.campaignCountry) {
       const epilogue = document.createElement('p');
       epilogue.className = 'campaign-epilogue';
@@ -325,7 +327,7 @@ export class Menus {
       caption.textContent = 'Individual service record';
       const head = document.createElement('thead');
       const labels = document.createElement('tr');
-      for (const label of ['Soldier', 'Role', 'HP', 'Contribution']) {
+      for (const label of ['Soldier', 'Role', 'HP', 'Marksmanship', 'Contribution']) {
         const cell = document.createElement('th');
         cell.scope = 'col';
         cell.textContent = label;
@@ -352,10 +354,15 @@ export class Menus {
           const thrown = soldier.service.grenadesThrown;
           contribution.push(`${thrown} grenade${thrown === 1 ? '' : 's'} thrown`);
         }
+        const soldierStats = summary.debrief?.current.soldiers[soldier.id];
+        const marksmanship = soldierStats && soldierStats.shots > 0
+          ? `${soldierStats.shots} shots · ${soldierStats.hits} hits · ${Math.round(soldierStats.damageDealt)} dmg`
+          : 'No shots fired';
         for (const value of [
           `${rank.badge} ${rank.short} ${soldierName(summary.seed, soldier.id)}`,
           content.friendly[role].label,
           `${Math.ceil(soldier.health)}/${content.friendly[role].health}`,
+          marksmanship,
           contribution.join(' · '),
         ]) {
           const cell = document.createElement('td');
@@ -376,6 +383,104 @@ export class Menus {
       this.resSummary.append(note);
     }
     this.btnEndless.hidden = !showEndless;
+  }
+
+  /** Detailed engagement, Axis adaptation and earlier-sector record for the results screen. */
+  private debriefBlock(debrief: { current: SectorDebrief; history: SectorDebrief[] }): HTMLElement {
+    const wrapper = document.createElement('section');
+    wrapper.className = 'debrief-block';
+    const current = debrief.current;
+    const heading = document.createElement('h3');
+    heading.textContent = 'After-action debrief';
+    wrapper.append(heading);
+    const accuracy = current.shotsFired > 0 ? ` (${Math.round(current.shotsHit / current.shotsFired * 100)}%)` : '';
+    const rows: Array<[string, string]> = [
+      ['Shots fired', String(current.shotsFired)],
+      ['Hits', `${current.shotsHit}${accuracy}`],
+      ['Damage dealt', String(Math.round(current.damageDealt))],
+      ['Suppression applied', String(Math.round(current.suppressionApplied))],
+      ['Friendly-fire incidents / damage', `${current.friendlyFireIncidents} / ${Math.round(current.friendlyFireDamage)}`],
+      ['Orders issued', String(current.ordersIssued)],
+      ['Points earned / spent', `${current.pointsEarned} / ${current.pointsSpent}`],
+      ['Field works built / lost', `${current.fieldWorksBuilt} / ${current.fieldWorksLost}`],
+      ['Mines detonated', String(current.minesDetonated)],
+      ['Buildings destroyed', String(current.buildingsDestroyed)],
+      ['Enemy smoke assaults', String(current.enemySmokeAssaults)],
+    ];
+    const table = document.createElement('table');
+    table.className = 'debrief-table';
+    const caption = document.createElement('caption');
+    caption.textContent = 'Engagement record';
+    table.append(caption);
+    for (const [label, value] of rows) {
+      const tr = document.createElement('tr');
+      const left = document.createElement('td');
+      left.textContent = label;
+      const right = document.createElement('td');
+      right.textContent = value;
+      tr.append(left, right);
+      table.append(tr);
+    }
+    wrapper.append(table);
+
+    const adaptHeading = document.createElement('h3');
+    adaptHeading.textContent = `Axis adaptation · ${current.adaptations.length} wave${current.adaptations.length === 1 ? '' : 's'}`;
+    wrapper.append(adaptHeading);
+    if (current.adaptations.length === 0) {
+      const note = document.createElement('p');
+      note.className = 'subtle';
+      note.textContent = 'No Axis scouting adjustment was recorded in this sector.';
+      wrapper.append(note);
+    } else {
+      const list = document.createElement('ul');
+      list.className = 'adaptation-report';
+      for (const adaptation of current.adaptations) {
+        const item = document.createElement('li');
+        item.textContent = `Wave ${adaptation.wave} · ${adaptation.reason}`;
+        list.append(item);
+      }
+      wrapper.append(list);
+    }
+
+    if (debrief.history.length > 0) {
+      const historyHeading = document.createElement('h3');
+      historyHeading.textContent = `Sector history · ${debrief.history.length} earlier`;
+      wrapper.append(historyHeading);
+      const history = document.createElement('table');
+      history.className = 'sector-history';
+      const historyCaption = document.createElement('caption');
+      historyCaption.textContent = 'Earlier sectors in this run';
+      const head = document.createElement('thead');
+      const labels = document.createElement('tr');
+      for (const label of ['Sector', 'Outcome', 'Waves', 'Kills', 'Losses', 'Score']) {
+        const cell = document.createElement('th');
+        cell.scope = 'col';
+        cell.textContent = label;
+        labels.append(cell);
+      }
+      head.append(labels);
+      const body = document.createElement('tbody');
+      for (const sector of [...debrief.history].reverse()) {
+        const row = document.createElement('tr');
+        const season = sector.season === undefined ? '' : ` · ${sector.season[0]!.toUpperCase()}${sector.season.slice(1)}`;
+        for (const value of [
+          `Map ${sector.mapNumber}${season}`,
+          sector.secured ? 'Secured' : 'Abandoned',
+          String(sector.waves),
+          String(sector.enemyKills),
+          String(sector.casualties),
+          String(sector.score),
+        ]) {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          row.append(cell);
+        }
+        body.append(row);
+      }
+      history.append(historyCaption, head, body);
+      wrapper.append(history);
+    }
+    return wrapper;
   }
 
   showSectorSupply(squad: readonly Unit[], runSeed: number, recovering: readonly Unit[] = []): void {

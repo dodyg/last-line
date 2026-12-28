@@ -389,6 +389,85 @@ export interface BattleRecord {
   breakthroughs: number;
 }
 
+export type EnemyFlank = 'left' | 'right';
+export type EnemyCounter = 'engineers' | 'smoke' | 'artillery';
+
+/** One adaptation the Axis applied to a wave, kept for the forecast and debrief. */
+export interface EnemyAdaptationNote {
+  /** 1-based wave number within the sector. */
+  wave: number;
+  axis?: EnemyFlank;
+  counter?: EnemyCounter;
+  reason: string;
+}
+
+export interface EnemyDefenseObservation {
+  sandbags: number;
+  trenches: number;
+  bunkers: number;
+  barbedWire: number;
+  mines: number;
+  bridges: number;
+}
+
+/** Per-sector Axis scouting memory; reset when the squad marches to a new map. */
+export interface EnemyAdaptationState {
+  killZones: { left: number; center: number; right: number };
+  defenses: EnemyDefenseObservation;
+  used: { engineers: boolean; smoke: boolean; artillery: boolean };
+  history: EnemyAdaptationNote[];
+  /** 0-based wave index whose observer was attached early for an artillery adaptation. */
+  artilleryWave?: number;
+}
+
+export interface SoldierDebriefStats {
+  shots: number;
+  hits: number;
+  damageDealt: number;
+  suppression: number;
+}
+
+/** Complete record of one sector for the after-action debrief. */
+export interface SectorDebrief {
+  mapNumber: number;
+  seed: number;
+  season?: Season;
+  campaignCountry?: CampaignCountry;
+  secured: boolean;
+  waves: number;
+  enemyKills: number;
+  casualties: number;
+  breakthroughs: number;
+  score: number;
+  integrity: number;
+  shotsFired: number;
+  shotsHit: number;
+  damageDealt: number;
+  suppressionApplied: number;
+  friendlyFireIncidents: number;
+  friendlyFireDamage: number;
+  ordersIssued: number;
+  pointsEarned: number;
+  pointsSpent: number;
+  fieldWorksBuilt: number;
+  fieldWorksLost: number;
+  minesDetonated: number;
+  buildingsDestroyed: number;
+  enemySmokeAssaults: number;
+  adaptations: EnemyAdaptationNote[];
+  soldiers: Record<number, SoldierDebriefStats>;
+}
+
+export interface DebriefState {
+  /** Run totals captured when the current sector began. */
+  startScore: number;
+  startKills: number;
+  startCasualties: number;
+  startBreakthroughs: number;
+  current: SectorDebrief;
+  history: SectorDebrief[];
+}
+
 /**
  * Whose guns a shell came from. Used for feedback only - the blast itself is
  * indifferent - so an incoming enemy barrage can be warned about and marked
@@ -729,6 +808,9 @@ export interface SimSnapshot {
   /** Missing on older saves, which retain the original terrain generator. */
   terrainLayoutVersion?: 1 | 2 | 3 | 4;
   battleRecord: BattleRecord;
+  /** Optional on saves written before scouting memory and the debrief existed. */
+  enemyAdaptation?: EnemyAdaptationState;
+  debrief?: DebriefState;
   personnel?: Personnel;
   schemaVersion: number;
   seed: number;
@@ -877,6 +959,8 @@ export interface SimState {
   buildings: Building[];
   /** Present at runtime; stripped from snapshots and regenerated from seed on restore. */
   terrain: Terrain;
+  enemyAdaptation?: EnemyAdaptationState;
+  debrief?: DebriefState;
   points: number;
   integrity: number;
   score: number;

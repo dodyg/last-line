@@ -1466,6 +1466,140 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     }
   }
 
+  type Note = NonNullable<SimSnapshot['enemyAdaptation']>['history'][number];
+  const readNote = (value: unknown): Note | string => {
+    if (typeof value !== 'object' || value === null) return 'Corrupt enemy adaptation note.';
+    const note = value as Record<string, unknown>;
+    if (!boundedNumber(note.wave, 1, 1e6) || !Number.isInteger(note.wave)) return 'Corrupt enemy adaptation wave.';
+    if (note.axis !== undefined && note.axis !== 'left' && note.axis !== 'right') return 'Corrupt enemy adaptation axis.';
+    if (note.counter !== undefined && note.counter !== 'engineers' && note.counter !== 'smoke' && note.counter !== 'artillery')
+      return 'Corrupt enemy adaptation counter.';
+    if (typeof note.reason !== 'string' || note.reason.length > 400) return 'Corrupt enemy adaptation reason.';
+    return {
+      wave: note.wave as number,
+      ...(note.axis === undefined ? {} : { axis: note.axis as 'left' | 'right' }),
+      ...(note.counter === undefined ? {} : { counter: note.counter as 'engineers' | 'smoke' | 'artillery' }),
+      reason: note.reason,
+    };
+  };
+  let enemyAdaptation: SimSnapshot['enemyAdaptation'];
+  if (obj.enemyAdaptation !== undefined) {
+    const raw = obj.enemyAdaptation;
+    if (typeof raw !== 'object' || raw === null) return fail('Corrupt enemy scouting record.');
+    const a = raw as Record<string, unknown>;
+    const zones = a.killZones as Record<string, unknown> | undefined;
+    const defenses = a.defenses as Record<string, unknown> | undefined;
+    const used = a.used as Record<string, unknown> | undefined;
+    if (!zones || typeof zones !== 'object' || !defenses || typeof defenses !== 'object' || !used || typeof used !== 'object')
+      return fail('Corrupt enemy scouting record.');
+    for (const key of ['left', 'center', 'right'] as const) {
+      if (!boundedNumber(zones[key], 0, 1e6) || !Number.isInteger(zones[key])) return fail('Corrupt enemy kill zone.');
+    }
+    const cleanDefenses = {} as NonNullable<typeof enemyAdaptation>['defenses'];
+    for (const key of ['sandbags', 'trenches', 'bunkers', 'barbedWire', 'mines', 'bridges'] as const) {
+      if (!boundedNumber(defenses[key], 0, 10000) || !Number.isInteger(defenses[key])) return fail('Corrupt enemy scouting defenses.');
+      cleanDefenses[key] = defenses[key] as number;
+    }
+    for (const key of ['engineers', 'smoke', 'artillery'] as const) {
+      if (typeof used[key] !== 'boolean') return fail('Corrupt enemy counter record.');
+    }
+    const history: Note[] = [];
+    if (a.history !== undefined) {
+      if (!Array.isArray(a.history) || a.history.length > 24) return fail('Corrupt enemy adaptation history.');
+      for (const item of a.history) {
+        const note = readNote(item);
+        if (typeof note === 'string') return fail(note);
+        history.push(note);
+      }
+    }
+    const artilleryWave = a.artilleryWave;
+    if (artilleryWave !== undefined && (!boundedNumber(artilleryWave, 0, 1e6) || !Number.isInteger(artilleryWave)))
+      return fail('Corrupt enemy artillery adaptation.');
+    enemyAdaptation = {
+      killZones: { left: zones.left as number, center: zones.center as number, right: zones.right as number },
+      defenses: cleanDefenses,
+      used: { engineers: used.engineers as boolean, smoke: used.smoke as boolean, artillery: used.artillery as boolean },
+      history,
+      ...(artilleryWave === undefined ? {} : { artilleryWave: artilleryWave as number }),
+    };
+  }
+
+  type DebriefSector = NonNullable<SimSnapshot['debrief']>['current'];
+  const debriefCounters = ['waves', 'enemyKills', 'casualties', 'breakthroughs', 'score', 'integrity', 'shotsFired', 'shotsHit',
+    'damageDealt', 'suppressionApplied', 'friendlyFireIncidents', 'friendlyFireDamage', 'ordersIssued', 'pointsEarned',
+    'pointsSpent', 'fieldWorksBuilt', 'fieldWorksLost', 'minesDetonated', 'buildingsDestroyed', 'enemySmokeAssaults'] as const;
+  const readSoldierStats = (value: unknown): Record<number, NonNullable<DebriefSector['soldiers'][number]>> | string => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return 'Corrupt soldier debrief stats.';
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length > 200) return 'Too many soldier debrief stats.';
+    const result: Record<number, NonNullable<DebriefSector['soldiers'][number]>> = {};
+    for (const [key, raw] of entries) {
+      const id = Number(key);
+      if (!Number.isSafeInteger(id) || id <= 0 || typeof raw !== 'object' || raw === null) return 'Corrupt soldier debrief stats.';
+      const v = raw as Record<string, unknown>;
+      for (const field of ['shots', 'hits', 'damageDealt', 'suppression'] as const) {
+        if (!boundedNumber(v[field], 0, 1e9)) return 'Corrupt soldier debrief stats.';
+      }
+      const shots = v.shots as number;
+      const hits = v.hits as number;
+      if (hits > shots) return 'Impossible soldier hit total.';
+      result[id] = { shots, hits, damageDealt: v.damageDealt as number, suppression: v.suppression as number };
+    }
+    return result;
+  };
+  const readSectorDebrief = (value: unknown): DebriefSector | string => {
+    if (typeof value !== 'object' || value === null) return 'Corrupt sector debrief.';
+    const raw = value as Record<string, unknown>;
+    if (!boundedNumber(raw.mapNumber, 1, 1e6) || !Number.isInteger(raw.mapNumber)) return 'Corrupt debrief map number.';
+    if (!boundedNumber(raw.seed, 0, 0xffffffff) || !Number.isInteger(raw.seed)) return 'Corrupt debrief seed.';
+    if (raw.season !== undefined && !isSeason(raw.season)) return 'Corrupt debrief season.';
+    if (raw.campaignCountry !== undefined && !isCampaignCountry(raw.campaignCountry)) return 'Corrupt debrief country.';
+    if (typeof raw.secured !== 'boolean') return 'Corrupt debrief outcome.';
+    for (const key of debriefCounters) {
+      if (!boundedNumber(raw[key], 0, 1e12)) return 'Corrupt sector debrief counter.';
+    }
+    if (!Array.isArray(raw.adaptations) || raw.adaptations.length > 24) return 'Corrupt debrief adaptations.';
+    const adaptations: Note[] = [];
+    for (const item of raw.adaptations) {
+      const note = readNote(item);
+      if (typeof note === 'string') return note;
+      adaptations.push(note);
+    }
+    const soldiers = readSoldierStats(raw.soldiers);
+    if (typeof soldiers === 'string') return soldiers;
+    const result = {
+      mapNumber: raw.mapNumber as number,
+      seed: raw.seed as number,
+      ...(raw.season === undefined ? {} : { season: raw.season as NonNullable<DebriefSector['season']> }),
+      ...(raw.campaignCountry === undefined ? {} : { campaignCountry: raw.campaignCountry as NonNullable<DebriefSector['campaignCountry']> }),
+      secured: raw.secured as boolean,
+      adaptations,
+      soldiers,
+    } as DebriefSector;
+    for (const key of debriefCounters) (result as unknown as Record<string, number>)[key] = raw[key] as number;
+    return result;
+  };
+  let debrief: SimSnapshot['debrief'];
+  if (obj.debrief !== undefined) {
+    const raw = obj.debrief;
+    if (typeof raw !== 'object' || raw === null) return fail('Corrupt after-action debrief.');
+    const d = raw as Record<string, unknown>;
+    for (const key of ['startScore', 'startKills', 'startCasualties', 'startBreakthroughs'] as const) {
+      if (!boundedNumber(d[key], 0, 1e12)) return fail('Corrupt debrief starting record.');
+    }
+    const current = readSectorDebrief(d.current);
+    if (typeof current === 'string') return fail(current);
+    if (!Array.isArray(d.history) || d.history.length > 12) return fail('Corrupt sector history.');
+    const history: DebriefSector[] = [];
+    for (const item of d.history) {
+      const sector = readSectorDebrief(item);
+      if (typeof sector === 'string') return fail(sector);
+      history.push(sector);
+    }
+    debrief = { startScore: d.startScore as number, startKills: d.startKills as number, startCasualties: d.startCasualties as number,
+      startBreakthroughs: d.startBreakthroughs as number, current, history };
+  }
+
   const snap: SimSnapshot = {
     schemaVersion: 38,
     battlefieldSize,
@@ -1486,6 +1620,8 @@ export function validateSnapshot(data: unknown): { snap: SimSnapshot } | { error
     units,
     animals,
     battleRecord,
+    ...(enemyAdaptation === undefined ? {} : { enemyAdaptation }),
+    ...(debrief === undefined ? {} : { debrief }),
     projectiles: projectiles as SimSnapshot['projectiles'],
     smokes,
     enemySmokeAssaults,

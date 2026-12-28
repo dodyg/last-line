@@ -93,6 +93,8 @@ html, body {
 }
 .battle-pace strong { color: var(--accent); white-space: nowrap; }
 #wave-plan { padding-left: .55rem; border-left: 2px solid var(--accent); color: var(--ink); font-weight: 600; }
+.wave-adaptation { color: var(--accent); font-style: italic; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 900px) { .wave-adaptation { white-space: normal; overflow: visible; } }
 .wave-intel { flex: 1; min-width: 0; color: var(--ink-dim); }
 .clean-streak { color: var(--ok); white-space: nowrap; }
 .clean-streak.broken { color: var(--ink-dim); }
@@ -816,6 +818,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 .survivor-report th { color: var(--ink-dim); }
 .survivor-report td:first-child { color: #e1c582; }
+.debrief-block h3 { margin: 0.8rem 0 0.3rem; font-size: 0.9rem; color: var(--accent); }
+.debrief-table td, .sector-history td { padding: 0.18rem 0.45rem; font-size: 0.8rem; }
+.debrief-table caption, .sector-history caption { text-align: left; color: var(--ink-dim); font-size: 0.75rem; padding-bottom: 0.25rem; }
+.results-summary .debrief-table th, .results-summary .sector-history th { text-align: left; color: var(--ink-dim); font-size: 0.72rem; padding: 0.25rem 0.35rem; border-bottom: 1px solid var(--panel-edge); }
+.results-summary .sector-history td { text-align: left; font-size: 0.72rem; border-bottom: 1px solid var(--panel-edge); }
+.adaptation-report { margin: 0.25rem 0 0.5rem; padding-left: 1.1rem; color: var(--ink-dim); font-size: 0.78rem; }
+.adaptation-report li { margin: 0.16rem 0; }
 
 /* Focus visibility for keyboard users */
 #building-controls { margin-block: .65rem; }

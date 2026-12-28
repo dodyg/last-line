@@ -633,6 +633,7 @@ export class GameController {
       integrity: s.integrity,
       bestScore: this.best.bestScore,
       newBest: score > previousBest,
+      debrief: this.sim.debriefReport(victory),
     };
     this.menus.showResults(victory, summary, victory && !wonByCampaign(s));
     this.overlayOpen = true;
