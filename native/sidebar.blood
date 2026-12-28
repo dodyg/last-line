@@ -50,12 +50,12 @@ priv fn draw_action_icon(x: i32, y: i32, key: i32) needs { Desktop } {
     }
 }
 
-priv fn action_card(x: i32, y: i32, key: i32, name: str, cost: str, selected: bool) needs { Desktop } {
+priv fn action_card(x: i32, y: i32, key: i32, name: str, cost: str, selected: bool, unavailable: bool) needs { Desktop } {
     Desktop.panel(x, y, 112, 65, if selected { 0xefbc62 } else { 0x424f41 })
     Desktop.panel(x + 1, y + 1, 110, 63, if selected { 0x39412a } else { 0x272e20 })
     draw_action_icon(x, y, key)
     Desktop.text(x + 6, y + 26, 100, -12, 0xebf0dd, name)
-    Desktop.text(x + 30, y + 5, 80, 13, 0xefbc62, cost)
+    Desktop.line(x + 30, y + 5, 80, 13, if unavailable { 0xff9983 } else { 0xefbc62 }, cost)
     Desktop.hit(x, y, 112, 65, key)
 }
 
@@ -67,7 +67,7 @@ priv fn roster_order(sector: Sector, grouped: bool) -> Vec<u64> {
         order.push(i)
         if grouped {
             let j = order.len() - 1
-            while j > 0 && sector.initial.units[order[j - 1]].role > unit.role {
+            while j > 0 && sector.initial.units[order[j - 1]].specialty > unit.specialty {
                 order[j] = order[j - 1]
                 j -= 1
             }
@@ -75,6 +75,31 @@ priv fn roster_order(sector: Sector, grouped: bool) -> Vec<u64> {
         }
     }
     order
+}
+
+priv fn roster_offset(sector: Sector, grouped: bool, id: u64, offset: u64) -> u64 {
+    let order = roster_order(sector, grouped)
+    let last = std.num.max(6, order.len()) - 6
+    for i in 0..order.len() {
+        if sector.initial.units[order[i]].id != id { continue }
+        if i < offset { return std.num.min(i, last) }
+        if i >= offset + 6 { return i - 5 }
+        break
+    }
+    std.num.min(last, offset)
+}
+
+priv fn unit_summary(u: Soldier) -> str {
+    let role = army_role(u.specialty)
+    let name = if u.specialty == 6 { "Engineer" } else if u.specialty == 17 { "Flamethrower" } else { role.label }
+    let title = "$name · ${u.xp} XP"
+    if role.grenades > 0 { return "$title · Grenades ${u.grenades}/${role.grenades}" }
+    let capacity = ammo_capacity(u.specialty)
+    if capacity > 0 {
+        let ammo = if u.specialty == 4 { "Rockets" } else if u.specialty == 17 { "Fuel" } else { "Rounds" }
+        return "$title · $ammo ${u.special_ammo}/$capacity"
+    }
+    title
 }
 
 priv fn personnel_card(u: Soldier, index: u64, y: i32, selected: bool) needs { Desktop } {
@@ -88,12 +113,12 @@ priv fn personnel_card(u: Soldier, index: u64, y: i32, selected: bool) needs { D
             Desktop.panel(1368 + dx, row, 1, 1, 0xefbc62)
         }
     }
-    Desktop.text(1382, y + 5, 165, -14, 0xf0efdf, personnel_name(u))
-    Desktop.text(1382, y + 22, 138, 11, 0xb7c1ae, personnel_role(u))
+    Desktop.line(1382, y + 5, 165, -14, 0xf0efdf, personnel_name(u))
+    Desktop.line(1382, y + 22, 124, 11, 0xb7c1ae, personnel_role(u))
     let state = if u.order_delay > 0 { "Awaiting" } else if u.dispatch_to != 0 { "Assisting" } else if u.aboard != 0 { "Aboard" } else if u.duty { "On duty" } else if u.pinned { "Pinned" } else if u.running { "Running" } else if !u.route.is_empty() { "Moving" } else { "Ready" }
     let state_color: u32 = if u.pinned { 0xff8975 } else { 0x9bce83 }
     Desktop.panel(1511, y + 26, 4, 4, state_color)
-    Desktop.text(1519, y + 22, 63, 11, state_color, state)
+    Desktop.line(1519, y + 22, 63, 11, state_color, state)
     let max_hp = army_role(u.specialty).health.to_i32()
     let hp = std.num.clamp(u.health.to_i32(), 0, max_hp)
     let morale = std.num.clamp(u.morale, 0.0, 100.0).to_i32()
@@ -113,7 +138,7 @@ priv fn camera_row(y: i32, decrease: i32, increase: i32, title: str) needs { Des
     Desktop.label(1294, y, 32, 30, increase, "+")
 }
 
-priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], view: Orbit) needs { Desktop } {
+priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], scene: Scene, planning: bool) needs { Desktop } {
     frame_panel(1344, 105, 251, 786)
     for i in 0..3 {
         let k = 1500 + i.to_i32()
@@ -125,8 +150,8 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], v
     if ui.tab == 1500 {
         let order = roster_order(sector, ui.grouped)
         Desktop.text(1354, 153, 105, -12, 0xb7c1ae, "SQUAD  ${order.len()}/${roster_limit(sector.grid)}")
-        Desktop.panel(1476, 155, 11, 11, 0xf0efdf)
-        if ui.grouped { Desktop.panel(1478, 157, 7, 7, 0x39412a) }
+        Desktop.panel(1476, 155, 11, 11, if ui.grouped { 0xefbc62 } else { 0xb7c1ae })
+        if !ui.grouped { Desktop.panel(1478, 157, 7, 7, 0x1b241e) }
         Desktop.text(1493, 153, 90, 11, 0xf0efdf, "Group by role")
         Desktop.hit(1466, 150, 119, 22, 1503)
         let offset = std.num.min(ui.offset, std.num.max(6, order.len()) - 6)
@@ -136,6 +161,11 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], v
             personnel_card(u, order[i], y, selected_id(selected, u.id))
             y += 66
         }
+        if order.len() > 6 {
+            if offset > 0 { Desktop.label(1354, 850, 72, 29, 1800, "Up") }
+            Desktop.label(1427, 855, 84, 18, 0, "${offset + 1}–${offset + 6} / ${order.len()}")
+            if offset + 6 < order.len() { Desktop.label(1512, 850, 72, 29, 1801, "Down") }
+        }
         Desktop.text(1354, y + 6, 220, -12, 0xb7c1ae, "SELECTED UNIT     ·     Squad ${selected.len()}")
         Desktop.panel(1354, y + 26, 230, 1, 0x424f41)
         if selected.is_empty() {
@@ -144,18 +174,19 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], v
             for index in 0..sector.initial.units.len() {
                 let u = sector.initial.units[index]
                 if u.health <= 0.0 || !selected_id(selected, u.id) { continue }
-                Desktop.text(1354, y + 37, 226, -15, 0xefbc62, personnel_name(u))
-                Desktop.text(1354, y + 61, 226, 13, 0xf0efdf, "${personnel_role(u)} · ${u.xp} XP · ${u.grenades} grenades")
-                let status = if u.aboard != 0 { "Aboard Jeep · destination D${u.dropoff}" }
+                Desktop.line(1354, y + 37, 226, -15, 0xefbc62, personnel_name(u))
+                Desktop.line(1354, y + 61, 226, 13, 0xf0efdf, unit_summary(u))
+                let status = if u.aboard != 0 && u.dropoff == 0 { "Aboard Jeep · manual drop-off" }
+                    else if u.aboard != 0 { "Aboard Jeep · destination D${u.dropoff}" }
                     else if u.specialty == 11 && u.transport_retry > 0 { "Stop unreachable · retrying" }
                     else if u.specialty == 11 { "Seats ${u.transport_passengers}/4 · Stops ${u.stops.len()}/4" }
                     else if u.specialty == 3 { "Crates ${u.supply_stock} · Forward stock ${u.duty_stock.to_u64()}" }
                     else if u.dropoff > 0 { "Jeep destination D${u.dropoff}" }
                     else { "Stamina ${(u.stamina * 100.0).to_i32()}% · Range ${weapon_range(u).to_i32()}" }
-                Desktop.text(1354, y + 85, 226, 13, 0xb7c1ae, status)
+                Desktop.line(1354, y + 85, 226, 13, 0xb7c1ae, status)
                 Desktop.hit(1354, y + 32, 230, 78, 2300 + index.to_i32())
-                let medic = needs_delivery(u, 2)
-                let supplies = needs_delivery(u, 3)
+                let medic = !planning && needs_delivery(u, 2)
+                let supplies = !planning && needs_delivery(u, 3)
                 let name = ability_name(u.specialty)
                 let separate = rider(u) && ((medic && supplies) || (name != "" && (medic || supplies)))
                 // Keep five action rows above the roster navigation when six cards are visible.
@@ -163,15 +194,17 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], v
                 let step: i32 = if compact { 33 } else { 35 }
                 let top = y + (if compact { 110 } else { 116 })
                 Desktop.label(1354, top, 111, 29, 120, "Focus")
-                Desktop.label(1472, top, 111, 29, 116, "Range")
+                Desktop.label(1472, top, 111, 29, if planning { 0 } else { 116 }, if planning { "Range on" } else if scene.show_range { "Hide range" } else { "Show range" })
                 Desktop.label(1354, top + step, 111, 29, 1520, "Halt")
                 Desktop.label(1472, top + step, 111, 29, 1521, "Select all")
                 let calls = top + 2 * step
-                let w: i32 = if separate && !(medic && supplies) { 229 } else { 111 }
+                let w: i32 = if (separate || !rider(u)) && !(medic && supplies) { 229 } else { 111 }
                 if medic { Desktop.label(1354, calls, w, 29, 1537, if u.medical_request > 0 { "Medic called" } else { "Call medic" }) }
                 if supplies { Desktop.label(if medic { 1472 } else { 1354 }, calls, w, 29, 1538, if u.ammo_request > 0 { "Ammo called" } else { "Call supplies" }) }
                 let actions = if separate { calls + step } else { calls }
-                if u.specialty == 11 {
+                if planning {
+                    Desktop.text(1354, actions, 229, 13, 0xefbc62, "Right-click to stage movement. P commits orders. Esc discards them.")
+                } else if u.specialty == 11 {
                     Desktop.label(1354, actions, 111, 29, 1530, "Load nearby")
                     Desktop.label(1472, actions, 111, 29, 1531, "Unload")
                     Desktop.label(1354, actions + step, 111, 29, 1532, "Add stop")
@@ -185,7 +218,7 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], v
                     }
                     if u.specialty == 6 && first_mine(sector.grid, u.id) != 0 {
                         Desktop.label(1472, actions, 111, 29, 1536, "Cancel mine")
-                    } else if separate && name == "" {
+                    } else if name == "" && (separate || (!medic && !supplies)) {
                         Desktop.label(1354, actions, 229, 29, 1530, "Board Jeep")
                     } else { Desktop.label(1472, actions, 111, 29, 1530, "Board Jeep") }
                     for k in 0..5 {
@@ -198,6 +231,8 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], v
                 break
             }
         }
+    } else if planning {
+        Desktop.text(1354, 172, 229, 14, 0xefbc62, "Finish planning to deploy troops or use support. Press P to commit orders or Esc to discard them.")
     } else {
         let army = ui.tab == 1501
         let count = if army { army_count() } else { support_count() }
@@ -205,42 +240,58 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], v
         for i in 0..count {
             let key = (if army { 2100 } else { 2200 }) + i.to_i32()
             let name = if army { army_role(i).label } else { support_name(i) }
-            let cost = if army { "${army_cost(i, sector)} pt" } else { support_cost_label(i, d) }
+            let price = if army { army_cost(i, sector) } else { support_price(i) }
+            let cost = if army { "$price pt" } else { support_cost_label(i, d) }
             let x = 1354 + (i % 2).to_i32() * 118
             let y = 181 + (i / 2).to_i32() * 70
-            action_card(x, y, key, name, cost, ui.placing == key)
+            action_card(x, y, key, name, cost, ui.placing == key, price > d.points || (!army && support_wait(i, d.support) > 0))
         }
-        Desktop.text(1354, 181 + ((count + 1) / 2).to_i32() * 70 + 8, 230, 13, 0xb7c1ae, "Choose an action, then click a position on the field. Esc cancels.")
+        Desktop.text(1354, 181 + ((count + 1) / 2).to_i32() * 70 + 8, 230, 13, 0xb7c1ae, if army { "Choose a unit, then click below the gold line. Esc cancels." } else { "Engineers build and lay mines. Radio engineers call strikes, flares and instant rations. Esc cancels." })
     }
-    if ui.tab == 1500 && sector.initial.units.len() > 6 {
-        Desktop.label(1354, 850, 110, 29, 1800, "Up")
-        Desktop.label(1473, 850, 110, 29, 1801, "Down")
-    }
-    if ui.scouting {
-        accent_button(558, 853, 210, 34, 1450, "Return to briefing")
-    } else if ui.tools == 1510 {
-        frame_panel(1090, 57, 260, 153)
+    if ui.tools == 0 { return }
+    let vehicle = for unit in sector.initial.units {
+        if is_vehicle_role(unit.role) && selected_id(selected, unit.id) { break true }
+    } else { false }
+    toolbar(ui, scene.orbit, planning, !selected.is_empty(), vehicle, scene.show_range)
+}
+
+priv fn scout_controls(ui: ConsoleState, view: Orbit, sector: Sector, d: Defense) needs { Desktop } {
+    frame_panel(5, 5, 1590, 94)
+    Desktop.line(24, 18, 1160, -20, 0xefbc62, "Scout · ${campaign_country_name(d.campaign.country)} · ${campaign_sector_label_for(d.campaign.country, sector.initial.seed)}")
+    Desktop.line(24, 56, 1160, 15, 0xf0efdf, "Battle paused · Pan with arrows or Ctrl-drag · Zoom with the wheel · Esc returns to the briefing")
+    accent_button(1354, 29, 215, 40, 1450, "Return to briefing")
+    Desktop.label(1160, 852, 72, 30, 109, "Fit map")
+    Desktop.label(1238, 852, 94, 30, 1512, "Camera")
+    toolbar(ui, view, false, false, false, false)
+}
+
+priv fn toolbar(ui: ConsoleState, view: Orbit, planning: bool, selected: bool, vehicle: bool, range_on: bool) needs { Desktop } {
+    if ui.tools == 1510 {
+        frame_panel(1090, 57, 254, 153)
+        Desktop.hit(1090, 57, 254, 153, 1599)
         Desktop.label(1100, 66, 240, 29, 1521, "Select all")
-        Desktop.label(1100, 101, 240, 29, 1520, "Halt selected")
-        Desktop.label(1100, 136, 116, 29, 1001, "Save   F5")
+        Desktop.label(1100, 101, 240, 29, if selected { 1520 } else { 0 }, "Halt selected")
+        Desktop.label(1100, 136, 116, 29, if planning { 0 } else { 1001 }, "Save   F5")
         Desktop.label(1224, 136, 116, 29, 1002, "Load   F9")
         Desktop.label(1100, 171, 240, 29, 110, "Restart")
     } else if ui.tools == 1511 {
         frame_panel(18, 631, 165, 208)
+        Desktop.hit(18, 631, 165, 208, 1599)
         Desktop.label(26, 640, 149, 32, 1579, if ui.command_link { "Command link · On" } else { "Command link · Off" })
-        Desktop.label(26, 679, 149, 32, 108, "L   Headlights")
-        Desktop.label(26, 718, 149, 32, 116, "Show range")
-        Desktop.label(26, 757, 149, 32, 112, "Plan orders")
-        Desktop.label(26, 796, 149, 32, 1520, "Halt selected")
+        Desktop.label(26, 679, 149, 32, if vehicle && !planning { 108 } else { 0 }, "L   Headlights")
+        Desktop.label(26, 718, 149, 32, if planning { 0 } else { 116 }, if planning { "Range on" } else if range_on { "Hide range" } else { "Show range" })
+        Desktop.label(26, 757, 149, 32, 112, if planning { "Commit orders" } else { "Plan orders" })
+        Desktop.label(26, 796, 149, 32, if selected { 1520 } else { 0 }, "Halt selected")
     } else if ui.tools == 1512 {
         let top: i32 = if view.lift == 0.0 { 712 } else { 636 }
         frame_panel(1156, top, 180, 839 - top)
+        Desktop.hit(1156, top, 180, 839 - top, 1599)
         if view.lift != 0.0 {
             camera_row(646, 1550, 1551, "Tilt ${view.tilt}°")
             camera_row(684, 1552, 1553, "Rotate ${view.heading}°")
         }
         camera_row(722, 45, 43, "Zoom")
-        Desktop.label(1166, 760, 160, 30, 120, "Focus selection")
+        Desktop.label(1166, 760, 160, 30, if selected { 120 } else { 109 }, if selected { "Focus selection" } else { "Fit map" })
         Desktop.label(1166, 798, 160, 30, 48, "Reset camera")
     }
 }
@@ -259,8 +310,8 @@ priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldi
     let gear = skills + (if u.xp >= 3 && u.perk == "" { 108 } else { 40 })
     let bottom = if !active { actions } else if choices.is_empty() { gear } else { gear + 47 }
     frame_panel(1056, 177, 282, bottom - 177 + 86)
-    Desktop.hit(1056, 177, 282, bottom - 177 + 86, 1560)
-    Desktop.text(1068, 189, 220, -15, 0xefbc62, personnel_name(u))
+    Desktop.hit(1056, 177, 282, bottom - 177 + 86, 1599)
+    Desktop.line(1068, 189, 220, -15, 0xefbc62, personnel_name(u))
     Desktop.label(1296, 185, 30, 26, 1560, "×")
     Desktop.text(1068, 212, 256, 12, 0xb7c1ae, role.label)
     let end: u64 = if supply { 4 } else { 3 }
@@ -277,7 +328,7 @@ priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldi
             Desktop.text(1100, y + 7, 220, -13, 0xb7c1ae, title)
         } else { Desktop.label(1068, y, 258, 32, key, title) }
         draw_action_icon(1068, y + 2, 2100 + job.to_i32())
-        Desktop.text(1068, y + 37, 258, 12, 0xb7c1ae, if reason == "" { "$amount · Request delivery" } else { "$amount · $reason" })
+        Desktop.line(1068, y + 37, 258, 12, 0xb7c1ae, if reason == "" { "$amount · Request delivery" } else { "$amount · $reason" })
     }
     let allow = active && can_withdraw(team, u.id, crossed)
     if active {
@@ -313,7 +364,7 @@ priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldi
             if ui.armory {
                 let top = gear - 30 * choices.len().to_i32()
                 frame_panel(825, top - 51, 224, gear - top + 91)
-                Desktop.hit(825, top - 51, 224, gear - top + 91, 1578)
+                Desktop.hit(825, top - 51, 224, gear - top + 91, 1599)
                 Desktop.text(835, top - 42, 204, -13, 0xefbc62, "WEAPON DELIVERY")
                 Desktop.text(835, top - 23, 204, 12, 0xb7c1ae, "Costs one supply crate")
                 for k in 0..choices.len() {

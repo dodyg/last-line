@@ -7,7 +7,7 @@ priv fn frame_panel(x: i32, y: i32, w: i32, h: i32) needs { Desktop } {
 
 priv fn accent_button(x: i32, y: i32, w: i32, h: i32, key: i32, title: str) needs { Desktop } {
     Desktop.panel(x, y, w, h, 0xefbc62)
-    Desktop.text(x + 12, y + (h - 18) / 2, w - 16, -14, 0x121912, title)
+    Desktop.line(x + 12, y + (h - 18) / 2, w - 16, -14, 0x121912, title)
     Desktop.hit(x, y, w, h, key)
 }
 
@@ -23,7 +23,7 @@ priv fn draw_menu(country: u8, mode: u8, row: i32, dropdown: bool, resume: bool)
     Desktop.panel(468, 24, 664, 2, 0xefbc62)
     Desktop.text(492, 42, 610, -23, 0xefbc62, "Choose your campaign")
     Desktop.text(492, 83, 616, 13, 0xb7c1ae, "Fight through sectors in one country. Each has its own landscapes, local building names and street signs.")
-    Desktop.text(492, 111, 616, 14, 0xf0efdf, "Length")
+    Desktop.text(492, 111, 616, 14, 0xf0efdf, "Game mode")
     Desktop.panel(492, 134, 616, 36, 0x2c3221)
     Desktop.text(503, 142, 570, 15, 0xf0efdf, mode_title(mode))
     Desktop.text(1080, 142, 22, 14, 0xefbc62, "▼")
@@ -44,12 +44,14 @@ priv fn draw_menu(country: u8, mode: u8, row: i32, dropdown: bool, resume: bool)
     }
     Desktop.panel(1118, 210, 3, 490, 0x424f41)
     Desktop.panel(1118, 210 + row * 82, 3, 326, 0xb7c1ae)
-    Desktop.text(492, 716, 612, 13, 0xf0efdf, campaign_story_premise(country))
+    Desktop.line(492, 712, 612, -14, 0xefbc62, "Selected · ${campaign_country_name(country)}")
+    Desktop.text(492, 734, 612, 13, 0xf0efdf, campaign_story_premise(country))
     Desktop.label(492, 808, 98, 36, 27, if resume { "Back" } else { "Quit" })
-    Desktop.label(605, 808, 80, 36, 1800, "Up")
-    Desktop.label(692, 808, 90, 36, 1801, "Down")
-    accent_button(944, 808, 164, 36, 13, "Begin campaign")
+    if row > 0 { Desktop.label(605, 808, 80, 36, 1800, "Up") }
+    if row < 2 { Desktop.label(692, 808, 90, 36, 1801, "Down") }
+    accent_button(944, 808, 164, 36, 13, if mode == 1 { "Begin operation" } else if mode == 2 { "Begin assault" } else { "Begin campaign" })
     if dropdown {
+        Desktop.hit(0, 0, 1600, 900, 1599)
         for j in 0..3 {
             Desktop.label(492, 170 + j.to_i32() * 36, 616, 36, 49 + j.to_i32(), mode_title(j.to_u8()))
         }
@@ -65,6 +67,17 @@ priv fn briefing_detail(y: i32, key: i32, expanded: bool, title: str) needs { De
         else { Desktop.panel(1046 + i, y + 12 + i, 1, 7 - 2 * i, 0xb7c1ae) }
     }
     Desktop.hit(538, y, 524, 32, key)
+}
+
+priv fn chapter_guidance(c: Campaign) -> str {
+    if c.endless { return "Endless defense" }
+    let goal = campaign_goal(c)
+    let count = campaign_chapter_count(c.country)
+    let ch = campaign_chapter_index(c.country, c.maps_cleared, goal)
+    let next = ((ch + 1) * goal + count - 1) / count
+    if next >= goal { return "Final chapter." }
+    let chapter = campaign_chapter_index(c.country, next, goal)
+    "Next · ${campaign_chapter_title(c.country, chapter)} after $next sectors"
 }
 
 priv fn briefing(d: Defense, b: Battle, sector: Sector, detail: i32) needs { Desktop } {
@@ -86,12 +99,14 @@ priv fn briefing(d: Defense, b: Battle, sector: Sector, detail: i32) needs { Des
     y += Desktop.text(x, y, w, -18, 0xf0efdf, campaign_chapter_title(n, ch)) + 6
     y += Desktop.text(x, y, w, 13, 0xf0efdf, campaign_chapter_context(n, ch)) + 8
     y += Desktop.text(x, y, w, 13, 0xefbc62, "Map ${b.map_number} · ${campaign_sector_label_for(n, sector.initial.seed)}") + 6
-    y += Desktop.text(x, y, w, 13, 0xf0efdf, "Headquarters assigns ${sector.initial.units.len()} soldiers to this position. Establish the line before the enemy arrives.") + 12
+    let strength = roster_order(sector, false).len()
+    let situation = if b.active { "Wave in progress" } else if captured(d, sector) { "Sector secured" } else { "Prepare your defenses" }
+    y += Desktop.text(x, y, w, 13, 0xf0efdf, "Squad strength $strength · $situation") + 12
     y += Desktop.text(x, y, w, -15, 0xefbc62, "Your orders") + 6
-    let orders = if operation_mode(c) { operation_orders(d, sector) } else { campaign_chapter_orders(n, ch) }
+    let orders = if c.endless { "Hold the line against successive waves." } else if operation_mode(c) { operation_orders(d, sector) } else { campaign_chapter_orders(n, ch) }
     y += Desktop.text(x, y, w, 13, 0xf0efdf, orders) + 6
-    y += Desktop.text(x, y, w, 13, 0xb7c1ae, "Complete this sector’s orders, then march every survivor through the north exit. Fortifications stay behind.") + 6
-    let next = if ch + 1 < count { "Next: ${campaign_chapter_title(n, ch + 1)}, after ${((ch + 1) * goal + count - 1) / count} secured sectors." } else { "Final chapter." }
+    if !c.endless { y += Desktop.text(x, y, w, 13, 0xb7c1ae, "Complete this sector’s orders, then march every survivor through the north exit. Fortifications stay behind.") + 6 }
+    let next = chapter_guidance(c)
     y += Desktop.text(x, y, w, 13, 0xefbc62, "${c.maps_cleared}/$goal sectors secured. $next") + 10
     briefing_detail(y, 1451, detail == 1451, "Ground and support")
     y += 34

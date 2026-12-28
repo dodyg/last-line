@@ -31,7 +31,9 @@ enum { FIELD_X = 140, FIELD_Y = 126, FIELD_W = 1120, FIELD_H = 720 };
 static bool dragging, selecting;
 static float start_x, start_y;
 static TTF_Font *body_font, *display_font;
-static int modal_start;
+static int modal_start, focus_start;
+// Panel backgrounds consume pointer clicks but aren't keyboard actions.
+enum { PANEL_BACKGROUND = 1599 };
 static bool modal;
 static bool shift_click;
 static bool field_test, italy_test;
@@ -88,15 +90,16 @@ static void read_labels(int first, int end, const SDL_FRect *within) {
 // Walk only controls on the active layer. Custom cards consist of a hit
 // rectangle and the preceding text fragments drawn inside that rectangle.
 static void cycle_focus(bool reverse) {
-    int n = label_count-modal_start;
-    int i = focus < modal_start ? (reverse ? label_count : modal_start-1) : focus;
+    int n = label_count-focus_start;
+    int i = focus < focus_start ? (reverse ? label_count : focus_start-1) : focus;
     for (int j=0; j<n; ++j) {
-        i = modal_start + (i-modal_start+n+(reverse ? -1 : 1))%n;
+        i = focus_start + (i-focus_start+n+(reverse ? -1 : 1))%n;
         Label *l = &labels[i];
-        if (l->key <= 0) continue;
+        if (l->key <= 0 || l->key == PANEL_BACKGROUND) continue;
         focus = i;
         focus_key = l->key;
-        if (l->hit) read_labels(modal_start,i,&l->bounds);
+        if (l->key >= 2300 && l->key < 2328) announce(window,"Soldier options");
+        else if (l->hit) read_labels(focus_start,i,&l->bounds);
         else announce(window,l->text);
         return;
     }
@@ -263,7 +266,7 @@ int ll_frame(void) {
         }
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             if (e.key.key == SDLK_F6) { cycle_focus((e.key.mod & SDL_KMOD_SHIFT) != 0); break; }
-            if (e.key.key == SDLK_F7) { read_labels(modal_start,label_count,NULL); break; }
+            if (e.key.key == SDLK_F7) { read_labels(focus_start,label_count,NULL); break; }
             if (focus >= modal_start && (e.key.key == SDLK_APPLICATION || e.key.key == SDLK_MENU ||
                 (e.key.key == SDLK_F10 && (e.key.mod & SDL_KMOD_SHIFT)))) {
                 action = soldier_menu(focus_key);
@@ -391,7 +394,15 @@ int ll_frame(void) {
                 if (!strstr(hud_text,"Historical campaign")) return -1;
                 action=1453;
             }
-            if (frame == 8) return strstr(hud_text,"Return to briefing") ? 0 : -1;
+            if (frame == 8) {
+                if (!strstr(hud_text,"Return to briefing") || button_at(1380,125) || button_at(65,865)) return -1;
+                action = 112;
+            }
+            if (frame == 9) {
+                if (!strstr(hud_text,"Return to briefing") || strstr(hud_text,"PLANNING")) return -1;
+                action = test_touch(1420,45,0,100000000);
+            }
+            if (frame == 10) return strstr(hud_text,"Field briefing") ? 0 : -1;
         } else {
         if (frame == 1) { action=1; pointer_x=404; pointer_y=588; }
         if (frame == 2) { action=2; pointer_x=410; pointer_y=576; }
@@ -488,13 +499,30 @@ int ll_frame(void) {
         }
         if (frame == 43) action = button_at(1390,200);
         if (frame == 44) action = button_at(1390,200);
-        if (frame == 45) return gpu_drawn && strstr(hud_text,"Call medic") ? 0 : -1;
+        if (frame == 45) {
+            if (!gpu_drawn || !strstr(hud_text,"Call medic") || button_at(1080,255)!=PANEL_BACKGROUND) return -1;
+            cycle_focus(false);
+            if (focus_key != 1560) return -1;
+            action = 27;
+        }
+        if (frame == 46) action=button_at(1300,30);
+        if (frame == 47) {
+            if (button_at(1095,150)!=PANEL_BACKGROUND || button_at(1150,150)!=1001) return -1;
+            action=27;
+        }
+        if (frame == 48) action=112;
+        if (frame == 49) action=button_at(1450,125);
+        if (frame == 50) {
+            if (!strstr(hud_text,"Finish planning") || button_at(1370,190)) return -1;
+            action=27;
+        }
+        if (frame == 51) return gpu_drawn && button_at(1370,190)==2100 ? 0 : -1;
         }
     }
     if (field_test && (action==1 || action==2 || action==114)) {
         pointer_x+=FIELD_X; pointer_y+=FIELD_Y;
     }
-    modal_start=0;
+    modal_start=focus_start=0;
     modal=false;
     if (smoke && SDL_GetTicks()-start >= 1100) {
         printf("renderer=%s clicks=%d\n",SDL_GetRendererName(renderer),clicks);
@@ -552,7 +580,7 @@ bool ll_capture_named(const unsigned char *path, size_t len) {
 }
 
 void ll_present(void) {
-    if (focus < modal_start || focus >= label_count || labels[focus].key != focus_key) focus = -1;
+    if (focus < focus_start || focus >= label_count || labels[focus].key != focus_key) focus = -1;
     if (focus >= 0) {
         SDL_FRect box = labels[focus].bounds;
         SDL_SetRenderDrawColor(renderer,255,229,140,255);
@@ -572,6 +600,9 @@ void ll_present(void) {
     if (italy_test && frame == 0 && prep_frames == ITALY_PREP_FRAMES) capture_frame("italy-deployment.png");
     if (italy_test && frame == 1) capture_frame("army.png");
     if (italy_test && frame == 2) capture_frame("support.png");
+    if (italy_test && frame == 7) capture_frame("scout.png");
+    if (field_test && !italy_test && frame == 25) capture_frame("manual.png");
+    if (field_test && !italy_test && frame == 46) capture_frame("commands.png");
     if (italy_test && frame == 6) capture_frame("italy-sources.png");
     if (field_test && frame == 38 && !capture_frame("soldier-options.png")) gpu_drawn = false;
     if (field_test && frame == 36 && !capture_frame("orbit.png")) gpu_drawn = false;
@@ -715,7 +746,7 @@ void ll_label(int x, int y, int w, int h, int key, const unsigned char *bytes, s
 
 void ll_shade(void) {
     modal=true;
-    modal_start=label_count;
+    modal_start=focus_start=label_count;
     selecting=false;
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer,0,0,0,182);
@@ -725,6 +756,7 @@ void ll_shade(void) {
 
 void ll_hit(int x,int y,int w,int h,int key) {
     if (label_count >= SDL_arraysize(labels)) return;
+    if (key == PANEL_BACKGROUND) focus_start=label_count;
     Label *item=&labels[label_count++];
     item->bounds=(SDL_FRect){(float)x,(float)y,(float)w,(float)h};
     item->key=key;
@@ -737,33 +769,48 @@ void ll_hit(int x,int y,int w,int h,int key) {
 }
 
 // Negative sizes select the display face. Wrap at the measured logical width.
-int ll_text(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,size_t len) {
+static int render_text(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,size_t len,bool single) {
+    int wrap = single ? 0 : w;
     if (!len || len >= sizeof labels[0].text || label_count>=SDL_arraysize(labels)) return 0;
     Label *item=&labels[label_count++];
     item->key=0;
     item->hit=false;
     TTF_Font *font=size<0 ? (display_font ? display_font : hud_font) : body_font;
     int px=size<0 ? -size : size;
-    if (!item->texture || item->wrap!=w || item->font_size!=size ||
+    if (!item->texture || item->wrap!=wrap || item->font_size!=size ||
         strlen(item->text)!=len || memcmp(item->text,bytes,len)) {
         if (!TTF_SetFontSize(font,(float)px*2)) return 0;
         SDL_Surface *surface=TTF_RenderText_Blended_Wrapped(font,(const char *)bytes,len,
-            (SDL_Color){255,255,255,255},w*2);
+            (SDL_Color){255,255,255,255},wrap*2);
         if (!surface) return 0;
         SDL_DestroyTexture(item->texture);
         item->texture=SDL_CreateTextureFromSurface(renderer,surface);
         SDL_DestroySurface(surface);
         if (!item->texture) return 0;
-        item->wrap=w; item->font_size=size;
+        item->wrap=wrap; item->font_size=size;
         memcpy(item->text,bytes,len); item->text[len]=0;
     }
     if (field_test) SDL_strlcat(hud_text,item->text,sizeof hud_text);
     SDL_Texture *t=item->texture;
     SDL_SetTextureColorMod(t,rgb>>16,(rgb>>8)&255,rgb&255);
     SDL_FRect r={(float)x,(float)y,t->w*.5f,t->h*.5f};
+    if (single && r.w > w) {
+        float height = r.h * w / r.w;
+        r.y += (r.h - height) * .5f;
+        r.w = (float)w;
+        r.h = height;
+    }
     item->bounds=r;
     SDL_RenderTexture(renderer,t,NULL,&r);
     return (t->h+1)/2;
+}
+
+int ll_text(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,size_t len) {
+    return render_text(x,y,w,size,rgb,bytes,len,false);
+}
+
+void ll_line(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,size_t len) {
+    render_text(x,y,w,size,rgb,bytes,len,true);
 }
 
 size_t ll_load_sector(int number, unsigned char *dest, size_t capacity) {

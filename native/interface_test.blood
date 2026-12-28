@@ -1,0 +1,43 @@
+namespace lastline
+
+test "grouping sorts living soldiers by specialty and keeps matching roles in roster order" {
+    let sector = army_fixture()
+    let jobs: Vec<u64> = [7, 2, 0, 6, 2, 3, 1, 9, 0]
+    for i in 0..jobs.len() {
+        sector.initial.units.push(Soldier { id: i + 1, specialty: jobs[i], pos: Point { x: 90.0, y: 120.0 }, health: 80.0 })
+    }
+    sector.initial.units[2].health = 0.0
+    let order = roster_order(sector, true)
+    assert order.len() == 8 && order[0] == 8 && order[1] == 6
+    assert order[2] == 1 && order[3] == 4 && order[7] == 7
+    assert roster_offset(sector, true, 9, 2) == 0
+    assert roster_offset(sector, true, 8, 0) == 2
+    assert roster_offset(sector, false, 9, 0) == 2
+}
+
+test "selected soldier reports ammunition for the equipped role" {
+    let u = Soldier { id: 1, pos: Point { x: 90.0, y: 120.0 }, health: 80.0, grenades: 2 }
+    assert unit_summary(u) == "Rifleman · 0 XP · Grenades 2/4"
+    u.specialty = 2
+    assert unit_summary(u) == "Medic · 0 XP"
+    u.specialty = 4
+    u.special_ammo = 3
+    assert unit_summary(u) == "Anti-Tank · 0 XP · Rockets 3/4"
+    u.specialty = 17
+    assert unit_summary(u) == "Flamethrower · 0 XP · Fuel 3/12"
+}
+
+test "briefings never promise chapters outside the run" {
+    for i in 0..campaign_country_count() {
+        let c = Campaign { country: i.to_u8(), run_mode: 1, maps_cleared: 2 }
+        assert chapter_guidance(c) == "Final chapter."
+        c.run_mode = 2
+        assert chapter_guidance(c) == "Final chapter."
+        c.run_mode = 0
+        assert chapter_guidance(c) != "Final chapter."
+        c.maps_cleared = 99
+        assert chapter_guidance(c) == "Final chapter."
+        c.endless = true
+        assert chapter_guidance(c) == "Endless defense"
+    }
+}

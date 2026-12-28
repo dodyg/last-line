@@ -46,7 +46,7 @@ priv fn delivery_reason(team: Vec<Soldier>, index: u64, job: u64) -> str {
         }
         return "Waiting in queue · #$position"
     }
-    if !available { return if job == 2 { "Need another medic" } else { "Need a free supply officer" } }
+    if !available { return if job == 2 { "No medic available" } else { "No supply officer available" } }
     if job == 3 && !stocked { return "No supply crates left" }
     ""
 }

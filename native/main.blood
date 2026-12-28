@@ -7,6 +7,7 @@ priv extern service Desktop {
     fn campaign_seed() -> u32 = "ll_campaign_seed"
     fn shade() = "ll_shade"
     fn text(x: i32, y: i32, w: i32, size: i32, color: u32, label: [u8]) -> i32 = "ll_text"
+    fn line(x: i32, y: i32, w: i32, size: i32, color: u32, label: [u8]) = "ll_line"
     fn hit(x: i32, y: i32, w: i32, h: i32, key: i32) = "ll_hit"
     fn box_x() -> f64 = "ll_box_x"
     fn box_y() -> f64 = "ll_box_y"
