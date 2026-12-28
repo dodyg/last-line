@@ -3,6 +3,7 @@ namespace lastline
 priv extern service Desktop {
     fn sound_mix(tick: u64, seed: u32, wave: u64, active: bool, effects: f64, ambient: f64, music: f64, rain: f64, pressure: f64, blasts: u64, pan: f64) -> u64 = "ll_sound_mix"
     fn sound_play(kind: i32, pan: f64) = "ll_sound_play"
+    fn voice_preview(volume: f64) -> bool = "ll_voice_preview"
     fn radio(tick: u64, seed: u32, active: bool, integrity: u64, outcome: i32, selected: u64, pan: f64, support: bool, voice: f64, effects: f64) = "ll_radio"
     fn campaign_seed() -> u32 = "ll_campaign_seed"
     fn shade() = "ll_shade"
@@ -19,6 +20,7 @@ priv extern service Desktop {
     fn gpu_ready() -> bool = "ll_gpu_ready"
     fn mesh(data: [f32]) -> bool = "ll_mesh"
     fn scene(parts: [f32], sky: [f32], opaque: u64) -> bool = "ll_scene"
+    fn quality(scale: f32, shadows: bool) -> bool = "ll_quality"
     fn view(x: f32, y: f32, zoom: f32) = "ll_view"
     fn pan_x() -> f64 = "ll_pan_x"
     fn pan_y() -> f64 = "ll_pan_y"

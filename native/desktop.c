@@ -11,6 +11,7 @@ void sound_close(void);
 bool sound_check(void);
 bool scene_open(SDL_Renderer *);
 bool scene_draw(SDL_Renderer *, float, float, float, const float *, size_t, const float *, size_t);
+bool scene_quality(float, bool);
 void scene_close(void);
 static bool gpu_ready;
 static bool gpu_drawn;
@@ -453,70 +454,160 @@ int ll_frame(void) {
             action = button_at(1480,30);
         }
         if (frame == 23) {
-            if (!strstr(hud_text,"Display and camera")) return -1;
-            action = button_at(760,295);
+            if (!strstr(hud_text,"Settings") || !strstr(hud_text,"Master volume") ||
+                !strstr(hud_text,"Effects volume") || !strstr(hud_text,"Preview American voice")) return -1;
+            action = button_at(916,206);
         }
         if (frame == 24) {
-            if (!strstr(hud_text,"obstructions    Off")) return -1;
+            if (!strstr(hud_text,"Reduced motion") || !strstr(hud_text,"Fade obstructions    On")) return -1;
+            action = button_at(700,406);
+        }
+        if (frame == 25) {
+            if (!strstr(hud_text,"Fade obstructions    Off")) return -1;
             action = 27;
         }
-        if (frame == 25) action = button_at(1405,30);
-        if (frame == 26) {
+        if (frame == 26) action = button_at(1405,30);
+        if (frame == 27) {
             if (!strstr(hud_text,"Field manual")) return -1;
             action = 27;
         }
-        if (frame == 27) action = 110;
-        if (frame == 28) {
+        if (frame == 28) action = 110;
+        if (frame == 29) {
             if (!strstr(hud_text,"Start a new run?")) return -1;
             action = 27;
         }
-        if (frame == 29) action = button_at(1280,865);
-        if (frame >= 30 && frame <= 35) action = button_at(1310,660);
-        if (frame == 36) action = button_at(1310,698);
-        if (frame == 37) {
+        if (frame == 30) action = button_at(1280,865);
+        if (frame >= 31 && frame <= 36) action = button_at(1310,660);
+        if (frame == 37) action = button_at(1310,698);
+        if (frame == 38) {
             if (!gpu_drawn || !strstr(hud_text,"Tilt 46") || !strstr(hud_text,"Rotate 15")) return -1;
             action = button_at(1220,810);
         }
-        if (frame == 38) {
+        if (frame == 39) {
             if (!gpu_drawn || !strstr(hud_text,"Tilt 16") || !strstr(hud_text,"Rotate 0")) return -1;
             action = soldier_menu(button_at(1390,200));
         }
-        if (frame == 39) {
+        if (frame == 40) {
             if (!strstr(hud_text,"Call medic") || !strstr(hud_text,"Grenade supplies")) return -1;
             action = 27;
         }
-        if (frame == 40) {
+        if (frame == 41) {
             if (strstr(hud_text,"Withdraw soldier")) return -1;
             action = test_touch(1390,200,0,500000000);
         }
-        if (frame == 41) {
+        if (frame == 42) {
             if (!gpu_drawn || !strstr(hud_text,"Withdraw soldier")) return -1;
             action = button_at(1140,615);
         }
-        if (frame == 42) {
+        if (frame == 43) {
             if (!strstr(hud_text,"WEAPON DELIVERY")) return -1;
             action = 27;
         }
-        if (frame == 43) action = button_at(1390,200);
         if (frame == 44) action = button_at(1390,200);
-        if (frame == 45) {
+        if (frame == 45) action = button_at(1390,200);
+        if (frame == 46) {
             if (!gpu_drawn || !strstr(hud_text,"Call medic") || button_at(1080,255)!=PANEL_BACKGROUND) return -1;
             cycle_focus(false);
             if (focus_key != 1560) return -1;
             action = 27;
         }
-        if (frame == 46) action=button_at(1300,30);
-        if (frame == 47) {
+        if (frame == 47) action=button_at(1300,30);
+        if (frame == 48) {
             if (button_at(1095,150)!=PANEL_BACKGROUND || button_at(1150,150)!=1001) return -1;
             action=27;
         }
-        if (frame == 48) action=112;
-        if (frame == 49) action=button_at(1450,125);
-        if (frame == 50) {
+        if (frame == 49) action=112;
+        if (frame == 50) action=button_at(1450,125);
+        if (frame == 51) {
             if (!strstr(hud_text,"Finish planning") || button_at(1370,190)) return -1;
             action=27;
         }
-        if (frame == 51) return gpu_drawn && button_at(1370,190)==2100 ? 0 : -1;
+        if (frame == 52) {
+            if (!gpu_drawn || button_at(1370,190)!=2100) return -1;
+            action = button_at(1480,30);
+        }
+        if (frame == 53) {
+            if (!strstr(hud_text,"Settings") || !strstr(hud_text,"Master volume")) return -1;
+            if (button_at(802,354)!=1610) return -1;
+            action = button_at(802,354);
+        }
+        if (frame == 54) {
+            if (!strstr(hud_text,"Effects volume") || !strstr(hud_text,"95%")) return -1;
+            if (button_at(650,544)!=1606) return -1;
+            action = button_at(650,544);
+        }
+        if (frame == 55) {
+            if (!strstr(hud_text,"Played the bundled American radio voice.")) return -1;
+            if (button_at(682,206)!=1601) return -1;
+            action = button_at(682,206);
+        }
+        if (frame == 56) {
+            if (!strstr(hud_text,"Quality preset    Auto") || !strstr(hud_text,"Render resolution") ||
+                !strstr(hud_text,"100%")) return -1;
+            action = button_at(700,262);
+        }
+        if (frame == 57) {
+            if (!strstr(hud_text,"Quality preset    Low") || !strstr(hud_text,"Shadows    Off") ||
+                !strstr(hud_text,"Render resolution") || !strstr(hud_text,"60%")) return -1;
+            if (button_at(1040,452)!=1635) return -1;
+            action = button_at(1040,452);
+        }
+        if (frame == 58) {
+            if (!gpu_drawn || !strstr(hud_text,"Render resolution") || !strstr(hud_text,"70%")) return -1;
+            action = button_at(799,206);
+        }
+        if (frame == 59) {
+            if (!strstr(hud_text,"Zoom sensitivity") || !strstr(hud_text,"Pan speed") ||
+                !strstr(hud_text,"100%")) return -1;
+            action = button_at(1040,310);
+        }
+        if (frame == 60) {
+            if (!strstr(hud_text,"Pan speed") || !strstr(hud_text,"125%")) return -1;
+            action = button_at(916,206);
+        }
+        if (frame == 61) {
+            if (!strstr(hud_text,"Friendly color    #7fa8d8")) return -1;
+            action = button_at(700,454);
+        }
+        if (frame == 62) {
+            if (!strstr(hud_text,"Friendly color    #63c7b2")) return -1;
+            action = button_at(1033,206);
+        }
+        if (frame == 63) {
+            if (!strstr(hud_text,"Pause / resume    Space") || !strstr(hud_text,"Cycle panels    Tab")) return -1;
+            action = button_at(700,262);
+        }
+        if (frame == 64) {
+            if (!strstr(hud_text,"Pause / resume    Press a key...")) return -1;
+            action = 80;
+        }
+        if (frame == 65) {
+            if (!strstr(hud_text,"Pause / resume    P") || !strstr(hud_text,"Shortcut saved.")) return -1;
+            action = button_at(700,310);
+        }
+        if (frame == 66) {
+            if (!strstr(hud_text,"Cycle panels    Press a key...")) return -1;
+            action = 99;
+        }
+        if (frame == 67) {
+            if (!strstr(hud_text,"C calls the next wave. Choose another key.") ||
+                !strstr(hud_text,"Cycle panels    Press a key...")) return -1;
+            action = 27;
+        }
+        if (frame == 68) {
+            if (!strstr(hud_text,"Shortcut change cancelled") ||
+                !strstr(hud_text,"Cycle panels    Tab")) return -1;
+            action = 1655;
+        }
+        if (frame == 69) {
+            if (!strstr(hud_text,"Settings reset to defaults.") ||
+                !strstr(hud_text,"Pause / resume    Space")) return -1;
+            action = 27;
+        }
+        if (frame == 70) {
+            if (!gpu_drawn || strstr(hud_text,"Reset defaults") || button_at(1370,190)!=2100) return -1;
+            return 0;
+        }
         }
     }
     if (field_test && (action==1 || action==2 || action==114)) {
@@ -601,13 +692,16 @@ void ll_present(void) {
     if (italy_test && frame == 1) capture_frame("army.png");
     if (italy_test && frame == 2) capture_frame("support.png");
     if (italy_test && frame == 7) capture_frame("scout.png");
-    if (field_test && !italy_test && frame == 25) capture_frame("manual.png");
-    if (field_test && !italy_test && frame == 46) capture_frame("commands.png");
+    if (field_test && !italy_test && frame == 26) capture_frame("manual.png");
+    if (field_test && !italy_test && frame == 47) capture_frame("commands.png");
     if (italy_test && frame == 6) capture_frame("italy-sources.png");
-    if (field_test && frame == 38 && !capture_frame("soldier-options.png")) gpu_drawn = false;
-    if (field_test && frame == 36 && !capture_frame("orbit.png")) gpu_drawn = false;
+    if (field_test && frame == 39 && !capture_frame("soldier-options.png")) gpu_drawn = false;
+    if (field_test && frame == 37 && !capture_frame("orbit.png")) gpu_drawn = false;
     if (field_test && frame == 20 && !capture_frame("roster.png")) gpu_drawn = false;
     if (field_test && frame == 22 && !capture_frame("settings.png")) gpu_drawn = false;
+    if (field_test && !italy_test && frame == 23 && !capture_frame("settings-accessibility.png")) gpu_drawn = false;
+    if (field_test && !italy_test && frame == 57 && !capture_frame("settings-graphics.png")) gpu_drawn = false;
+    if (field_test && !italy_test && frame == 64 && !capture_frame("settings-controls.png")) gpu_drawn = false;
     if (field_test && frame == 8) {
         printf("3D scene=%d\n", (int)gpu_drawn);
         if (!capture_frame("deployment.png")) gpu_drawn = false;
@@ -667,6 +761,11 @@ Uint64 ll_peak_bytes(void) {
 }
 
 bool ll_gpu_ready(void) { return gpu_ready; }
+
+bool ll_quality(float scale, bool shadows) {
+    if (!gpu_ready) return false;
+    return scene_quality(scale, shadows);
+}
 
 bool ll_scene(const float *data, size_t length, const float *sky, size_t sky_len, Uint64 opaque) {
     if (sky_len != 12) return false;
@@ -854,7 +953,6 @@ int ll_remove_file(const unsigned char *path, size_t len) {
     if (!ll_wide_path(path,len,wide,1024)) return 0;
     return DeleteFileW(wide) ? 1 : 0;
 }
-
 
 
 

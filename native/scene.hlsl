@@ -1,5 +1,5 @@
 cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; float4 basis; };
-cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; float4 fadeBasis; };
+cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; float4 fadeBasis; float4 quality; };
 
 // Match projected() in scene.blood for geometry, trails and occlusion.
 float2 screenDelta(float3 d, float4 b) {
@@ -134,7 +134,7 @@ float4 fragment(Fragment f) : SV_Target {
     float dawn = step(0, sky.x) * (1 - smoothstep(.04, .43, abs(sky.y - .06)));
     float rain = max(0,sky.z), snow = max(0,-sky.z), fog = sky.w, t = max(0, environment.x);
     float cloud = min(.85, fog * .55 + rain * .45);
-    float visibility = shadowVisibility(f.world, n);
+    float visibility = quality.x > .5 ? shadowVisibility(f.world, n) : 1.0;
     float shade = (1 - visibility) * smoothstep(.025, .16, abs(sky.y)) * (1 - cloud * .6);
     float sun = saturate(dot(n, lightDirection(sky.xy)));
     float grain = noise(floor(f.world.xy * 1.35)) - .5;

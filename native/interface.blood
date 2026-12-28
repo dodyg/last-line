@@ -15,6 +15,9 @@ priv struct ConsoleState {
     command_link: bool = false
     operator_id: u64 = 0
     corner: Point = Point { x: 0.0, y: 0.0 }
+    settings_tab: i32 = 0
+    capture_key: i32 = -1
+    settings_status: str = ""
 }
 
 priv fn stat(x: i32, w: i32, title: str, value: str) needs { Desktop } {
@@ -124,7 +127,42 @@ priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: 
     }
 }
 
-priv fn draw_panel(page: i32, prefs: Preferences) needs { Desktop } {
+priv fn setting_note(x: i32, y: i32, text: str) needs { Desktop } {
+    Desktop.line(x, y, 560, 14, 0xb7c1ae, text)
+}
+
+priv fn setting_toggle(x: i32, y: i32, key: i32, text: str) needs { Desktop } {
+    Desktop.label(x, y, 560, 40, key, text)
+}
+
+priv fn setting_slider(x: i32, y: i32, label: str, value: str, fraction: f64,
+    dec_key: i32, inc_key: i32) needs { Desktop } {
+    Desktop.line(x, y + 12, 250, 14, 0xf0efdf, label)
+    Desktop.label(x + 258, y + 2, 36, 36, dec_key, "−")
+    Desktop.panel(x + 300, y + 8, 190, 24, 0x272e20)
+    Desktop.panel(x + 302, y + 10, (186.0 * std.num.clamp(fraction, 0.0, 1.0)).to_i32(), 20, 0x5e6b52)
+    Desktop.line(x + 310, y + 12, 170, 14, 0xf0efdf, value)
+    Desktop.label(x + 496, y + 2, 36, 36, inc_key, "+")
+}
+
+priv fn percent_text(value: f64) -> str {
+    "${(std.num.max(0.0, value) * 100.0 + 0.5).to_u64()}%"
+}
+
+priv fn on_off(value: bool) -> str {
+    if value { "On" } else { "Off" }
+}
+
+priv fn graphics_name(value: str) -> str {
+    if value == "low" { "Low" } else if value == "medium" { "Medium" }
+    else if value == "high" { "High" } else { "Auto" }
+}
+
+priv fn binding_text(keys: PrefKeys, action: i32, capture: i32) -> str {
+    if capture == action { "Press a key..." } else { key_label(binding_code(keys, action)) }
+}
+
+priv fn draw_panel(page: i32, ui: ConsoleState, prefs: Preferences) needs { Desktop } {
     Desktop.shade()
     if page == 110 {
         frame_panel(500, 330, 600, 240)
@@ -135,29 +173,75 @@ priv fn draw_panel(page: i32, prefs: Preferences) needs { Desktop } {
         return
     }
     frame_panel(479, 128, 642, 644)
-    Desktop.text(509, 154, 584, -23, 0xefbc62, if page == 111 { "Display and camera" } else { "Field manual" })
+    Desktop.text(509, 154, 584, -23, 0xefbc62, if page == 111 { "Settings" } else { "Field manual" })
     if page == 111 {
-        let weather = if prefs.weatherEffects { "On" } else { "Off" }
-        let fade = if prefs.fadeObstructions { "On" } else { "Off" }
-        let edge = if prefs.edgeScrolling { "On" } else { "Off" }
-        let sound = if prefs.muted { "Muted" } else { "On" }
-        Desktop.label(552, 216, 496, 40, 119, "W    Weather motion    $weather")
-        Desktop.label(552, 268, 496, 40, 97, "A    Fade obstructions    $fade")
-        Desktop.label(552, 320, 496, 40, 103, "G    Edge scrolling    $edge")
-        Desktop.label(552, 372, 496, 40, 115, "S    Pan speed    ${(prefs.panSpeed * 100.0).to_u64()}%")
-        Desktop.label(552, 424, 496, 40, 122, "Z    Zoom sensitivity    ${(prefs.zoomSensitivity * 100.0).to_u64()}%")
-        Desktop.label(552, 476, 496, 40, 109, "M    Sound    $sound")
-        Desktop.label(552, 528, 496, 40, 118, "V    Volume    ${(prefs.volume * 100.0).to_u64()}%")
+        let tabs: Vec<str> = ["Audio", "Graphics", "Camera", "Accessibility", "Controls"]
+        for i in 0..tabs.len() {
+            let x = 509 + i.to_i32() * 117
+            if ui.settings_tab == i.to_i32() { accent_button(x, 190, 112, 32, 1600 + i.to_i32(), tabs[i]) }
+            else { Desktop.label(x, 190, 112, 32, 1600 + i.to_i32(), tabs[i]) }
+        }
+        let x = 526
+        if ui.settings_tab == 0 {
+            let sound = if prefs.muted { "Muted" } else { "On" }
+            setting_slider(x, 242, "Master volume", percent_text(prefs.volume), prefs.volume, 1608, 1609)
+            setting_toggle(x, 288, 1605, "M    Mute all sound    $sound")
+            setting_slider(x, 334, "Effects volume", percent_text(prefs.effectsVolume), prefs.effectsVolume, 1610, 1611)
+            setting_slider(x, 380, "Radio voices", percent_text(prefs.voiceVolume), prefs.voiceVolume, 1612, 1613)
+            setting_slider(x, 426, "Ambient sound", percent_text(prefs.ambientVolume), prefs.ambientVolume, 1614, 1615)
+            setting_slider(x, 472, "Adaptive music", percent_text(prefs.musicVolume), prefs.musicVolume, 1616, 1617)
+            Desktop.label(x, 526, 320, 36, 1606, "Preview American voice")
+            setting_note(x, 574, "Plays the bundled radio check at the current voice volume.")
+        } else if ui.settings_tab == 1 {
+            setting_toggle(x, 242, 1630, "Quality preset    ${graphics_name(prefs.graphics)}")
+            setting_toggle(x, 290, 1631, "Shadows    ${on_off(prefs.shadows)}")
+            setting_toggle(x, 338, 1632, "Combat particles    ${on_off(prefs.particles)}")
+            setting_toggle(x, 386, 1633, "W    Weather effects    ${on_off(prefs.weatherEffects)}")
+            setting_slider(x, 434, "Render resolution", percent_text(prefs.renderScale),
+                (prefs.renderScale - 0.5) / 1.0, 1634, 1635)
+            setting_note(x, 494, "Quality presets set shadows, particles, weather and resolution.")
+            setting_note(x, 518, "Auto uses the individual values shown on this tab.")
+        } else if ui.settings_tab == 2 {
+            setting_slider(x, 242, "Z    Zoom sensitivity", percent_text(prefs.zoomSensitivity),
+                (prefs.zoomSensitivity - 0.25) / 2.75, 1643, 1644)
+            setting_slider(x, 290, "S    Pan speed", percent_text(prefs.panSpeed),
+                (prefs.panSpeed - 0.25) / 2.75, 1641, 1642)
+            setting_toggle(x, 338, 1640, "G    Edge scrolling    ${on_off(prefs.edgeScrolling)}")
+            Desktop.label(x, 398, 320, 36, 1645, "Reset camera")
+            setting_note(x, 454, "Zoom with the wheel. Ctrl-drag to pan. Edge scrolling operates while zoomed in.")
+        } else if ui.settings_tab == 3 {
+            let shake = if prefs.screenShake && !prefs.reducedMotion { "On" } else { "Off" }
+            setting_toggle(x, 242, 1620, "Screen shake    $shake")
+            setting_toggle(x, 290, 1621, "Reduced motion    ${on_off(prefs.reducedMotion)}")
+            setting_toggle(x, 338, 1622, "Strong selection outlines    ${on_off(prefs.strongOutlines)}")
+            setting_toggle(x, 386, 1623, "A    Fade obstructions    ${on_off(prefs.fadeObstructions)}")
+            Desktop.label(x, 434, 560, 40, 1624, "Friendly color    ${prefs.friendlyColor}")
+            Desktop.label(x, 482, 560, 40, 1625, "Enemy color    ${prefs.enemyColor}")
+            setting_note(x, 538, "Reduced motion stops weather animation, ambient particles and screen shake.")
+        } else {
+            Desktop.label(x, 242, 560, 40, 1650, "Pause / resume    ${binding_text(prefs.keys, 0, ui.capture_key)}")
+            Desktop.label(x, 290, 560, 40, 1651, "Cycle panels    ${binding_text(prefs.keys, 1, ui.capture_key)}")
+            Desktop.label(x, 338, 560, 40, 1652, "Reset camera    ${binding_text(prefs.keys, 2, ui.capture_key)}")
+            Desktop.label(x, 386, 560, 40, 1653, "Zoom in    ${binding_text(prefs.keys, 3, ui.capture_key)}")
+            Desktop.label(x, 434, 560, 40, 1654, "Zoom out    ${binding_text(prefs.keys, 4, ui.capture_key)}")
+            setting_note(x, 500, "Select a shortcut, then press a key. Esc cancels.")
+            setting_note(x, 524, "C calls the next wave and cannot be assigned.")
+        }
+        if ui.settings_status.len() > 0 {
+            Desktop.line(x, 612, 560, 14, 0xefbc62, ui.settings_status)
+        }
+        Desktop.label(509, 697, 160, 40, 1655, "Reset defaults")
+        Desktop.label(680, 697, 240, 40, 27, "Esc    Back")
     } else {
         let lines: Vec<str> = [
-            "Drag a box to select   /   Shift-click to add   /   Tab cycles panels",
+            "Drag a box to select   /   Shift-click to add   /   ${key_label(prefs.keys.panel)} cycles panels",
             "Right-click to move   /   Double right-click to run",
             "Shift-right-click queues a waypoint   /   T toggles range",
             "P stages or commits orders   /   Esc discards staged orders",
             "R recruits at the pointer below the gold line   /   C calls a wave",
-            "Arrows or Ctrl-drag to pan   /   Wheel or +/- to zoom",
-            "X focuses selection   /   M fits map   /   0 resets camera",
-            "Space pauses   /   F changes speed   /   O opens settings",
+            "Arrows or Ctrl-drag to pan   /   Wheel or ${key_label(prefs.keys.zoomIn)}/${key_label(prefs.keys.zoomOut)} to zoom",
+            "X focuses selection   /   M fits map   /   ${key_label(prefs.keys.resetCamera)} resets camera",
+            "${key_label(prefs.keys.pause)} pauses   /   F changes speed   /   O opens settings",
             "F5 saves   /   F9 loads   /   N starts over   /   Esc closes",
             "F6 cycles buttons   /   Enter activates   /   F7 reads the screen",
             "Tap to select, drag a box or hold to move   /   L lights",
@@ -165,6 +249,6 @@ priv fn draw_panel(page: i32, prefs: Preferences) needs { Desktop } {
             "Camera adjusts tilt and rotation   /   W toggles weather motion"
         ]
         for i in 0..lines.len() { Desktop.text(518, 207 + i.to_i32() * 37, 575, 15, 0xf0efdf, lines[i]) }
+        Desktop.label(680, 697, 240, 40, 27, "Esc    Back")
     }
-    Desktop.label(680, 697, 240, 40, 27, "Esc    Back")
 }

@@ -57,7 +57,7 @@ priv fn field_line(grid: Grid, view: Orbit, y: f64, color: u32, dashed: bool) ne
     }
 }
 
-priv fn draw_soldier(grid: Grid, view: Orbit, zoom: f32, unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
+priv fn draw_soldier(grid: Grid, view: Orbit, zoom: f32, unit: Soldier, selected: bool, enemy: bool, team_color: u32, strong: bool) needs { Desktop } {
     if unit.health <= 0.0 { return }
     let screen = projected(grid, unit.pos, view)
     let x = screen.x.to_f32()
@@ -69,12 +69,12 @@ priv fn draw_soldier(grid: Grid, view: Orbit, zoom: f32, unit: Soldier, selected
             Desktop.rect(x + (target.x.to_f32() - x) * f, y + (end_y - y) * f, 3.0, 2.0, 0xffdd87)
         }
     }
-    let stroke = 1.5 / std.f32.sqrt(zoom)
+    let stroke = (if strong { 2.2 } else { 1.1 }) / std.f32.sqrt(zoom)
     if selected {
         for i in 0..2 {
             let edge = i.to_f32() * 23.0 - 12.0
-            Desktop.rect(x + edge, y - 15.0, stroke, 24.0, 0xffda72)
-            Desktop.rect(x - 12.0, y + edge - 3.0, 24.0, stroke, 0xffda72)
+            Desktop.rect(x + edge, y - 15.0, stroke, 24.0, team_color)
+            Desktop.rect(x - 12.0, y + edge - 3.0, 24.0, stroke, team_color)
         }
         let last = screen
         for j in 0..unit.route.len() {
@@ -83,12 +83,12 @@ priv fn draw_soldier(grid: Grid, view: Orbit, zoom: f32, unit: Soldier, selected
                 let f = k.to_f64() / 4.0
                 Desktop.rect((last.x + (next.x - last.x) * f).to_f32() - 1.0,
                     (last.y + (next.y - last.y) * f).to_f32() - 1.0, stroke * 2.0, stroke * 2.0,
-                    if unit.running { 0x97f3df } else { 0xffda72 })
+                    if unit.running { 0x97f3df } else { team_color })
             }
             last = next
         }
         if !unit.route.is_empty() {
-            Desktop.rect(last.x.to_f32() - 4.0, last.y.to_f32() - 4.0, 8.0, 8.0, 0xffda72)
+            Desktop.rect(last.x.to_f32() - 4.0, last.y.to_f32() - 4.0, 8.0, 8.0, team_color)
         }
     }
     if !enemy && !selected && !unit.pinned {
@@ -96,7 +96,7 @@ priv fn draw_soldier(grid: Grid, view: Orbit, zoom: f32, unit: Soldier, selected
         for j in 0..5 {
             let half = if j < 3 { j.to_f32() } else { 4.0 - j.to_f32() }
             Desktop.rect(x - (half + 1.0) * size, y - (13.0 - j.to_f32()) * size, (2.0 * half + 3.0) * size, size, 0x17201a)
-            Desktop.rect(x - half * size, y - (13.0 - j.to_f32()) * size, (2.0 * half + 1.0) * size, size, 0x9bce83)
+            Desktop.rect(x - half * size, y - (13.0 - j.to_f32()) * size, (2.0 * half + 1.0) * size, size, team_color)
         }
     }
     if unit.pinned { Desktop.rect(x - 6.0, y - 19.0, 12.0, 3.0, 0xff8042) }
@@ -114,7 +114,26 @@ priv fn draw_soldier(grid: Grid, view: Orbit, zoom: f32, unit: Soldier, selected
     let border = 1.0 / zoom
     Desktop.rect(x - half - border, bar_y - border, 2.0 * (half + border), stroke * 2.0 + 2.0 * border, 0x242923)
     Desktop.rect(x - half, bar_y, 2.0 * half * std.num.min(1.0, unit.health / maximum).to_f32(), stroke * 2.0,
-        if enemy { 0xff8762 } else { 0xb9e391 })
+        if enemy { team_color } else { 0xb9e391 })
+}
+
+priv fn apply_preferences(mut scene: Scene, prefs: Preferences) needs { Desktop } {
+    scene.weather_motion = prefs.weatherEffects && !prefs.reducedMotion
+    scene.ambient = prefs.particles && !prefs.reducedMotion
+    scene.particles = prefs.particles
+    scene.fade = prefs.fadeObstructions
+    scene.strong_outlines = prefs.strongOutlines
+    scene.friendly_color = color_value(prefs.friendlyColor)
+    scene.enemy_color = color_value(prefs.enemyColor)
+    let _ = Desktop.quality(prefs.renderScale.to_f32(), prefs.shadows)
+}
+
+priv fn latest_blast(events: Vec<Effect>) -> u64 {
+    let latest: u64 = 0
+    for event in events {
+        if event.shooter == 0 && event.tick > latest { latest = event.tick }
+    }
+    latest
 }
 
 priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.Malformed, std.json.Bad, std.sys.IoError } {
@@ -156,9 +175,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
     let best = if gate { BestRecord {} } else { load_best(save) }
     let deployed = if gate { false } else { load_deployed(save) }
     let defeat_recorded = false
-    scene.weather_motion = prefs.weatherEffects
-    scene.ambient = prefs.particles && !prefs.reducedMotion
-    scene.fade = prefs.fadeObstructions
+    apply_preferences(mut scene, prefs)
     let page: i32 = 0
     let ui = ConsoleState {}
     let menu_row: i32 = 0
@@ -174,6 +191,9 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
     let paused = false
     let fast = false
     let planning = false
+    let shake_seen: u64 = 0
+    let shake_until: f64 = 0.0
+    let shake_strength: f64 = 0.0
     let dirty = false
     let saved_tick: u64 = 0
     let note = ""
@@ -265,6 +285,8 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
                 scene.seed = 0
                 scene.effects.clear()
+                shake_seen = 0
+                shake_until = 0.0
                 selected.clear()
                 saved_routes.clear()
                 saved_running.clear()
@@ -319,6 +341,9 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             gate_staged_frozen = battle.tick == gate_plan_tick
         }
         let key = if gate { scripted.key } else if menu_input { 0 } else { Desktop.action() }
+        let camera_key = if page == 0 && (key_matches(prefs.keys.resetCamera, key) ||
+            key_matches(prefs.keys.zoomIn, key) || key_matches(prefs.keys.zoomOut, key)) { key } else { 0 }
+        if camera_key != 0 { key = 0 }
         let finished = d.integrity == 0 || d.campaign.victory
         if finished && page == 0 {
             ui.tools = 0
@@ -328,7 +353,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         }
         if key == 1599 { key = 0 }
         if page == 1450 {
-            if key == 13 || key == 32 || key == 27 {
+            if key == 13 || key_matches(prefs.keys.pause, key) || key == 27 {
                 page = 0
                 last = now
                 paused = false
@@ -350,17 +375,20 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             } else if key == 110 || key == 111 {
                 ui.return_page = page
                 if key == 110 { menu_country = d.campaign.country; menu_mode = d.campaign.run_mode; returning = false }
+                if key == 111 { ui.settings_tab = 0; ui.capture_key = -1; ui.settings_status = "" }
                 page = key
             }
             key = 0
-        } else if ui.scouting && (key == 27 || key == 13 || key == 32 || key == 1450) {
+        } else if ui.scouting && (key == 27 || key == 13 || key_matches(prefs.keys.pause, key) || key == 1450) {
             ui.scouting = false
             ui.tools = 0
             page = 1450
             key = 0
         }
-        if ui.scouting && page == 0 && key != 1512 && key != 109 && key != 48 && key != 43 && key != 45 && key != 61 &&
-            key != 120 && key != 1802 && (key < 1550 || key > 1553) { key = 0 }
+        if ui.scouting && page == 0 && key != 1512 && key != 109 &&
+            !key_matches(prefs.keys.resetCamera, key) && !key_matches(prefs.keys.zoomIn, key) &&
+            !key_matches(prefs.keys.zoomOut, key) && key != 120 && key != 1802 &&
+            (key < 1550 || key > 1553) { key = 0 }
         if page == 0 && ui.soldier_menu != 0 && key != 0 {
             let keep = false
             let menu_action = (key >= 1561 && key <= 1567) || (key >= 1570 && key <= 1578) || (key >= 1580 && key <= 1587)
@@ -412,7 +440,9 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             if !keep { ui.soldier_menu = 0; ui.confirm_withdraw = false; ui.armory = false }
             if key == 27 || key == 1 || key == 2 || key == 1803 || key == 1560 || menu_action { key = 0 }
         }
-        let adjusting = ui.tools == 1512 && ((key >= 1550 && key <= 1553) || key == 43 || key == 45 || key == 48)
+        let adjusting = ui.tools == 1512 && ((key >= 1550 && key <= 1553) ||
+            key_matches(prefs.keys.zoomIn, camera_key) || key_matches(prefs.keys.zoomOut, camera_key) ||
+            key_matches(prefs.keys.resetCamera, camera_key))
         if key != 0 && key != 27 && (key < 1510 || key > 1512) && !adjusting { ui.tools = 0 }
         if page != 0 {
             if page == 110 && key == 13 {
@@ -424,35 +454,175 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 clear_save(save)
                 return 2
             }
-            if key == 27 || key == page {
+            if page == 111 && ui.capture_key >= 0 && key == 27 {
+                ui.capture_key = -1
+                ui.settings_status = "Shortcut change cancelled"
+                key = 0
+            } else if key == 27 || key == page {
+                if page == 111 { ui.capture_key = -1; ui.settings_status = "" }
                 page = ui.return_page
                 ui.return_page = 0
-            } else if page == 111 && (key == 119 || key == 97 || key == 103 || key == 115 || key == 122 || key == 109 || key == 118) {
-                if key == 109 { prefs.muted = !prefs.muted }
-                if key == 118 { prefs.volume = if prefs.volume >= 0.99 { 0.0 } else { std.num.min(1.0, prefs.volume + 0.2) } }
-                if key == 119 { prefs.weatherEffects = !prefs.weatherEffects }
-                if key == 97 { prefs.fadeObstructions = !prefs.fadeObstructions }
-                if key == 103 { prefs.edgeScrolling = !prefs.edgeScrolling }
-                if key == 115 { prefs.panSpeed = if prefs.panSpeed >= 2.0 { 0.5 } else { prefs.panSpeed + 0.5 } }
-                if key == 122 { prefs.zoomSensitivity = if prefs.zoomSensitivity >= 2.0 { 0.5 } else { prefs.zoomSensitivity + 0.5 } }
-                scene.weather_motion = prefs.weatherEffects
-                scene.fade = prefs.fadeObstructions
-                if !save_prefs(save, prefs) {
-                    note = "Settings could not be saved"
-                    note_until = now + 2400.0
+            } else if page == 111 {
+                if ui.capture_key >= 0 {
+                    if key >= 1600 && key <= 1604 {
+                        ui.capture_key = -1
+                        ui.settings_tab = key - 1600
+                        ui.settings_status = ""
+                    } else if key != 0 && (key <= 255 || key >= 0x40000000) {
+                        let code = key_code_name(key)
+                        if code == "" {
+                            ui.settings_status = "Use a letter, digit, arrow, Space, Tab, + or −."
+                        } else if code == "KeyC" {
+                            ui.settings_status = "C calls the next wave. Choose another key."
+                        } else if key_used_by_other(prefs.keys, ui.capture_key, code) {
+                            ui.settings_status = "That key is already assigned."
+                        } else {
+                            set_binding(mut prefs.keys, ui.capture_key, code)
+                            ui.capture_key = -1
+                            ui.settings_status = "Shortcut saved."
+                            if !save_prefs(save, prefs) { ui.settings_status = "Settings could not be saved" }
+                        }
+                    }
+                } else {
+                    let changed = false
+                    if key >= 1600 && key <= 1604 {
+                        ui.settings_tab = key - 1600
+                        ui.settings_status = ""
+                    } else if key == 1655 {
+                        prefs = default_prefs()
+                        ui.capture_key = -1
+                        ui.settings_status = "Settings reset to defaults."
+                        changed = true
+                    } else if key == 1605 {
+                        prefs.muted = !prefs.muted
+                        changed = true
+                    } else if key == 1606 {
+                        if prefs.muted || prefs.volume <= 0.0 || prefs.voiceVolume <= 0.0 {
+                            ui.settings_status = "Audio is muted. Enable voice audio to preview."
+                        } else if Desktop.voice_preview(prefs.volume * prefs.voiceVolume) {
+                            ui.settings_status = "Played the bundled American radio voice."
+                        } else {
+                            ui.settings_status = "The voice preview could not play."
+                        }
+                    } else if key >= 1608 && key <= 1617 {
+                        let step = if key % 2 == 1 { 5 } else { -5 }
+                        let current = if key < 1610 { (prefs.volume * 100.0 + 0.5).to_i32() }
+                            else if key < 1612 { (prefs.effectsVolume * 100.0 + 0.5).to_i32() }
+                            else if key < 1614 { (prefs.voiceVolume * 100.0 + 0.5).to_i32() }
+                            else if key < 1616 { (prefs.ambientVolume * 100.0 + 0.5).to_i32() }
+                            else { (prefs.musicVolume * 100.0 + 0.5).to_i32() }
+                        let next = std.num.min(100, std.num.max(0, current + step)).to_f64() / 100.0
+                        if key < 1610 { prefs.volume = next }
+                        else if key < 1612 { prefs.effectsVolume = next }
+                        else if key < 1614 { prefs.voiceVolume = next }
+                        else if key < 1616 { prefs.ambientVolume = next }
+                        else { prefs.musicVolume = next }
+                        changed = true
+                    } else if key == 1630 {
+                        let level = if prefs.graphics == "auto" { "low" }
+                            else if prefs.graphics == "low" { "medium" }
+                            else if prefs.graphics == "medium" { "high" } else { "auto" }
+                        choose_graphics_preset(mut prefs, level)
+                        changed = true
+                    } else if key == 1631 {
+                        prefs.shadows = !prefs.shadows
+                        changed = true
+                    } else if key == 1632 {
+                        prefs.particles = !prefs.particles
+                        changed = true
+                    } else if key == 1633 {
+                        prefs.weatherEffects = !prefs.weatherEffects
+                        changed = true
+                    } else if key >= 1634 && key <= 1635 {
+                        let current = (prefs.renderScale * 10.0 + 0.5).to_i32()
+                        let step = if key == 1635 { 1 } else { -1 }
+                        prefs.renderScale = std.num.min(15, std.num.max(5, current + step)).to_f64() / 10.0
+                        changed = true
+                    } else if key == 1620 {
+                        if prefs.reducedMotion {
+                            ui.settings_status = "Turn off reduced motion to use screen shake."
+                        } else {
+                            prefs.screenShake = !prefs.screenShake
+                            changed = true
+                        }
+                    } else if key == 1621 {
+                        prefs.reducedMotion = !prefs.reducedMotion
+                        if prefs.reducedMotion { prefs.screenShake = false }
+                        changed = true
+                    } else if key == 1622 {
+                        prefs.strongOutlines = !prefs.strongOutlines
+                        changed = true
+                    } else if key == 1623 {
+                        prefs.fadeObstructions = !prefs.fadeObstructions
+                        changed = true
+                    } else if key == 1624 {
+                        prefs.friendlyColor = next_friendly_color(prefs.friendlyColor)
+                        changed = true
+                    } else if key == 1625 {
+                        prefs.enemyColor = next_enemy_color(prefs.enemyColor)
+                        changed = true
+                    } else if key == 1640 {
+                        prefs.edgeScrolling = !prefs.edgeScrolling
+                        changed = true
+                    } else if key >= 1641 && key <= 1644 {
+                        let step = if key == 1642 || key == 1644 { 25 } else { -25 }
+                        if key <= 1642 {
+                            let current = (prefs.panSpeed * 100.0 + 0.5).to_i32()
+                            prefs.panSpeed = std.num.min(300, std.num.max(25, current + step)).to_f64() / 100.0
+                        } else {
+                            let current = (prefs.zoomSensitivity * 100.0 + 0.5).to_i32()
+                            prefs.zoomSensitivity = std.num.min(300, std.num.max(25, current + step)).to_f64() / 100.0
+                        }
+                        changed = true
+                    } else if key == 1645 {
+                        camera = sector_camera(sector.grid)
+                        Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+                    } else if key >= 1650 && key <= 1654 {
+                        ui.capture_key = key - 1650
+                        ui.settings_status = "Press a key for this action. Esc cancels."
+                    } else if key == 119 {
+                        prefs.weatherEffects = !prefs.weatherEffects
+                        changed = true
+                    } else if key == 97 {
+                        prefs.fadeObstructions = !prefs.fadeObstructions
+                        changed = true
+                    } else if key == 103 {
+                        prefs.edgeScrolling = !prefs.edgeScrolling
+                        changed = true
+                    } else if key == 115 {
+                        prefs.panSpeed = if prefs.panSpeed >= 2.0 { 0.5 } else { prefs.panSpeed + 0.5 }
+                        changed = true
+                    } else if key == 122 {
+                        prefs.zoomSensitivity = if prefs.zoomSensitivity >= 2.0 { 0.5 } else { prefs.zoomSensitivity + 0.5 }
+                        changed = true
+                    } else if key == 109 {
+                        prefs.muted = !prefs.muted
+                        changed = true
+                    } else if key == 118 {
+                        prefs.volume = if prefs.volume >= 0.99 { 0.0 } else { std.num.min(1.0, prefs.volume + 0.2) }
+                        changed = true
+                    }
+                    if changed {
+                        apply_preferences(mut scene, prefs)
+                        if !prefs.screenShake || prefs.reducedMotion { shake_until = 0.0 }
+                        if !save_prefs(save, prefs) { ui.settings_status = "Settings could not be saved" }
+                    }
                 }
             }
             key = 0
-        } else if key == 110 || key == 104 || key == 111 || key == 1454 || key == 1802 || key == 32 {
-            page = if key == 1454 || key == 1802 || key == 32 { 1450 } else { key }
+        } else if key == 110 || key == 104 || key == 111 || key == 1454 || key == 1802 || key_matches(prefs.keys.pause, key) {
+            let target = if key == 1454 || key == 1802 || key_matches(prefs.keys.pause, key) { 1450 } else { key }
+            if target == 111 { ui.settings_tab = 0; ui.capture_key = -1; ui.settings_status = "" }
+            page = target
             ui.placing = 0
             ui.scouting = false
             key = 0
-        } else if key == 9 || (key >= 1500 && key <= 1502) {
-            ui.tab = if key == 9 { 1500 + (ui.tab - 1499) % 3 } else { key }
+        } else if key_matches(prefs.keys.panel, key) || (key >= 1500 && key <= 1502) {
+            ui.tab = if key_matches(prefs.keys.panel, key) { 1500 + (ui.tab - 1499) % 3 } else { key }
             ui.offset = 0
             ui.placing = 0
             if ui.tab == 1500 && !selected.is_empty() { ui.offset = roster_offset(sector, ui.grouped, selected[0], 0) }
+            key = 0
         } else if key == 1503 {
             ui.grouped = !ui.grouped
             ui.offset = if selected.is_empty() { 0 } else { roster_offset(sector, ui.grouped, selected[0], 0) }
@@ -544,6 +714,8 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 camera = sector_camera(sector.grid)
                 scene.seed = 0
                 scene.effects.clear()
+                shake_seen = 0
+                shake_until = 0.0
                 battle = snapshot.battle
                 d = snapshot.defense
                 saved_tick = battle.tick
@@ -685,14 +857,17 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 }
             }
         }
-        if page == 0 && !finished { update_camera(mut camera, now - last, key, pointer, prefs) }
+        let camera_input = if camera_key != 0 { camera_key } else { key }
+        if page == 0 && !finished { update_camera(mut camera, now - last, camera_input, pointer, prefs) }
         scene.orbit = if scene.enabled && Desktop.gpu_ready() { camera.orbit } else { Orbit { lift: 0.0 } }
         let inside = pointer.x >= 0.0 && pointer.x < 1120.0 && pointer.y >= 0.0 && pointer.y < 720.0
         if key == 119 {
-            scene.weather_motion = !scene.weather_motion
-            prefs.weatherEffects = scene.weather_motion
+            prefs.weatherEffects = !prefs.weatherEffects
+            apply_preferences(mut scene, prefs)
             note = if !save_prefs(save, prefs) { "Settings could not be saved" }
-                else if scene.weather_motion { "Weather motion on" } else { "Weather motion off" }
+                else if prefs.weatherEffects && !prefs.reducedMotion { "Weather motion on" }
+                else if prefs.reducedMotion { "Reduced motion keeps weather still" }
+                else { "Weather motion off" }
             note_until = now + 1800.0
         }
         // The gate script drives simulation coordinates directly so its results
@@ -832,6 +1007,14 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             visual_step(mut scene, mut battle, mut d, mut sector)
             cross_north(mut battle, mut sector, mut d)
         }
+        let blast = latest_blast(scene.effects)
+        if blast > shake_seen {
+            shake_seen = blast
+            if prefs.screenShake && !prefs.reducedMotion {
+                shake_until = now + 320.0
+                shake_strength = 6.0
+            }
+        }
         if scene.notice.len() > 0 {
             note = scene.notice.clone()
             note_until = now + 3500.0
@@ -849,6 +1032,8 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 ui.placing = 0
                 ui.soldier_menu = 0
                 scene.effects.clear()
+                shake_seen = 0
+                shake_until = 0.0
                 camera = sector_camera(sector.grid)
                 scene.orbit = camera.orbit
                 Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
@@ -927,6 +1112,13 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             Desktop.present()
             continue
         }
+        if page == 0 && !ui.scouting && !finished && prefs.screenShake && !prefs.reducedMotion &&
+            !planning && !paused && now < shake_until {
+            let left = (shake_until - now) / 320.0
+            let amount = shake_strength * std.num.min(1.0, left)
+            Desktop.view((camera.x + std.f64.sin(now * 0.11) * amount).to_f32(),
+                (camera.y + std.f64.cos(now * 0.17) * amount * 0.65).to_f32(), camera.zoom.to_f32())
+        }
         draw(mut scene, sector, battle, d, camera.zoom.to_f32(), selected.view_of(), planning, paused || page != 0, fast, visible_note)
         if inside && (ui.placing == 1532 || ui.placing == 1535) && page == 0 {
             support_ring(pos, sector.grid, scene.orbit, if ui.placing == 1532 { 48.0 } else { 55.0 }, 0xefbc62)
@@ -949,7 +1141,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             if !found { ui.soldier_menu = 0; ui.confirm_withdraw = false; ui.armory = false }
         }
         if page == 1450 { briefing(d, battle, sector, ui.detail) }
-        else if page != 0 { draw_panel(page, prefs) }
+        else if page != 0 { draw_panel(page, ui, prefs) }
         Desktop.present()
         if gate && gate_phase < 8 { gate_phase += 1 }
     }
@@ -1024,10 +1216,10 @@ priv fn draw_field(mut scene: Scene, sector: Sector, battle: Battle, d: Defense,
         if chosen && unit.health > 0.0 {
             for stop in unit.stops { support_ring(stop, sector.grid, scene.orbit, 48.0, 0x94ffce) }
         }
-        draw_soldier(sector.grid, scene.orbit, zoom, unit, chosen, false)
+        draw_soldier(sector.grid, scene.orbit, zoom, unit, chosen, false, scene.friendly_color, scene.strong_outlines)
     }
     for enemy in battle.attackers {
-        draw_soldier(sector.grid, scene.orbit, zoom, enemy, false, true)
+        draw_soldier(sector.grid, scene.orbit, zoom, enemy, false, true, scene.enemy_color, scene.strong_outlines)
         if enemy.report_until > battle.tick && enemy.health > 0.0 {
             let p = projected(sector.grid, enemy.report_pos, scene.orbit)
             Desktop.rect(p.x.to_f32() - 6.0, p.y.to_f32() - 1.0, 12.0, 2.0, 0xffbc49)

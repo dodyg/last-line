@@ -27,6 +27,25 @@ test "selected soldier reports ammunition for the equipped role" {
     assert unit_summary(u) == "Flamethrower · 0 XP · Fuel 3/12"
 }
 
+test "settings labels and key binding text follow saved preferences" {
+    let keys = PrefKeys {}
+    assert graphics_name("auto") == "Auto" && graphics_name("high") == "High"
+    assert percent_text(0.8) == "80%" && percent_text(0.333) == "33%"
+    assert on_off(true) == "On" && on_off(false) == "Off"
+    assert binding_text(keys, 0, -1) == "Space" && binding_text(keys, 1, -1) == "Tab"
+    assert binding_text(keys, 1, 1) == "Press a key..."
+    keys.pause = "KeyP"
+    set_binding(mut keys, 3, "KeyZ")
+    assert binding_text(keys, 0, -1) == "P" && binding_text(keys, 3, -1) == "Z"
+    let at = Vertex { x: 0.0, y: 0.0, z: 0.0 }
+    let events: Vec<Effect> = [
+        Effect { tick: 9, at, target: at, shooter: 4 },
+        Effect { tick: 5, at, target: at, shooter: 0 },
+        Effect { tick: 7, at, target: at, collapse: true }
+    ]
+    assert latest_blast(events) == 7
+}
+
 test "briefings never promise chapters outside the run" {
     for i in 0..campaign_country_count() {
         let c = Campaign { country: i.to_u8(), run_mode: 1, maps_cleared: 2 }

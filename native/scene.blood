@@ -10,6 +10,10 @@ priv struct Scene {
     fade: bool = true
     weather_motion: bool = true
     ambient: bool = true
+    particles: bool = true
+    strong_outlines: bool = true
+    friendly_color: u32 = 0x7fa8d8
+    enemy_color: u32 = 0xd86a4a
     autumn: bool = false
     air: Vec<AirSprite> = []
     seed: u32 = 0
