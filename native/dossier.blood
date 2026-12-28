@@ -1,0 +1,115 @@
+namespace lastline
+
+priv fn frame_panel(x: i32, y: i32, w: i32, h: i32) needs { Desktop } {
+    Desktop.panel(x, y, w, h, 0x424f41)
+    Desktop.panel(x + 1, y + 1, w - 2, h - 2, 0x1b241e)
+}
+
+priv fn accent_button(x: i32, y: i32, w: i32, h: i32, key: i32, title: str) needs { Desktop } {
+    Desktop.panel(x, y, w, h, 0xefbc62)
+    Desktop.text(x + 12, y + (h - 18) / 2, w - 16, -14, 0x121912, title)
+    Desktop.hit(x, y, w, h, key)
+}
+
+priv fn mode_title(mode: u8) -> str {
+    if mode == 0 { "Campaign · 100 sectors, 15 waves each" }
+    else if mode == 1 { "Operation · 3 sectors, hold and extract" }
+    else { "Assault · 3 fortified strongpoints" }
+}
+
+priv fn draw_menu(country: u8, mode: u8, row: i32, dropdown: bool, resume: bool) needs { Desktop } {
+    Desktop.shade()
+    frame_panel(468, 24, 664, 852)
+    Desktop.panel(468, 24, 664, 2, 0xefbc62)
+    Desktop.text(492, 42, 610, -23, 0xefbc62, "Choose your campaign")
+    Desktop.text(492, 83, 616, 13, 0xb7c1ae, "Fight through sectors in one country. Each has its own landscapes, local building names and street signs.")
+    Desktop.text(492, 111, 616, 14, 0xf0efdf, "Length")
+    Desktop.panel(492, 134, 616, 36, 0x2c3221)
+    Desktop.text(503, 142, 570, 15, 0xf0efdf, mode_title(mode))
+    Desktop.text(1080, 142, 22, 14, 0xefbc62, "▼")
+    Desktop.hit(492, 134, 616, 36, 1400)
+    Desktop.text(492, 176, 610, 13, 0xb7c1ae, "Choose a country. Each sector ends with a squad march north. Progress saves automatically.")
+    for i in 0..8 {
+        let id = row.to_u64() * 2 + i
+        if id >= campaign_country_count() { break }
+        let n = id.to_u8()
+        let x = 492 + (i % 2).to_i32() * 313
+        let y = 210 + (i / 2).to_i32() * 125
+        let active = country == n
+        Desktop.panel(x, y, 303, 115, if active { 0xefbc62 } else { 0x6b7053 })
+        Desktop.panel(x + 2, y + 2, 299, 111, if active { 0x39412a } else { 0x22271c })
+        Desktop.text(x + 12, y + 10, 276, -16, 0xefbc62, campaign_country_name(n))
+        Desktop.text(x + 12, y + 36, 279, 12, 0xf0efdf, "${campaign_story_title(n)}. ${campaign_country_description(n)}")
+        Desktop.hit(x, y, 303, 115, 1410 + id.to_i32())
+    }
+    Desktop.panel(1118, 210, 3, 490, 0x424f41)
+    Desktop.panel(1118, 210 + row * 82, 3, 326, 0xb7c1ae)
+    Desktop.text(492, 716, 612, 13, 0xf0efdf, campaign_story_premise(country))
+    Desktop.label(492, 808, 98, 36, 27, if resume { "Back" } else { "Quit" })
+    Desktop.label(605, 808, 80, 36, 1800, "Up")
+    Desktop.label(692, 808, 90, 36, 1801, "Down")
+    accent_button(944, 808, 164, 36, 13, "Begin campaign")
+    if dropdown {
+        for j in 0..3 {
+            Desktop.label(492, 170 + j.to_i32() * 36, 616, 36, 49 + j.to_i32(), mode_title(j.to_u8()))
+        }
+    }
+}
+
+priv fn briefing_detail(y: i32, key: i32, expanded: bool, title: str) needs { Desktop } {
+    Desktop.panel(538, y, 524, 1, 0x424f41)
+    Desktop.text(550, y + 7, 470, 13, 0xf0efdf, title)
+    for j in 0..4 {
+        let i = j.to_i32()
+        if expanded { Desktop.panel(1044 + i, y + 14 + i, 7 - 2 * i, 1, 0xb7c1ae) }
+        else { Desktop.panel(1046 + i, y + 12 + i, 1, 7 - 2 * i, 0xb7c1ae) }
+    }
+    Desktop.hit(538, y, 524, 32, key)
+}
+
+priv fn briefing(d: Defense, b: Battle, sector: Sector, detail: i32) needs { Desktop } {
+    let c = d.campaign
+    let n = c.country
+    let goal = campaign_goal(c)
+    let ch = campaign_chapter_index(n, c.maps_cleared, goal)
+    let count = campaign_chapter_count(n)
+    let x: i32 = 538
+    let w: i32 = 524
+    Desktop.shade()
+    let top: i32 = if detail == 0 { 172 } else { 78 }
+    frame_panel(516, top, 568, 900 - 2 * top)
+    Desktop.panel(516, top, 568, 2, 0xefbc62)
+    Desktop.text(x, top + 18, w, -23, 0xefbc62, "Field briefing")
+    Desktop.panel(x, top + 58, w, 1, 0x424f41)
+    let y = top + 70
+    y += Desktop.text(x, y, w, 13, 0xefbc62, "${campaign_country_name(n)} · ${campaign_chapter_period(n, ch)} · Chapter ${ch + 1}/$count") + 6
+    y += Desktop.text(x, y, w, -18, 0xf0efdf, campaign_chapter_title(n, ch)) + 6
+    y += Desktop.text(x, y, w, 13, 0xf0efdf, campaign_chapter_context(n, ch)) + 8
+    y += Desktop.text(x, y, w, 13, 0xefbc62, "Map ${b.map_number} · ${campaign_sector_label_for(n, sector.initial.seed)}") + 6
+    y += Desktop.text(x, y, w, 13, 0xf0efdf, "Headquarters assigns ${sector.initial.units.len()} soldiers to this position. Establish the line before the enemy arrives.") + 12
+    y += Desktop.text(x, y, w, -15, 0xefbc62, "Your orders") + 6
+    let orders = if operation_mode(c) { operation_orders(d, sector) } else { campaign_chapter_orders(n, ch) }
+    y += Desktop.text(x, y, w, 13, 0xf0efdf, orders) + 6
+    y += Desktop.text(x, y, w, 13, 0xb7c1ae, "Complete this sector’s orders, then march every survivor through the north exit. Fortifications stay behind.") + 6
+    let next = if ch + 1 < count { "Next: ${campaign_chapter_title(n, ch + 1)}, after ${((ch + 1) * goal + count - 1) / count} secured sectors." } else { "Final chapter." }
+    y += Desktop.text(x, y, w, 13, 0xefbc62, "${c.maps_cleared}/$goal sectors secured. $next") + 10
+    briefing_detail(y, 1451, detail == 1451, "Ground and support")
+    y += 34
+    if detail == 1451 {
+        y += Desktop.text(x, y, w, 13, 0xb7c1ae, "Wet mud and water hinder vehicles most. Roads and bridges keep supply routes usable. Ruins shelter infantry but slow movement. Prepare a fallback before a strongpoint collapses.") + 8
+    }
+    briefing_detail(y, 1452, detail == 1452, "Historical source & campaign scope")
+    if detail == 1452 {
+        y += 36
+        y += Desktop.text(x, y, w, 13, 0xb7c1ae, campaign_story_note()) + 5
+        y += Desktop.text(x, y, w, 13, 0xefbc62, campaign_chapter_source_title(n, ch)) + 4
+        Desktop.text(x, y, w, 11, 0xb7c1ae, campaign_chapter_source_url(n, ch))
+    }
+    let foot = 900 - top - 60
+    Desktop.text(x, foot - 35, w, 13, 0xb7c1ae, "Read your assignment, then deploy when ready. Pause to review these orders.")
+    accent_button(x, foot, 124, 40, 13, if b.tick > 0 { "Resume" } else { "Deploy squad" })
+    Desktop.label(668, foot, 94, 40, 1453, "Scout")
+    Desktop.label(768, foot, 94, 40, 110, "Restart")
+    Desktop.label(868, foot, 94, 40, 111, "Settings")
+    Desktop.label(968, foot, 94, 40, 1454, "Menu")
+}

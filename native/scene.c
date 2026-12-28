@@ -35,7 +35,7 @@ static SDL_GPUShader *shader(const char *name, SDL_GPUShaderStage stage) {
 bool scene_open(SDL_Renderer *renderer) {
     device = SDL_GetGPURendererDevice(renderer);
     if (!device || !(SDL_GetGPUShaderFormats(device) & SDL_GPU_SHADERFORMAT_DXIL)) return false;
-    image = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 960, 720);
+    image = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 1120, 720);
     if (!image) return false;
     color = SDL_GetPointerProperty(SDL_GetTextureProperties(image), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, NULL);
     if (!color) return false;
@@ -43,7 +43,7 @@ bool scene_open(SDL_Renderer *renderer) {
     ds.type = SDL_GPU_TEXTURETYPE_2D;
     ds.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     ds.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-    ds.width = 960;
+    ds.width = 1120;
     ds.height = 720;
     ds.layer_count_or_depth = ds.num_levels = 1;
     depth = SDL_CreateGPUTexture(device, &ds);
@@ -255,6 +255,6 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt
         SDL_EndGPURenderPass(pass);
     }
     if (!SDL_SubmitGPUCommandBuffer(cmd)) return false;
-    SDL_FRect dest = {0,0,960,720};
+    SDL_FRect dest = {140,126,1120,720};
     return SDL_RenderTexture(renderer, image, NULL, &dest);
 }

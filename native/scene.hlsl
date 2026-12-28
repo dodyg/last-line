@@ -40,7 +40,7 @@ Fragment vertex(float4 data : TEXCOORD0) {
     }
     float2 pixel = (data.xy - camera.xy - float2(0, data.z * camera.w)) * camera.z;
     float depth = 0.85 - (data.z + camera.w * data.y) / 640;
-    f.clip = float4(pixel / float2(480, -360) + float2(-1, 1), depth, 1);
+    f.clip = float4(pixel / float2(560, -360) + float2(-1, 1), depth, 1);
     return f;
 }
 
@@ -104,6 +104,8 @@ float rainLayer(float2 pixel, float t, float speed, float density) {
     return saturate(1 - d.x * 21) * saturate(1 - d.y * 5) * step(rnd, density);
 }
 
+float cloudNoise(float2 p);
+
 float4 fragment(Fragment f) : SV_Target {
     float3 n = normalize(cross(ddx(f.world), ddy(f.world)));
     float day = smoothstep(-.12, .45, sky.y);
@@ -123,18 +125,30 @@ float4 fragment(Fragment f) : SV_Target {
     float direct = smoothstep(0,.14,abs(sky.y)) * (1 - cloud * .65);
     float3 light = ambient * (1 - .19 * shade - cloud * .23)
         + key * direct * (.24 + .26 * sun) * (1 - shade);
-    light *= 1 + .10 * grain + .038 * moss;
+    light *= 1 + .055 * grain + .022 * moss;
     uint rgb = f.pigment & 0xffffff;
     float3 albedo = float3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.0;
-    if (rgb == 0xbaac93 || rgb == 0x99886b)
+    if (rgb == 0xbaac93)
         light *= paving(f.world.xy, float2(5, 3));
-    if (rgb == 0x68747b || rgb == 0x505962 || rgb == 0xa6543c || rgb == 0xc07751 || rgb == 0x777777)
+    if (rgb == 0x999482 || rgb == 0x745952 || rgb == 0x5c4741 || rgb == 0x595e65 || rgb == 0x474b50
+        || rgb == 0xa46b4b || rgb == 0x83553c || rgb == 0x62666c || rgb == 0x4e5156
+        || rgb == 0x576370 || rgb == 0x454f59 || rgb == 0x7e5546 || rgb == 0x644438
+        || rgb == 0xa9744d || rgb == 0x875c3d || rgb == 0xa86f49 || rgb == 0x86583a
+        || rgb == 0xb37b4e || rgb == 0x8f623e || rgb == 0xb08459 || rgb == 0x8c6947
+        || rgb == 0xa87850 || rgb == 0x866040)
         light *= paving(f.world.xy, float2(4, 4));
     if (rgb == 0x819354 || rgb == 0xceaa6c || rgb == 0xcad4cb || rgb == 0xa09458 || rgb == 0xb4a55b) {
         float2 p = f.world.xy;
-        float patch = sin(p.x * .025 + 1.8 * cos(.07 * p.y)) * cos(.054 * p.y + sin(.08 * p.x));
-        albedo += float3(.068, .044, -.018) * patch;
-        light += .08 * (noise(floor(p / 3.0)) - .5);
+        float meadow = cloudNoise(p * .014);
+        float clumps = cloudNoise(p * .085 + meadow * 3);
+        float flecks = noise(floor(p * float2(.63,.95)));
+        float patch = .68 * meadow + .32 * clumps - .5;
+        if (rgb == 0xb4a55b) albedo = float3(.47,.46,.285);
+        float3 variation = rgb == 0xcad4cb ? float3(.10,.09,.07) : float3(.14,.13,.07);
+        albedo += variation * patch + .025 * (clumps - .5);
+        albedo *= 1 + .046 * (flecks - .5) + .035 * (smoothstep(.64,.83,clumps) - .25);
+        if (rgb == 0xa09458 && flecks > .965)
+            albedo = lerp(albedo, float3(.74,.37,.13),.5);
     }
     // Cut a stippled sight window through opaque scenery above the selected unit.
     if (f.pigment == rgb && focus.w > 0 && f.world.z > focus.z + 3) {
@@ -143,20 +157,41 @@ float4 fragment(Fragment f) : SV_Target {
         float fade = 1 - smoothstep(10, 21, length(delta));
         clip(noise(floor(f.clip.xy)) - fade * .88);
     }
-    if (rgb == 0x507e87 || rgb == 0x79a7aa) {
-        float ripple = sin(f.world.y * .9 + 3 * moss + t * 1.8);
-        albedo += float3(.12,.17,.15) * smoothstep(.81,1,ripple) * (.5 + .5 * grain);
+    bool water = rgb == 0x507e87 || rgb == 0x79a7aa || rgb == 0x729791 || rgb == 0x426e7c;
+    if (water || rgb == 0x8e7954) {
+        float2 border = min(f.world.xy, environment.zw - f.world.xy);
+        clip(min(border.x, border.y));
     }
-    if (rgb == 0xb8ab57 || rgb == 0xa79562)
-        albedo *= .94 + .09 * sin(f.world.x * 1.2 + f.world.y * .24);
+    if (water) {
+        float2 p = f.world.xy;
+        float current = cloudNoise(p * float2(.08,.24) + float2(t * .36, t * .17));
+        float ripple = sin(p.y * 1.21 + p.x * .24 + 5 * current + t * 1.8);
+        float foam = smoothstep(.73,1,ripple) * smoothstep(.28,.76,current);
+        albedo += .05 * (current - .5);
+        albedo = lerp(albedo, float3(.81,.9,.83), foam * (rgb == 0x79a7aa ? .88 : .31));
+    }
+    uint crop = rgb & 0xfffffe;
+    if (crop == 0xb8ab56 || crop == 0x87684a || crop == 0x7e883e || crop == 0xb99850) {
+        float u = (rgb & 1) ? f.world.x : f.world.y;
+        float furrow = cos(u * 1.19 + .27 * moss);
+        albedo *= .97 + .12 * furrow + .09 * grain;
+        if (crop == 0x7e883e || crop == 0xb99850)
+            albedo += float3(.16,.13,.02) * smoothstep(.6,1,furrow) * (.5 + grain);
+    }
+    bool dirt = rgb == 0x99886b || rgb == 0x97805c || rgb == 0xbca177 || rgb == 0xa79562 || rgb == 0x8e7954;
+    if (dirt) {
+        float grit = cloudNoise(f.world.xy * .23);
+        albedo *= .88 + .08 * grit + .06 * grain;
+        if (grain > .43) albedo += .05;
+    }
     float mud = smoothstep(.14,.86,f.mud + .12 * moss + .19 * grain);
-    albedo = lerp(albedo,float3(.5,.4,.29),mud);
+    albedo = lerp(albedo,float3(.37,.30,.20),mud * .78);
     float3 color = albedo * light;
     if (rgb == 0x394245 || rgb == 0xffdc92) {
         float glow = rgb == 0x394245 ? (1 - day) * .86 : .9;
         color = lerp(color, float3(1,.76,.38), glow);
     }
-    if (rgb == 0xbaac93 || rgb == 0x99886b || mud > 0) {
+    if (rgb == 0xbaac93 || dirt || mud > 0) {
         float puddles = smoothstep(.25,.75, moss + .3 * grain);
         color = lerp(color, color * .68 + float3(.14,.21,.28) * puddles, rain * (mud > 0 ? mud : 1));
     }
@@ -205,7 +240,7 @@ Particle particle(float4 start : TEXCOORD0, float4 end : TEXCOORD1,
         offset = float2(-axis.y, axis.x) * (p.uv.y * shape.x / max(.01, length(axis)));
     }
     p.clip = vertex(float4(world, 0)).clip;
-    p.clip.xy += offset * camera.z / float2(480, -360);
+    p.clip.xy += offset * camera.z / float2(560, -360);
     return p;
 }
 

@@ -98,11 +98,17 @@ priv fn infantry(mut data: Vec<f32>, pose: Pose, unit: Soldier, m: Motion, enemy
         let side: f64 = if i == 0 { -1.0 } else { 1.0 }
         part(mut data, pose, side * 2.7, 3.2, shoulder - 2.7, 2.6, 1.7, 3.2, webbing, -1.0, 0.0)
     }
-    if unit.role == 1 {
+    if unit.specialty == 2 {
+        part(mut data, pose, 0.0, head, shoulder + 7.4, 7.0, 7.0, 0.4, 0xffffff, -1.0, 0.0)
+        part(mut data, pose, 0.0, head, shoulder + 7.7, 6.0, 2.0, 0.4, 0xbf2727, -1.0, 0.0)
+        part(mut data, pose, 0.0, head, shoulder + 7.8, 2.0, 6.0, 0.4, 0xbf2727, -1.0, 0.0)
+        return
+    }
+    if unit.role == 1 || unit.specialty == 1 || unit.specialty == 13 {
         part(mut data, pose, 4.0, reach + 7.0, shoulder - 1.0, 4.2, 5.0, 4.0, 0x343a30, -1.0, 0.0)
-    } else if unit.role == 3 {
+    } else if unit.role == 3 || unit.specialty == 3 || unit.specialty == 7 {
         part(mut data, pose, -4.0, -4.0, shoulder, 4.0, 5.0, 7.0, 0xa88252, -1.0, 0.0)
-    } else if unit.role == 7 {
+    } else if unit.role == 7 || unit.specialty == 4 || unit.specialty == 9 {
         part(mut data, pose, -4.0, -5.0, shoulder + 1.0, 3.2, 3.2, 13.0, 0x454535, 1.0, -0.28)
     }
     let recoil: f64 = if unit.flash > 0 { 1.4 } else { 0.0 }

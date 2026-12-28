@@ -48,6 +48,7 @@ try {
     $start.Environment.Remove("LASTLINE_SMOKE") | Out-Null
     $start.Environment.Remove("LASTLINE_PROBE_FILE") | Out-Null
     $start.Environment["LASTLINE_FIELD_TEST"] = "1"
+    $start.Environment["LASTLINE_SEED"] = "11"
     $saveDir = Join-Path ([IO.Path]::GetTempPath()) ("lastline-field-" + [guid]::NewGuid())
     New-Item -ItemType Directory -Force -Path $saveDir | Out-Null
     $save = Join-Path $saveDir "save.json"
@@ -59,6 +60,15 @@ try {
         throw "Deployment test timed out"
     }
     if ($field.ExitCode -ne 0) { throw "Deployment failed with exit code $($field.ExitCode)" }
+    $start.Environment["LASTLINE_ITALY_TEST"] = "1"
+    $start.Environment["LASTLINE_SEED"] = "245855"
+    $start.Environment["LASTLINE_SAVE"] = Join-Path $saveDir "italy.json"
+    $italy = [Diagnostics.Process]::Start($start)
+    if (!$italy.WaitForExit(15000)) {
+        $italy.Kill()
+        throw "Italy interface test timed out"
+    }
+    if ($italy.ExitCode -ne 0) { throw "Italy interface failed with exit code $($italy.ExitCode)" }
     Push-Location $start.WorkingDirectory
     try {
         & $start.FileName --unit-preview (Join-Path $PSScriptRoot first-sector.json)

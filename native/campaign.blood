@@ -496,16 +496,18 @@ priv fn choose_route(mut d: Defense, sector: Sector, battle: Battle, seed: u32) 
 priv fn claim_supply_medical_auto(mut b: Battle, mut sector: Sector, mut d: Defense) -> bool {
     if !supply_waiting(d) { return false }
     let target: u64 = 0
-    let lowest: f64 = 101.0
+    let lowest: f64 = 1.0
     for unit in sector.initial.units {
-        if unit.health > 0.0 && unit.health < lowest {
-            lowest = unit.health
+        let fraction = unit.health / army_role(unit.specialty).health
+        if fraction > 0.0 && fraction < lowest {
+            lowest = fraction
             target = unit.id
         }
     }
     for unit in b.recovering {
-        if unit.health > 0.0 && unit.health < lowest {
-            lowest = unit.health
+        let fraction = unit.health / army_role(unit.specialty).health
+        if fraction > 0.0 && fraction < lowest {
+            lowest = fraction
             target = unit.id
         }
     }
@@ -529,8 +531,8 @@ priv fn claim_sector_supply_medical(mut b: Battle, mut sector: Sector, mut d: De
     for i in 0..sector.initial.units.len() {
         if sector.initial.units[i].id != unit_id { continue }
         let unit = sector.initial.units[i]
-        if unit.health <= 0.0 || unit.health >= 100.0 { return false }
-        let healed = std.num.min(sector_supply_heal(), 100.0 - unit.health)
+        if unit.health <= 0.0 || unit.health >= army_role(unit.specialty).health { return false }
+        let healed = std.num.min(sector_supply_heal(), army_role(unit.specialty).health - unit.health)
         if healed <= 0.0 { return false }
         sector.initial.units[i].health += healed
         d.campaign.sector_supply_pending = false
@@ -539,8 +541,8 @@ priv fn claim_sector_supply_medical(mut b: Battle, mut sector: Sector, mut d: De
     for i in 0..b.recovering.len() {
         if b.recovering[i].id != unit_id { continue }
         let patient = b.recovering[i]
-        if patient.health <= 0.0 || patient.health >= 100.0 { return false }
-        let healed = std.num.min(sector_supply_heal(), 100.0 - patient.health)
+        if patient.health <= 0.0 || patient.health >= army_role(patient.specialty).health { return false }
+        let healed = std.num.min(sector_supply_heal(), army_role(patient.specialty).health - patient.health)
         if healed <= 0.0 { return false }
         let treated = patient.clone()
         treated.health += healed
@@ -560,24 +562,30 @@ priv fn claim_sector_supply_medical(mut b: Battle, mut sector: Sector, mut d: De
     false
 }
 
-// Build the opening sector for a selected country and run mode. The default
-// France campaign still uses the reference fixture; other choices generate
-// their first battlefield and place four riflemen in the assembly area.
+// Test replays pin the opening seed. Interactive games supply a fresh run seed.
 priv fn campaign_initial_sector(fixture: Sector, country: u8, run_mode: u8) -> Sector {
-    let starter = Campaign { country, run_mode, base_seed: 11 }
+    opening_sector(fixture, country, run_mode, 11)
+}
+
+priv fn opening_sector(fixture: Sector, country: u8, run_mode: u8, seed: u32) -> Sector {
+    let starter = Campaign { country, run_mode, base_seed: seed }
     let goal = campaign_goal(starter)
     let season = campaign_season(country, 0, goal)
     let code = campaign_country_code(country)
     let sector = fixture.clone()
-    sector.grid = generate_terrain_grid(11, true, code, gen_sector_size(code, 11), season)
-    sector.initial.seed = 11
+    sector.grid = generate_terrain_grid(seed, true, code, gen_sector_size(code, seed), season)
+    sector.initial.seed = seed
     sector.initial.points = 22
     sector.initial.integrity = 20
-    sector.initial.nextEntityId = 21
+    let first = sector.grid.buildings.len() + 1
+    sector.initial.nextEntityId = first + 4
     sector.initial.units = []
     for i in 0..4u64 {
-        let id = 17 + i
-        let pos = arrival_point(sector.grid, i)
+        let id = first + i
+        let w = width(sector.grid)
+        let pos = Point { x: w / 2.0 + (i.to_f64() - 1.5) * 100.0 * w / 960.0,
+            y: height(sector.grid) - (if i == 0 || i == 3 { 120.0 } else { 100.0 }) }
+        if sector.grid.blocked[index_at(pos, sector.grid)] != 0 { pos = snap(sector.grid, pos, 4) ?? arrival_point(sector.grid, i) }
         sector.initial.units.push(Soldier { id, pos, lane: pos.x, health: 100.0, cooldown: 15 })
     }
     sector

@@ -41,6 +41,9 @@ priv fn cross_north(mut b: Battle, mut sector: Sector, mut d: Defense) {
 
 priv fn arrival_soldier(unit: Soldier, pos: Point) -> Soldier {
     Soldier { id: unit.id, pos, lane: pos.x, health: unit.health,
+        role: unit.role, specialty: unit.specialty, identity_seed: unit.identity_seed,
+        training_waves: unit.training_waves, grenades: army_role(unit.specialty).grenades,
+        special_ammo: ammo_capacity(unit.specialty), supply_stock: if unit.specialty == 3 { 20 } else { 0 },
         xp: unit.xp, training: unit.training, stamina: unit.stamina,
         morale: std.num.max(82.0, unit.morale), cooldown: 15 }
 }
@@ -80,7 +83,7 @@ priv fn install_next(mut b: Battle, mut sector: Sector, mut d: Defense, next_see
     if credited {
         for patient in b.recovering {
             let healed = patient.clone()
-            healed.health = 100.0
+            healed.health = army_role(patient.specialty).health
             released.push(move healed)
         }
     }
@@ -262,9 +265,11 @@ test "pinned marchers wait at the exit and wounded soldiers rotate into recovery
     update_weather(mut warm, d, b.tick + 9000)
     assert warm.rainIntensity == 1.0
     let camera = sector_camera(sector.grid)
-    assert camera.x == 240.0 && camera.y == 240.0
-    move_camera(mut camera, pos, 1.0, 5000.0, -5000.0)
-    assert camera.x == 480.0 && camera.y == 0.0
+    // The full sector fits the play area height and centres across its width.
+    assert camera.x == (1440.0 - 1120.0 / 0.75) / 2.0 && camera.y == 0.0 && camera.zoom == 0.75
+    assert world(camera, Point { x: 480.0, y: 360.0 }).y == 480.0
+    move_camera(mut camera, pos, 1.5, 5000.0, -5000.0)
+    assert camera.x == 1440.0 - 1120.0 / 1.125 && camera.y == 0.0
 }
 
 test "secured sectors return patients at full health and route choices seed the next map" {

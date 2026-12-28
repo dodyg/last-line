@@ -65,6 +65,7 @@ priv fn visual_step(mut scene: Scene, mut b: Battle, mut d: Defense, mut sector:
     let standing: Vec<bool> = []
     for site in sector.grid.buildings { standing.push(building_standing(site)) }
     let before = b.tick
+    let support = d.support
     step(mut b, mut d, mut sector)
     if before == b.tick { return }
     if !scene.effects.is_empty() {
@@ -80,6 +81,20 @@ priv fn visual_step(mut scene: Scene, mut b: Battle, mut d: Defense, mut sector:
             let site = sector.grid.buildings[i]
             let scale = 1.45 + site.floors.to_f64() * 0.12
             collapse_event(mut scene.effects, sector.grid, building_centre(sector.grid, site), b.tick, scale)
+        }
+    }
+    if support.used {
+        if support.artillery == 646 { explosion(mut scene.effects, sector.grid, support.shell, b.tick, 1.8) }
+        for j in 0..3 {
+            if support.air == support_bomb_time(j) + 1 {
+                explosion(mut scene.effects, sector.grid, support_bomb(support.bombs, j), b.tick, 1.4)
+            }
+        }
+        for j in 0..8 {
+            let mine = support_site(support, j)
+            if (mine.kind == 7 || mine.kind == 8) && support_site(d.support, j).kind == 13 {
+                explosion(mut scene.effects, sector.grid, mine.pos, b.tick, 1.0)
+            }
         }
     }
     if !active { return }

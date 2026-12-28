@@ -35,6 +35,10 @@ priv fn decode_snapshot(text: str) -> Option<Snapshot> {
         std.json.Bad { .. } => .None
     }
     if parsed is .Some(snapshot) && usable(snapshot) {
+        let seed = snapshot.sector.initial.seed
+        if !restore_personnel(mut snapshot.sector.initial.units, seed) ||
+            !restore_personnel(mut snapshot.battle.recovering, seed) ||
+            !restore_personnel(mut snapshot.battle.crossed, seed) { return .None }
         // Earlier version-one saves predate building maxHealth. Derive the
         // baseline from current health so damage stages remain reproducible.
         for i in 0..snapshot.sector.grid.buildings.len() {

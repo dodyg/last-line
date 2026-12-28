@@ -1,0 +1,104 @@
+namespace lastline
+
+// The original's identity hash only uses its low nine bits.
+priv fn personnel_name(unit: Soldier) -> str {
+    let index = (unit.identity_seed.to_u64() + (unit.id % 512) * 159) % 512
+    let first: Vec<str> = ["James", "William", "Robert", "John", "Thomas", "George", "Charles", "Edward",
+        "Henry", "Arthur", "Frank", "Joseph", "Walter", "Richard", "Samuel", "Albert"]
+    let last: Vec<str> = ["Miller", "Wilson", "Brown", "Taylor", "Clark", "Walker", "Hall", "Allen",
+        "Baker", "Wright", "Adams", "Nelson", "Carter", "Mitchell", "Roberts", "Turner",
+        "Phillips", "Campbell", "Parker", "Evans", "Edwards", "Collins", "Stewart", "Morris",
+        "Reed", "Cook", "Morgan", "Bell", "Murphy", "Bailey", "Cooper", "Richardson"]
+    let ranks: Vec<str> = ["Pvt", "Pfc", "Cpl", "Sgt", "SSgt", "TSgt"]
+    "${ranks[std.num.min(unit.xp, 5)]} ${first[index % 16]} ${last[index / 16]}"
+}
+
+priv struct ArmyRole {
+    key: str
+    label: str
+    price: u64
+    health: f64
+    speed: f64
+    skill: f64
+    grenades: u32 = 0
+    chassis: u64 = 0
+}
+
+// Stable save and menu indices in CONFIG.costs.recruit order.
+priv fn army_count() -> u64 { 18 }
+
+priv fn army_role(index: u64) -> ArmyRole {
+    if index == 1 { return ArmyRole { key: "mg", label: "Machine Gunner", price: 7, health: 115.0, speed: 27.0, skill: 0.82 } }
+    if index == 2 { return ArmyRole { key: "medic", label: "Medic", price: 6, health: 100.0, speed: 37.0, skill: 0.68 } }
+    if index == 3 { return ArmyRole { key: "supply_officer", label: "Supply Officer", price: 6, health: 90.0, speed: 34.0, skill: 0.84 } }
+    if index == 4 { return ArmyRole { key: "at", label: "Anti-Tank", price: 8, health: 100.0, speed: 32.0, skill: 0.88 } }
+    if index == 5 { return ArmyRole { key: "sniper", label: "Sniper", price: 10, health: 80.0, speed: 28.0, skill: 1.12 } }
+    if index == 6 { return ArmyRole { key: "engineer", label: "Combat Support Engineer", price: 6, health: 105.0, speed: 32.0, skill: 0.89, grenades: 4 } }
+    if index == 7 { return ArmyRole { key: "radio_engineer", label: "Combat Radio Engineer", price: 6, health: 90.0, speed: 31.0, skill: 0.88 } }
+    if index == 8 { return ArmyRole { key: "officer", label: "Officer", price: 10, health: 90.0, speed: 33.0, skill: 0.9 } }
+    if index == 9 { return ArmyRole { key: "mortarman", label: "Mortarman", price: 10, health: 82.0, speed: 27.0, skill: 0.78 } }
+    if index == 10 { return ArmyRole { key: "gun_truck", label: "Machine Gun Truck", price: 25, health: 155.0, speed: 38.0, skill: 0.88, chassis: 6 } }
+    if index == 11 { return ArmyRole { key: "jeep_transport", label: "Jeep Transport", price: 16, health: 135.0, speed: 60.0, skill: 0.8, chassis: 5 } }
+    if index == 12 { return ArmyRole { key: "scout", label: "Scout", price: 6, health: 75.0, speed: 42.0, skill: 0.88 } }
+    if index == 13 { return ArmyRole { key: "heavy_mg", label: "Heavy Machine Gun Crew", price: 12, health: 120.0, speed: 21.0, skill: 0.86 } }
+    if index == 14 { return ArmyRole { key: "assault_infantry", label: "Assault Infantry", price: 8, health: 105.0, speed: 36.0, skill: 0.9, grenades: 6 } }
+    if index == 15 { return ArmyRole { key: "at_gun", label: "Anti-Tank Gun Crew", price: 18, health: 135.0, speed: 15.0, skill: 0.96 } }
+    if index == 16 { return ArmyRole { key: "grenadier", label: "Grenadier", price: 9, health: 95.0, speed: 31.0, skill: 0.96 } }
+    if index == 17 { return ArmyRole { key: "flamethrower", label: "Flamethrower Operator", price: 12, health: 100.0, speed: 25.0, skill: 0.9 } }
+    ArmyRole { key: "rifleman", label: "Rifleman", price: 4, health: 100.0, speed: 34.0, skill: 0.92, grenades: 4 }
+}
+
+priv fn personnel_role(unit: Soldier) -> str { army_role(unit.specialty).label }
+
+priv fn army_cost(index: u64, sector: Sector) -> u64 {
+    let copies: u64 = 0
+    for unit in sector.initial.units {
+        if unit.health > 0.0 && unit.specialty == index { copies += 1 }
+    }
+    recruit_cost(army_role(index).price, copies)
+}
+
+priv fn army_label(index: u64, sector: Sector) -> str {
+    if index >= army_count() { return "" }
+    "${army_role(index).label} (${army_cost(index, sector)})"
+}
+
+priv struct ArmyWeapon {
+    damage: f64
+    reach: f64
+    accuracy: f64
+    reload: f64
+    burst: u64 = 1
+    interval: u32 = 0
+    suppression: f64
+    radius: f64
+    armor: f64
+    splash: f64 = 0.0
+}
+
+priv fn army_weapon(index: u64) -> ArmyWeapon {
+    if index == 1 { return ArmyWeapon { damage: 11.0, reach: 300.0, accuracy: 0.5, reload: 102.0,
+        burst: 12, interval: 3, suppression: 5.0, radius: 65.0, armor: 0.18 } }
+    if index == 4 { return ArmyWeapon { damage: 95.0, reach: 300.0, accuracy: 0.78, reload: 138.0,
+        suppression: 28.0, radius: 80.0, armor: 1.5, splash: 32.0 } }
+    if index == 5 { return ArmyWeapon { damage: 88.0, reach: 430.0, accuracy: 0.82, reload: 120.0,
+        suppression: 7.0, radius: 50.0, armor: 0.1 } }
+    if index == 6 || index == 7 { return ArmyWeapon { damage: 9.0, reach: 200.0, accuracy: 0.55, reload: 84.0,
+        burst: 8, interval: 3, suppression: 4.0, radius: 48.0, armor: 0.15 } }
+    if index == 10 { return ArmyWeapon { damage: 9.0, reach: 330.0, accuracy: 0.49, reload: 123.0,
+        burst: 16, interval: 3, suppression: 5.0, radius: 72.0, armor: 0.18 } }
+    if index == 12 { return ArmyWeapon { damage: 19.0, reach: 220.0, accuracy: 0.55, reload: 42.0,
+        suppression: 6.0, radius: 55.0, armor: 0.25 } }
+    if index == 13 { return ArmyWeapon { damage: 9.0, reach: 370.0, accuracy: 0.49, reload: 123.0,
+        burst: 16, interval: 3, suppression: 8.0, radius: 80.0, armor: 0.18 } }
+    if index == 14 { return ArmyWeapon { damage: 12.0, reach: 170.0, accuracy: 0.55, reload: 84.0,
+        burst: 10, interval: 3, suppression: 4.0, radius: 48.0, armor: 0.15 } }
+    if index == 15 { return ArmyWeapon { damage: 115.0, reach: 440.0, accuracy: 0.78, reload: 180.0,
+        suppression: 28.0, radius: 80.0, armor: 1.8, splash: 24.0 } }
+    if index == 16 { return ArmyWeapon { damage: 65.0, reach: 340.0, accuracy: 0.88, reload: 210.0,
+        suppression: 30.0, radius: 70.0, armor: 0.3, splash: 38.0 } }
+    if index == 17 { return ArmyWeapon { damage: 24.0, reach: 110.0, accuracy: 1.0, reload: 75.0,
+        suppression: 28.0, radius: 32.0, armor: 0.08 } }
+    ArmyWeapon { damage: 34.0, reach: 280.0, accuracy: 0.62, reload: 42.0,
+        suppression: 6.0, radius: 55.0, armor: 0.25 }
+}

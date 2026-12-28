@@ -40,7 +40,12 @@ priv fn ts_point(node: std.json.Cursor) -> Option<Point> fails { std.json.Bad } 
 priv fn ts_role(node: std.json.Cursor, friendly: bool) -> Option<u64> fails { std.json.Bad } {
     let .Some(name) = node.opt_str("role")? else { return .None }
     if name == "rifleman" { return .Some(0) }
-    if friendly { return .None }
+    if friendly {
+        for index in 0..army_count() {
+            if army_role(index).key == name { return .Some(index) }
+        }
+        return .None
+    }
     role_for_archetype(name)
 }
 
@@ -85,16 +90,22 @@ priv fn ts_transport_passengers(node: std.json.Cursor) -> u64 fails { std.json.B
 // Convert one reference Unit into a native Soldier. Dead units return .None so
 // the caller can skip them; unsupported roles also return .None and fail the
 // import before anything is replaced.
-priv fn ts_soldier(node: std.json.Cursor, friendly: bool) -> Option<Soldier> fails { std.json.Bad } {
+priv fn ts_soldier(node: std.json.Cursor, friendly: bool, seed: u32) -> Option<Soldier> fails { std.json.Bad } {
     let .Some(id) = node.opt_u64("id")? else { return .None }
     if node.opt_bool("dead")? ?? false { return .None }
     let health = node.opt_f64("health")? ?? 0.0
     if health <= 0.0 { return .None }
-    let .Some(role) = ts_role(node, friendly)? else { return .None }
+    let .Some(index) = ts_role(node, friendly)? else { return .None }
+    let specialty = if friendly { index } else { 0 }
+    let spec = army_role(specialty)
+    let role = if friendly { spec.chassis } else { index }
+    let ammo_key = if specialty == 4 { "rockets" } else if specialty == 9 { "mortarBombs" } else { "specialistAmmo" }
+    let capacity = ammo_capacity(specialty).to_u64()
+    let ammo = std.num.min(capacity, node.opt_u64(ammo_key)? ?? capacity).to_u32()
     let .Some(pos_node) = node.opt_field("pos")? else { return .None }
     let .Some(pos) = ts_point(pos_node)? else { return .None }
     if role == 5 && ts_transport_passengers(node)? > 0 { return .None }
-    let accuracy = node.opt_f64("accuracySkill")? ?? 0.92
+    let accuracy = node.opt_f64("accuracySkill")? ?? spec.skill
     let training = Training {
         speed: ts_attribute_mult(node, "speed")?
         agility: ts_attribute_mult(node, "agility")?
@@ -104,13 +115,17 @@ priv fn ts_soldier(node: std.json.Cursor, friendly: bool) -> Option<Soldier> fai
         stealth: ts_attribute_mult(node, "stealth")?
         aim: accuracy * ts_attribute_mult(node, "marksmanship")?
     }
-    let grenades = std.num.min(99, node.opt_u64("grenades")? ?? 4).to_u32()
+    let grenades = std.num.min(99, node.opt_u64("grenades")? ?? spec.grenades.to_u64()).to_u32()
     let cooldown = std.num.min(100000, node.opt_u64("reloadTimer")? ?? 0).to_u32()
     let shot_timer = std.num.min(100000, node.opt_u64("shotTimer")? ?? 0).to_u32()
     let training_waves = std.num.min(100000, node.opt_u64("attributeTrainingWaves")? ?? 0).to_u32()
     let unit = Soldier {
         id
         role
+        specialty
+        identity_seed: seed
+        special_ammo: ammo
+        supply_stock: if specialty == 3 { std.num.min(30, node.opt_u64("supplyStock")? ?? 20).to_u32() } else { 0 }
         pos: pos
         health
         suppression: node.opt_f64("suppression")? ?? 0.0
@@ -264,10 +279,10 @@ priv fn convert_ts_inner(text: str, fixture: Sector) -> Option<Snapshot> fails {
         if !(elem.kind()? is .Object) { continue }
         let team = elem.opt_str("team")? ?? ""
         if team == "friendly" {
-            let .Some(unit) = ts_soldier(elem, true)? else { return .None }
+            let .Some(unit) = ts_soldier(elem, true, seed)? else { return .None }
             friendly.push(move unit)
         } else if team == "enemy" {
-            let .Some(unit) = ts_soldier(elem, false)? else { return .None }
+            let .Some(unit) = ts_soldier(elem, false, 0)? else { return .None }
             enemies.push(move unit)
         }
     }
@@ -278,7 +293,7 @@ priv fn convert_ts_inner(text: str, fixture: Sector) -> Option<Snapshot> fails {
             loop {
                 let .Some(elem) = rec_iter.next_elem()? else { break }
                 if !(elem.kind()? is .Object) { continue }
-                let .Some(unit) = ts_soldier(elem, true)? else { return .None }
+                let .Some(unit) = ts_soldier(elem, true, seed)? else { return .None }
                 recovering.push(move unit)
             }
         }

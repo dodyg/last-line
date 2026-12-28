@@ -9,9 +9,17 @@ priv struct Camera {
     map_height: f64 = 720.0
 }
 
+// Fit the whole sector like the Three.js orthographic camera: the field fills
+// the height of the 1120 x 720 play area and centres across the extra width.
+priv fn fit_camera(camera: Camera) -> Camera {
+    let zoom = std.num.min(1120.0 / camera.map_width, 720.0 / camera.map_height)
+    Camera { map_width: camera.map_width, map_height: camera.map_height,
+        x: (camera.map_width - 1120.0 / zoom) / 2.0,
+        y: (camera.map_height - 720.0 / zoom) / 2.0, zoom }
+}
+
 priv fn sector_camera(grid: Grid) -> Camera {
-    Camera { map_width: width(grid), map_height: height(grid),
-        x: (width(grid) - 960.0) / 2.0, y: height(grid) - 720.0 }
+    fit_camera(Camera { map_width: width(grid), map_height: height(grid) })
 }
 
 priv fn world(camera: Camera, p: Point) -> Point {
@@ -20,31 +28,32 @@ priv fn world(camera: Camera, p: Point) -> Point {
 
 priv fn move_camera(mut camera: Camera, anchor: Point, factor: f64, dx: f64, dy: f64) {
     let fixed = world(camera, anchor)
-    camera.zoom = std.num.clamp(camera.zoom * factor, 1.0, 4.0)
-    camera.x = std.num.clamp(fixed.x + (dx - anchor.x) / camera.zoom, 0.0, camera.map_width - 960.0 / camera.zoom)
-    camera.y = std.num.clamp(fixed.y + (dy - anchor.y) / camera.zoom, 0.0, camera.map_height - 720.0 / camera.zoom)
+    let minimum = std.num.min(1120.0 / camera.map_width, 720.0 / camera.map_height)
+    camera.zoom = std.num.clamp(camera.zoom * factor, minimum, 4.0)
+    let right = camera.map_width - 1120.0 / camera.zoom
+    let left = fixed.x + (dx - anchor.x) / camera.zoom
+    camera.x = if right < 0.0 { right / 2.0 } else { std.num.clamp(left, 0.0, right) }
+    let bottom = camera.map_height - 720.0 / camera.zoom
+    let top = fixed.y + (dy - anchor.y) / camera.zoom
+    camera.y = if bottom < 0.0 { bottom / 2.0 } else { std.num.clamp(top, 0.0, bottom) }
 }
 
 priv fn update_camera(mut camera: Camera, elapsed: f64, key: i32, pointer: Point, prefs: Preferences) needs { Desktop } {
-    if key == 48 {
-        camera.zoom = 1.0
-        camera.x = (camera.map_width - 960.0) / 2.0
-        camera.y = camera.map_height - 720.0
-    }
+    if key == 48 { camera = fit_camera(camera) }
     let ratio = 1.0 + 0.2 * prefs.zoomSensitivity
     let factor: f64 = if key == 43 || key == 61 { ratio } else if key == 45 { 1.0 / ratio } else { 1.0 }
     let speed = std.num.min(100.0, elapsed) * 0.55 * prefs.panSpeed
     let dx = Desktop.pan_x() * speed - Desktop.drag_x()
     let dy = Desktop.pan_y() * speed - Desktop.drag_y()
-    if prefs.edgeScrolling && pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0 {
+    if prefs.edgeScrolling && pointer.x >= 0.0 && pointer.x < 1120.0 && pointer.y >= 0.0 && pointer.y < 720.0 {
         if pointer.x < 10.0 { dx -= speed }
-        if pointer.x >= 950.0 { dx += speed }
+        if pointer.x >= 1110.0 { dx += speed }
         if pointer.y < 10.0 { dy -= speed }
         if pointer.y >= 710.0 { dy += speed }
     }
-    let anchor = if pointer.y < 720.0 && pointer.y >= 0.0 && pointer.x >= 0.0 && pointer.x < 960.0 {
+    let anchor = if pointer.y < 720.0 && pointer.y >= 0.0 && pointer.x >= 0.0 && pointer.x < 1120.0 {
         pointer
-    } else { Point { x: 480.0, y: 360.0 } }
+    } else { Point { x: 560.0, y: 360.0 } }
     move_camera(mut camera, anchor, factor, dx, dy)
     Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
 }
@@ -57,5 +66,5 @@ test "camera zoom preserves the pointer and pan stays inside the map" {
     move_camera(mut camera, p, 1.0, -3000.0, 3000.0)
     assert camera.x == 0.0 && camera.y == 360.0
     move_camera(mut camera, p, 0.25, 0.0, 0.0)
-    assert camera.zoom == 1.0 && camera.x == 0.0 && camera.y == 0.0
+    assert camera.zoom == 1.0 && camera.x == -80.0 && camera.y == 0.0
 }

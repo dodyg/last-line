@@ -10,6 +10,7 @@ priv struct Defense {
     clean_streak: u64 = 0
     clean_candidate: bool = false
     campaign: Campaign = Campaign {}
+    support: SupportState = SupportState {}
 }
 
 priv fn recruit_cost(base: u64, existing: u64) -> u64 {

@@ -1,6 +1,14 @@
 namespace lastline
 
 priv extern service Desktop {
+    fn sound_mix(tick: u64, seed: u32, wave: u64, active: bool, effects: f64, ambient: f64, music: f64, rain: f64, pressure: f64, blasts: u64, pan: f64) -> u64 = "ll_sound_mix"
+    fn sound_play(kind: i32, pan: f64) = "ll_sound_play"
+    fn campaign_seed() -> u32 = "ll_campaign_seed"
+    fn shade() = "ll_shade"
+    fn text(x: i32, y: i32, w: i32, size: i32, color: u32, label: [u8]) -> i32 = "ll_text"
+    fn hit(x: i32, y: i32, w: i32, h: i32, key: i32) = "ll_hit"
+    fn box_x() -> f64 = "ll_box_x"
+    fn box_y() -> f64 = "ll_box_y"
     fn action() -> i32 = "ll_action"
     fn shift() -> bool = "ll_shift"
     fn x() -> f64 = "ll_x"

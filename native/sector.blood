@@ -71,6 +71,10 @@ priv struct Soldier {
     target_id: u64 = 0
     panic_ticks: u32 = 0
     composure_ticks: u32 = 0
+    specialty: u64 = 0
+    identity_seed: u32 = 0
+    special_ammo: u32 = 0
+    supply_stock: u32 = 0
     role: u64 = 0
     wave_slot: u64 = 0
     burst_remaining: u64 = 0
@@ -178,17 +182,26 @@ priv fn distance2(a: Point, b: Point) -> f64 {
 }
 
 priv fn deploy(mut sector: Sector, mut defense: Defense, pos: Point) -> Option<u64> {
+    army_deploy(mut sector, mut defense, pos, 0)
+}
+
+priv fn army_deploy(mut sector: Sector, mut d: Defense, pos: Point, index: u64) -> Option<u64> {
+    if index >= army_count() || pos.x != pos.x || pos.y != pos.y { return .None }
     let count = sector.initial.units.len()
-    let cost = recruit_cost(4, count)
-    if count >= roster_limit(sector.grid) || defense.points < cost || pos.x < 8.0 || pos.x > width(sector.grid) - 8.0 ||
+    let cost = army_cost(index, sector)
+    if count >= roster_limit(sector.grid) || d.points < cost || pos.x < 8.0 || pos.x > width(sector.grid) - 8.0 ||
         pos.y < height(sector.grid) - 160.0 || pos.y > height(sector.grid) - 12.0 { return .None }
     let .Some(dest) = snap(sector.grid, pos, 2) else { return .None }
     if dest.y < height(sector.grid) - 160.0 { return .None }
     let id = sector.initial.nextEntityId
     sector.initial.nextEntityId += 1
-    defense.points -= cost
-    let stats = training(sector.initial.seed, id, 0.92)
-    sector.initial.units.push(Soldier { id, training: stats, pos: dest, health: 100.0 })
+    d.points -= cost
+    let spec = army_role(index)
+    let seed = sector.initial.seed
+    let stats = training(seed, id, spec.skill)
+    sector.initial.units.push(Soldier { id, training: stats, pos: dest, health: spec.health,
+        specialty: index, role: spec.chassis, identity_seed: seed, grenades: spec.grenades,
+        special_ammo: ammo_capacity(index), supply_stock: if index == 3 { 20 } else { 0 } })
     .Some(id)
 }
 

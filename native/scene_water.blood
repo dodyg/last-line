@@ -1,0 +1,115 @@
+namespace lastline
+
+// Match terrainSurfaceCanvas's bank, shallow margin and channel. Reuse the
+// simulation's width function and fixed normal, including diagonal rivers.
+priv fn shore_vertex(grid: Grid, p: Point, normal: Point, offset: f64, lift: f64) -> Vertex {
+    let v = ground_vertex(grid, p.x + normal.x * offset, p.y + normal.y * offset)
+    v.z += lift
+    v
+}
+
+// Share the normal at polyline joins so bends cannot open triangular gaps.
+priv fn branch_normal(path: Vec<Point>, i: u64) -> Point {
+    let a = path[if i == 0 { 0 } else { i - 1 }]
+    let b = path[std.num.min(i + 1, path.len() - 1)]
+    let length = std.num.max(0.01, std.f64.sqrt(distance2(a, b)))
+    Point { x: (a.y - b.y) / length, y: (b.x - a.x) / length }
+}
+
+priv fn channel_mesh(mut mesh: Vec<f32>, grid: Grid, zones: GenZones, seed: u32,
+    path: Vec<Point>, branch_width: f64) {
+    let river = zones.river
+    let normal = if river.orientation == 1 { Point { x: 1.0, y: 0.0 } }
+        else if river.orientation == 2 { Point { x: -river.diagonalSlope.to_f64() * 0.707107, y: 0.707107 } }
+        else { Point { x: 0.0, y: 1.0 } }
+    for i in 1..path.len() {
+        let a = path[i - 1]
+        let b = path[i]
+        let wa = if branch_width > 0.0 { branch_width } else { river_width_at_point(river, seed, a.x, a.y) }
+        let wb = if branch_width > 0.0 { branch_width } else { river_width_at_point(river, seed, b.x, b.y) }
+        let na = if branch_width > 0.0 { branch_normal(path, i - 1) } else { normal }
+        let nb = if branch_width > 0.0 { branch_normal(path, i) } else { normal }
+        let rapid = zone_is_rapids_at(zones, seed, a.x, a.y)
+        for side in 0..2 {
+            let sign: f64 = if side == 0 { -1.0 } else { 1.0 }
+            let left = shore_vertex(grid, a, na, 0.0, 1.1)
+            let right = shore_vertex(grid, b, nb, 0.0, 1.1)
+            for j in 1..7 {
+                let fraction = j.to_f64() / 5.0
+                let bank = j == 6
+                let lift: f64 = if bank { 0.35 } else { 1.1 }
+                let u = shore_vertex(grid, a, na, sign * if bank { wa + 5.0 } else { fraction * wa }, lift)
+                let v = shore_vertex(grid, b, nb, sign * if bank { wb + 5.0 } else { fraction * wb }, lift)
+                let tint: u32 = if bank { 0x8e7954 } else if rapid { 0x79a7aa }
+                    else if j == 5 { 0x729791 } else if j < 3 { 0x426e7c } else { 0x507e87 }
+                quad(mut mesh, left, right, v, u, tint)
+                left = u
+                right = v
+            }
+            if i % 9 == side * 4 && left.x > 4.0 && left.y > 4.0 &&
+                left.x < width(grid) - 4.0 && left.y < height(grid) - 4.0 &&
+                !on_road(grid, Point { x: left.x, y: left.y }) && !zone_is_bridge_at(zones, seed, a.x, a.y) {
+                crown(mut mesh, left, 3.2, 2.5, 0x88836e)
+                for k in 0..4 {
+                    let reed = shore_vertex(grid, a, na, sign * (wa + k.to_f64()), 0.9)
+                    crown(mut mesh, reed, 0.85, 4.0 + ((i + k) % 5).to_f64(), 0x737b37)
+                }
+            }
+        }
+    }
+}
+
+@derive(Copy)
+priv struct SceneRun {
+    x: f64
+    y: f64
+    axis: u64
+}
+
+priv fn run_part(mut mesh: Vec<f32>, b: SceneRun, along: f64, across: f64,
+    z: f64, length: f64, breadth: f64, rise: f64, rgb: u32) {
+    if b.axis == 1 {
+        box_mesh(mut mesh, b.x + across, b.y + along, z, breadth, length, rise, rgb)
+    } else {
+        box_mesh(mut mesh, b.x + along, b.y + across, z, length, breadth, rise, rgb)
+    }
+}
+
+priv fn bridge_mesh(mut mesh: Vec<f32>, grid: Grid, b: RiverBridge) {
+    let run = SceneRun { x: b.x, y: b.y, axis: b.axis }
+    let stone = b.kind == "stone"
+    let metal = b.kind == "bailey"
+    let rail: u32 = if stone { 0x978e78 } else if metal { 0x535e56 } else { 0x684d35 }
+    let w = b.halfWidth
+    let count = (b.halfLength / 2.0).to_u64() + 1
+    let span = b.halfLength * 2.0 / count.to_f64()
+    for i in 0..count {
+        let start = i.to_f64() * span - b.halfLength
+        let pos = if b.axis == 1 { Point { x: b.x, y: b.y + start } } else { Point { x: b.x + start, y: b.y } }
+        let z = surface(grid.elevation, pos).height + 2.7
+        let plank: u32 = if stone { 0xbaac93 } else if i % 3 == 0 { 0xa4855c } else { 0xbc996c }
+        run_part(mut mesh, run, start, -w, z - 1.4, span, w * 2.0, 1.2, rail)
+        run_part(mut mesh, run, start, -w, z - 0.3, span - 0.24, w * 2.0, 0.3, plank)
+        for side in 0..2 {
+            let edge = if side == 0 { -w } else { w - 1.5 }
+            if b.kind == "pontoon" && i % 3 == 0 {
+                run_part(mut mesh, run, start, edge - 3.0, z - 2.0, span * 1.7, 7.5, 1.8, 0x51594a)
+            }
+            if b.junction { continue }
+            if stone || i % 3 == 0 || i + 1 == count {
+                run_part(mut mesh, run, start, edge, z, if stone { span } else { 1.5 }, 1.5, 5.0, rail)
+            }
+            run_part(mut mesh, run, start, edge, z + 4.5, span, 1.5, 1.0, rail)
+            if metal { run_part(mut mesh, run, start, edge, z + 2.0, span, 1.5, 0.8, rail) }
+        }
+    }
+}
+
+priv fn waterways(mut mesh: Vec<f32>, grid: Grid, zones: GenZones, seed: u32) {
+    let path = river_path_points(zones.river, seed, width(grid), height(grid), 4.0)
+    channel_mesh(mut mesh, grid, zones, seed, path, 0.0)
+    for branch in zones.river.branches {
+        channel_mesh(mut mesh, grid, zones, seed, branch.points, branch.halfWidth)
+    }
+    for b in zones.bridges { bridge_mesh(mut mesh, grid, b) }
+}

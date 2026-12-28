@@ -1,0 +1,118 @@
+namespace lastline
+
+priv fn army_fixture() -> Sector {
+    Sector { grid: Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) },
+        initial: Deployment { units: [], points: 22, integrity: 20, nextEntityId: 17, seed: 11 },
+        waves: [Wave { label: "Test", composition: [], spawnIntervalSeconds: 2.0 }] }
+}
+
+test "army identity and role costs follow the reference without sharing the combat stream" {
+    let sector = army_fixture()
+    let d = Defense {}
+    let pos = Point { x: 324.0, y: 588.0 }
+    assert army_count() == 18
+    assert army_deploy(mut sector, mut d, pos, army_count()).is_none()
+    assert army_deploy(mut sector, mut d, pos, 10).is_none()
+    assert d.points == 22 && sector.initial.nextEntityId == 17
+    assert deploy(mut sector, mut d, pos) is .Some(17)
+    assert personnel_name(sector.initial.units[0]) == "Pvt Frank Wright"
+    assert personnel_role(sector.initial.units[0]) == "Rifleman"
+    sector.initial.units[0].xp = 9
+    assert personnel_name(sector.initial.units[0]) == "TSgt Frank Wright"
+    assert army_deploy(mut sector, mut d, pos, 2) is .Some(18)
+    assert army_deploy(mut sector, mut d, pos, 2) is .Some(19)
+    assert army_deploy(mut sector, mut d, pos, 2) is .Some(20)
+    assert d.points == 0 && army_label(2, sector) == "Medic (7)"
+    assert army_label(0, sector) == "Rifleman (4)"
+    sector.initial.units[1].health = 0.0
+    assert army_cost(2, sector) == 6
+}
+
+test "medic treats infantry up to role health and earns a promotion" {
+    let sector = army_fixture()
+    let d = Defense {}
+    let pos = Point { x: 324.0, y: 588.0 }
+    assert army_deploy(mut sector, mut d, pos, 1) is .Some(17)
+    assert army_deploy(mut sector, mut d, pos, 2) is .Some(18)
+    sector.initial.units[0].health = 95.0
+    support_team(mut sector.initial.units, sector.grid)
+    assert sector.initial.units[0].health == 115.0
+    assert sector.initial.units[1].xp == 1 && sector.initial.units[1].cooldown == 90
+    assert sector.initial.units[1].grenades == 0
+    assert army_weapon(1).burst == 12
+}
+
+test "specialist save retains identity ammunition and weapon fallback" {
+    let sector = army_fixture()
+    let d = Defense {}
+    let pos = Point { x: 324.0, y: 588.0 }
+    assert army_deploy(mut sector, mut d, pos, 4) is .Some(17)
+    let snapshot = Snapshot { sector: move sector, defense: d, battle: Battle { rng: 11 } }
+    let .Some(saved) = decode_snapshot(std.json.encode(snapshot)) else {
+        assert false
+        return
+    }
+    let unit = saved.sector.initial.units[0].clone()
+    assert personnel_name(unit) == "Pvt Frank Wright"
+    assert unit.special_ammo == 4 && saved.battle.rng == 11
+    assert shot_weapon(unit, true, true).damage == 95.0
+    assert shot_weapon(unit, true, false).damage == 34.0
+    unit.special_ammo = 0
+    assert shot_weapon(unit, true, true).damage == 34.0
+}
+
+test "friendly anti tank crew faces north and sets up for four seconds" {
+    let crew = Soldier { id: 1, specialty: 15, health: 135.0, pos: Point { x: 200.0, y: 600.0 } }
+    let north = Point { x: 200.0, y: 400.0 }
+    for _ in 0..119 { assert !update_crew(mut crew, .Some(north), false) }
+    assert update_crew(mut crew, .Some(north), false)
+    assert !update_crew(mut crew, .Some(north), true)
+}
+
+test "supply officer spends one crate to restore mortar bombs" {
+    let sector = army_fixture()
+    let d = Defense {}
+    let pos = Point { x: 324.0, y: 588.0 }
+    assert army_deploy(mut sector, mut d, pos, 3) is .Some(17)
+    assert army_deploy(mut sector, mut d, pos, 9) is .Some(18)
+    sector.initial.units[1].special_ammo = 0
+    support_team(mut sector.initial.units, sector.grid)
+    assert sector.initial.units[0].supply_stock == 19
+    assert sector.initial.units[1].special_ammo == 6
+    let targets: Vec<Soldier> = [Soldier { id: 21, pos: Point { x: 324.0, y: 200.0 }, health: 60.0 }]
+    let rng: u32 = 11
+    let score = mortar_fire(mut sector.initial.units[1], mut targets, mut sector.grid, 1, Point { x: 324.0, y: 200.0 }, mut rng)
+    assert score == 10 && sector.initial.units[1].special_ammo == 5
+    assert sector.initial.units[1].xp == 1 && sector.initial.units[1].cooldown == 480
+}
+
+test "friendly specialist import keeps the weapon separate from enemy archetypes" {
+    let bytes = std.bytes.of_str(r#"{"id":17,"role":"grenadier","health":95,"specialistAmmo":2,"pos":{"x":324,"y":588}}"#)
+    let root = std.json.Cursor.new(bytes.view_of())
+    let parsed: Option<Soldier> = try { ts_soldier(root, true, 11)? } catch { std.json.Bad { .. } => .None }
+    let .Some(unit) = parsed else {
+        assert false
+        return
+    }
+    assert unit.specialty == 16 && unit.role == 0 && unit.special_ammo == 2
+    assert unit.grenades == 0 && personnel_name(unit) == "Pvt Frank Wright"
+}
+
+test "medical supplies skip healthy specialists and respect role health in both rosters" {
+    let sector = army_fixture()
+    let d = Defense {}
+    let b = Battle { rng: 11 }
+    sector.initial.units.push(Soldier { id: 1, pos: Point { x: 324.0, y: 588.0 }, specialty: 5, health: 80.0 })
+    sector.initial.units.push(Soldier { id: 2, pos: Point { x: 324.0, y: 588.0 }, specialty: 1, health: 104.0 })
+    d.campaign.sector_supply_pending = true
+    assert !claim_sector_supply_medical(mut b, mut sector, mut d, 1)
+    assert claim_supply_medical_auto(mut b, mut sector, mut d)
+    assert sector.initial.units[1].health == 115.0
+    d.campaign.sector_supply_pending = true
+    assert !claim_supply_medical_auto(mut b, mut sector, mut d)
+    b.recovering.push(Soldier { id: 3, pos: Point { x: 324.0, y: 588.0 }, specialty: 5, health: 56.0 })
+    assert claim_supply_medical_auto(mut b, mut sector, mut d)
+    assert sector.initial.units[2].health == 80.0
+    assert !d.campaign.sector_supply_pending
+}
