@@ -13,6 +13,7 @@ priv struct Scene {
     air: Vec<AirSprite> = []
     seed: u32 = 0
     damage_revision: u64 = 0
+    notice: str = ""
 }
 
 @derive(Copy)

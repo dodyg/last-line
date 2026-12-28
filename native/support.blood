@@ -8,6 +8,7 @@ priv struct FieldWork {
     pos: Point = Point { x: 0.0, y: 0.0 }
     remaining: u64 = 0
     builder: u64 = 0
+    cut_ticks: u64 = 0
 }
 
 @derive(Copy, std.Json)

@@ -29,6 +29,7 @@ priv fn valid_orders(sector: Sector) -> bool {
     let pending: u64 = 0
     for w in sector.grid.works {
         if w.kind >= 9 || !field_point(w.pos, sector.grid) || w.id == 0 { return false }
+        if w.cut_ticks > 179 || (w.kind != 0 && w.cut_ticks != 0) { return false }
         if w.remaining > 0 {
             pending += 1
             if pending > 100 || w.remaining > support_duration(w.kind) { return false }
@@ -52,6 +53,7 @@ priv fn usable(snapshot: Snapshot) -> bool {
         snapshot.sector.initial.units.len() + snapshot.battle.crossed.len() + snapshot.battle.recovering.len() <= roster_limit(grid) &&
         (snapshot.battle.crossed.is_empty() || captured(d, snapshot.sector)) &&
         snapshot.battle.attackers.len() <= 26 &&
+        valid_demolition(snapshot.battle, grid) &&
         (!snapshot.battle.active || (d.integrity > 0 && (c.endless || d.cleared < waves) &&
             snapshot.battle.wave_index == d.cleared)) &&
         d.integrity <= 20 && d.points <= 999

@@ -20,6 +20,8 @@ priv struct Battle {
     seed: u32 = 0
     interval_ticks: f64 = 66.0
     wave_label: str = ""
+    sappers: Vec<SapperTeam> = []
+    charges: Vec<DemolitionCharge> = []
 }
 
 priv fn captured(d: Defense, sector: Sector) -> bool {
@@ -270,6 +272,19 @@ priv fn enemy_health(role: u64) -> f64 {
 }
 priv fn enemy_skill(role: u64) -> f64 {
     if role == 2 { 0.75 } else if role == 3 { 0.74 } else if role == 5 { 0.7 } else if role == 6 { 0.76 } else if role == 7 { 0.85 } else if role == 8 { 0.82 } else if role == 9 { 0.7 } else if role == 10 { 1.05 } else if role == 11 { 0.68 } else if role == 12 { 0.62 } else { 0.8 }
+}
+
+priv fn enemy_base_speed(role: u64) -> f64 {
+    if role == 1 { 21.0 } else if role == 2 { 34.0 } else if role == 3 { 28.0 } else if role == 4 { 29.0 } else if role == 5 { 78.0 } else if role == 6 { 27.0 } else if role == 7 { 27.0 } else if role == 8 { 11.0 } else if role == 9 { 20.0 } else if role == 10 { 25.0 } else if role == 11 { 37.0 } else if role == 12 { 23.0 } else { 26.0 }
+}
+
+priv fn enemy_breaks_through(id: u64, role: u64, at: Point, mut attackers: Vec<Soldier>, mut d: Defense) {
+    for j in 0..attackers.len() {
+        if attackers[j].id != id && attackers[j].health > 0.0 && distance2(attackers[j].pos, at) <= 128.0 * 128.0 {
+            attackers[j].morale = std.num.max(0.0, attackers[j].morale - 10.0)
+        }
+    }
+    breakthrough(mut d, if role == 8 { 3 } else if role == 6 { 2 } else { 1 })
 }
 
 priv fn kill_value(role: u64) -> u64 { if role == 1 { 22 } else { 10 } }
@@ -715,6 +730,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         sync_riders(mut sector.initial.units, sector.grid)
         b.tick += 1
         update_weather(mut sector.grid, d, b.tick)
+        demolition_step(mut b, mut d, mut sector)
         if d.prep_ticks > 0 && !captured(d, sector) {
             d.prep_ticks -= 1
             if d.prep_ticks == 0 {
@@ -764,21 +780,27 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         if a.sapper_team {
             let sapper = b.attackers[b.attackers.len() - 1].clone()
             let offsets: Vec<f64> = [-20.0, 20.0]
+            let escort_ids: Vec<u64> = []
             let escort_index: u64 = 0
             for offset in offsets {
                 let desired = Point { x: sapper.pos.x + offset, y: sapper.pos.y - 20.0 }
                 let point = if desired.y < 0.0 { desired } else if snap(sector.grid, desired, 2) is .Some(candidate) { candidate } else { desired }
                 let id = sector.initial.nextEntityId
                 sector.initial.nextEntityId += 1
+                escort_ids.push(id)
                 let escort = Soldier { id, role: 0, wave_slot: slot + escort_index + 1, pos: point, health: 70.0, training: training(sector.initial.seed, id, 0.8), sapper_leader: sapper.id }
                 escort.lane = sapper.lane
                 repath_enemy(mut escort, sector.grid, style)
                 b.attackers.push(move escort)
                 escort_index += 1
             }
+            let team_id = sector.initial.nextEntityId
             sector.initial.nextEntityId += 1
+            b.sappers.push(SapperTeam { id: team_id, sapper_id: sapper.id,
+                escort0: escort_ids[0], escort1: escort_ids[1], next_plan_tick: b.tick })
         }
     }
+    demolition_step(mut b, mut d, mut sector)
     let wheels: Vec<VehicleStart> = []
     for i in 0..b.attackers.len() {
         let unit = b.attackers[i]
@@ -864,6 +886,47 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
             b.attackers[idx] = enemy
             continue
         }
+        let team_index = sapper_team_index(b.sappers, enemy.id)
+        let on_mission = false
+        if team_index < b.sappers.len() {
+            let team = b.sappers[team_index]
+            if team.charge_id != 0 || team.has_target {
+                let sapper_pos: Option<Point> = .None
+                for other in b.attackers {
+                    if other.id == team.sapper_id && other.health > 0.0 { sapper_pos = .Some(other.pos); break }
+                }
+                let _mission = sapper_mission_step(mut enemy, mut sector.grid, team, b.charges, sapper_pos, b.tick)
+                let moved = sapper_advance(mut enemy, sector.grid, b.tick)
+                if enemy.id == team.sapper_id {
+                    enemy.target_id = 0
+                    enemy.burst_remaining = 0
+                } else if !moved && !enemy.pinned && enemy.pos.y >= 0.0 {
+                    let aim = acquire(enemy, sector.initial.units, sector.grid, b.tick, false)
+                    if aim < sector.initial.units.len() {
+                        enemy.engaged = true
+                        enemy.target_id = sector.initial.units[aim].id
+                        let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0)
+                        if killed > 0 { b.losses += killed }
+                    } else {
+                        enemy.engaged = false
+                        enemy.target_id = 0
+                    }
+                }
+                on_mission = true
+            }
+        }
+        if !on_mission && enemy.role == 3 && sapper_wire_behavior(mut enemy, mut sector.grid, b.tick) {
+            let _moved = sapper_advance(mut enemy, sector.grid, b.tick)
+            on_mission = true
+        }
+        if on_mission {
+            if enemy.pos.y >= height(sector.grid) - 56.0 {
+                enemy.health = 0.0
+                enemy_breaks_through(enemy.id, enemy.role, enemy.pos, mut b.attackers, mut d)
+            }
+            b.attackers[idx] = enemy
+            continue
+        }
         let was_engaged = enemy.engaged
         let target_index = acquire(enemy, sector.initial.units, sector.grid, b.tick, false)
         let engaged = target_index < sector.initial.units.len()
@@ -937,8 +1000,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
             if enemy.role == 1 && enemy.packing_ticks > 0 {
                 enemy.packing_ticks -= 1
             } else {
-                let enemy_base = if enemy.role == 1 { 21.0 } else if enemy.role == 2 { 34.0 } else if enemy.role == 3 { 28.0 } else if enemy.role == 4 { 29.0 } else if enemy.role == 5 { 78.0 } else if enemy.role == 6 { 27.0 } else if enemy.role == 7 { 27.0 } else if enemy.role == 8 { 11.0 } else if enemy.role == 9 { 20.0 } else if enemy.role == 10 { 25.0 } else if enemy.role == 11 { 37.0 } else if enemy.role == 12 { 23.0 } else { 26.0 }
-                moved_enemy = advance_unit(mut enemy, sector.grid, enemy_base, b.tick)
+                moved_enemy = advance_unit(mut enemy, sector.grid, enemy_base_speed(enemy.role), b.tick)
             }
             if enemy.running && moved_enemy {
                 enemy.stamina = std.num.max(0.0, enemy.stamina - 1.0 / (240.0 * enemy.training.endurance))
@@ -957,14 +1019,8 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         let target_pos: Option<Point> = if engaged { .Some(sector.initial.units[target_index].pos) } else { .None }
         let crew_ready = update_crew(mut enemy, target_pos, moved_enemy)
         if enemy.pos.y >= height(sector.grid) - 56.0 {
-            let at = enemy.pos
             enemy.health = 0.0
-            for j in 0..b.attackers.len() {
-                if j != idx && b.attackers[j].health > 0.0 && distance2(b.attackers[j].pos, at) <= 128.0 * 128.0 {
-                    b.attackers[j].morale = std.num.max(0.0, b.attackers[j].morale - 10.0)
-                }
-            }
-            breakthrough(mut d, if enemy.role == 8 { 3 } else if enemy.role == 6 { 2 } else { 1 })
+            enemy_breaks_through(enemy.id, enemy.role, enemy.pos, mut b.attackers, mut d)
         } else if !advancing && enemy.pos.y >= 0.0 && crew_ready {
             let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0)
             if killed > 0 { b.losses += killed }

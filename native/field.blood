@@ -696,6 +696,11 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             visual_step(mut scene, mut battle, mut d, mut sector)
             cross_north(mut battle, mut sector, mut d)
         }
+        if scene.notice.len() > 0 {
+            note = scene.notice.clone()
+            note_until = now + 3500.0
+            scene.notice = ""
+        }
         if gate && gate_phase >= 6 && !planning && d.integrity > 0 && battle.map_number == 1 {
             let unit = sector.initial.units[0]
             if unit.health > 0.0 && distance2(unit.pos, gate_plan_origin) > 1.0 { gate_moved = true }
@@ -796,6 +801,7 @@ priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom:
     if scene.enabled { draw_models(mut scene, sector, battle) }
     if !scene.enabled { overhead(sector.grid) }
     support_draw(d, sector.grid, scene.enabled)
+    sapper_draw(battle, sector.grid, scene.enabled)
     markings(sector.grid, scene.enabled)
     if operation_mode(d.campaign) && d.integrity > 0 && !d.campaign.victory && !captured(d, sector) {
         let target = projected(sector.grid, campaign_target(d.campaign), scene.enabled)

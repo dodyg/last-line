@@ -1,0 +1,694 @@
+namespace lastline
+
+// Enemy demolition teams mirror the reference: a sapper with two rifle escorts
+// searches for a nearby player-built work, garrisoned building or bridge, plants
+// a charge and the whole team withdraws before the fuse burns out.
+
+@derive(Copy, std.Json)
+priv struct DemolitionTarget {
+    // 1 sandbag, 3 trench, 4 bunker, 5 bridge cell, 13 building
+    kind: u64 = 0
+    id: u64 = 0
+}
+
+@derive(std.Json)
+priv struct SapperTeam {
+    id: u64 = 0
+    sapper_id: u64 = 0
+    escort0: u64 = 0
+    escort1: u64 = 0
+    has_target: bool = false
+    target: DemolitionTarget = DemolitionTarget {}
+    plant_x: f64 = 0.0
+    plant_y: f64 = 0.0
+    plant_ticks: u64 = 0
+    next_plan_tick: u64 = 0
+    charge_id: u64 = 0
+}
+
+@derive(Copy, std.Json)
+priv struct DemolitionCharge {
+    id: u64 = 0
+    unit_id: u64 = 0
+    target: DemolitionTarget = DemolitionTarget {}
+    x: f64 = 0.0
+    y: f64 = 0.0
+    ticks_remaining: u64 = 0
+}
+
+priv struct DemolitionSite {
+    target: DemolitionTarget
+    pos: Point
+    priority: f64
+    approaches: Vec<Point>
+}
+
+priv fn demolition_site_count() -> u64 { 5 }
+priv fn sapper_seek() -> f64 { 480.0 }
+priv fn sapper_plant_reach() -> f64 { 18.0 }
+priv fn sapper_plant_ticks() -> u64 { 120 }
+priv fn sapper_fuse_ticks() -> u64 { 240 }
+priv fn sapper_blast_radius() -> f64 { 64.0 }
+priv fn sapper_blast_damage() -> f64 { 180.0 }
+priv fn sapper_structural_damage() -> f64 { 700.0 }
+
+priv fn same_demolition_target(a: DemolitionTarget, b: DemolitionTarget) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+priv fn demolition_target_valid(grid: Grid, target: DemolitionTarget) -> bool {
+    if target.id == 0 { return false }
+    if target.kind == 1 || target.kind == 3 || target.kind == 4 || target.kind == 13 { return true }
+    if target.kind == 5 { return target.id < grid.kinds.len() }
+    false
+}
+
+priv fn valid_demolition(b: Battle, grid: Grid) -> bool {
+    if b.sappers.len() > 100 || b.charges.len() > 200 { return false }
+    let members: Vec<u64> = []
+    for i in 0..b.sappers.len() {
+        let team = b.sappers[i]
+        if team.id == 0 || team.sapper_id == 0 || team.escort0 == 0 || team.escort1 == 0 { return false }
+        let ids: Vec<u64> = [team.sapper_id, team.escort0, team.escort1]
+        for id in ids {
+            for other in members { if other == id { return false } }
+            members.push(id)
+        }
+        for j in 0..i { if b.sappers[j].id == team.id { return false } }
+        if team.has_target {
+            if !demolition_target_valid(grid, team.target) { return false }
+            if team.plant_ticks > sapper_plant_ticks() { return false }
+            if team.plant_x < 0.0 || team.plant_x > width(grid) || team.plant_y < 0.0 || team.plant_y > height(grid) { return false }
+        } else if team.plant_ticks != 0 || team.plant_x != 0.0 || team.plant_y != 0.0 {
+            return false
+        }
+        if team.charge_id != 0 {
+            let found = for c in b.charges { if c.id == team.charge_id { break true } } else { false }
+            if !found { return false }
+        }
+    }
+    for i in 0..b.charges.len() {
+        let charge = b.charges[i]
+        if charge.id == 0 || charge.unit_id == 0 || charge.ticks_remaining == 0 || charge.ticks_remaining > sapper_fuse_ticks() { return false }
+        if !demolition_target_valid(grid, charge.target) { return false }
+        if charge.x < 0.0 || charge.x > width(grid) || charge.y < 0.0 || charge.y > height(grid) { return false }
+        for j in 0..i { if b.charges[j].id == charge.id { return false } }
+    }
+    true
+}
+
+priv fn demolition_destroyed_notice(kind: u64) -> str {
+    if kind == 1 { "Sandbags destroyed! The position has lost its cover." }
+    else if kind == 3 { "Trench collapsed! The position has lost its protection." }
+    else if kind == 4 { "Bunker demolished! Its occupants have lost their cover." }
+    else if kind == 5 { "Bridge demolished! The crossing is now water. Engineers can build a replacement pontoon." }
+    else if kind == 13 { "Building demolished by enemy sappers!" }
+    else { "Enemy demolition charge detonated!" }
+}
+
+priv fn demolition_target_label(grid: Grid, target: DemolitionTarget) -> str {
+    if target.kind == 13 {
+        for site in grid.buildings {
+            if site.id == target.id && site.name.len() > 0 { return site.name.clone() }
+        }
+        return "building"
+    }
+    if target.kind == 1 { "sandbag" }
+    else if target.kind == 3 { "trench" }
+    else if target.kind == 4 { "bunker" }
+    else if target.kind == 5 { "bridge" }
+    else { "position" }
+}
+
+priv fn demolition_target_present(grid: Grid, target: DemolitionTarget) -> bool {
+    if target.kind == 1 || target.kind == 3 || target.kind == 4 {
+        for w in grid.works {
+            if w.id == target.id && w.kind == target.kind && w.remaining == 0 && w.health > 0.0 { return true }
+        }
+        return false
+    }
+    if target.kind == 13 {
+        for site in grid.buildings {
+            if site.id == target.id && building_standing(site) { return true }
+        }
+        return false
+    }
+    if target.kind == 5 {
+        return target.id < grid.kinds.len() && grid.kinds[target.id] == 10
+    }
+    false
+}
+
+// All connected kind-10 bridge deck cells containing the given cell.
+priv fn bridge_component(grid: Grid, start: u64) -> Vec<u64> {
+    let cells: Vec<u64> = []
+    if start >= grid.kinds.len() || grid.kinds[start] != 10 { return cells }
+    let seen = Vec.filled<bool>(grid.kinds.len(), false)
+    let stack: Vec<u64> = [start]
+    seen[start] = true
+    while !stack.is_empty() {
+        let cell = stack.pop() ?? 0
+        cells.push(cell)
+        let col = (cell % grid.cols).to_i64()
+        let row = (cell / grid.cols).to_i64()
+        if col > 0 {
+            let n = cell - 1
+            if !seen[n] && grid.kinds[n] == 10 { seen[n] = true; stack.push(n) }
+        }
+        if col + 1 < grid.cols.to_i64() {
+            let n = cell + 1
+            if !seen[n] && grid.kinds[n] == 10 { seen[n] = true; stack.push(n) }
+        }
+        if row > 0 {
+            let n = cell - grid.cols
+            if !seen[n] && grid.kinds[n] == 10 { seen[n] = true; stack.push(n) }
+        }
+        if row + 1 < grid.rows.to_i64() {
+            let n = cell + grid.cols
+            if !seen[n] && grid.kinds[n] == 10 { seen[n] = true; stack.push(n) }
+        }
+    }
+    cells
+}
+
+priv fn bridge_target_id(grid: Grid, cell: u64) -> u64 {
+    let cells = bridge_component(grid, cell)
+    let first: u64 = cell
+    for c in cells { if c < first { first = c } }
+    first
+}
+
+priv fn bridge_component_bounds(grid: Grid, target_id: u64) -> DemolitionSite {
+    let cells = bridge_component(grid, target_id)
+    let cell = grid.cell.to_f64()
+    let mut_site = DemolitionSite { target: DemolitionTarget { kind: 5, id: target_id },
+        pos: Point { x: 0.0, y: 0.0 }, priority: 1.0, approaches: [] }
+    if cells.is_empty() { return mut_site }
+    let min_col = cells[0] % grid.cols
+    let max_col = min_col
+    let min_row = cells[0] / grid.cols
+    let max_row = min_row
+    for c in cells {
+        let col = c % grid.cols
+        let row = c / grid.cols
+        if col < min_col { min_col = col }
+        if col > max_col { max_col = col }
+        if row < min_row { min_row = row }
+        if row > max_row { max_row = row }
+    }
+    let width_px = (max_col - min_col + 1).to_f64() * cell
+    let height_px = (max_row - min_row + 1).to_f64() * cell
+    let centre = Point { x: (min_col.to_f64() + max_col.to_f64() + 1.0) * cell / 2.0,
+        y: (min_row.to_f64() + max_row.to_f64() + 1.0) * cell / 2.0 }
+    let horizontal = width_px >= height_px
+    let half = if horizontal { width_px / 2.0 } else { height_px / 2.0 }
+    let offset = half + cell / 2.0
+    let first = if horizontal { Point { x: centre.x - offset, y: centre.y } } else { Point { x: centre.x, y: centre.y - offset } }
+    let second = if horizontal { Point { x: centre.x + offset, y: centre.y } } else { Point { x: centre.x, y: centre.y + offset } }
+    mut_site.target = DemolitionTarget { kind: 5, id: target_id }
+    mut_site.pos = centre
+    mut_site.priority = 1.0
+    mut_site.approaches = [first, second]
+    mut_site
+}
+
+priv fn demolition_sites(grid: Grid, friendly: Vec<Soldier>) -> Vec<DemolitionSite> {
+    let sites: Vec<DemolitionSite> = []
+    for w in grid.works {
+        if w.remaining != 0 || w.health <= 0.0 { continue }
+        if w.kind != 1 && w.kind != 3 && w.kind != 4 { continue }
+        let priority: f64 = if w.kind == 3 || w.kind == 4 { 2.0 } else { 1.0 }
+        let approaches: Vec<Point> = if w.kind == 1 {
+            [Point { x: w.pos.x, y: w.pos.y - 24.0 }, Point { x: w.pos.x - 24.0, y: w.pos.y },
+                Point { x: w.pos.x + 24.0, y: w.pos.y }, Point { x: w.pos.x, y: w.pos.y + 24.0 }]
+        } else if w.kind == 3 {
+            [Point { x: w.pos.x, y: w.pos.y - 28.0 }, Point { x: w.pos.x, y: w.pos.y + 28.0 },
+                Point { x: w.pos.x - 48.0, y: w.pos.y }, Point { x: w.pos.x + 48.0, y: w.pos.y }]
+        } else {
+            [Point { x: w.pos.x, y: w.pos.y - 36.0 }, Point { x: w.pos.x - 36.0, y: w.pos.y },
+                Point { x: w.pos.x + 36.0, y: w.pos.y }, Point { x: w.pos.x, y: w.pos.y + 36.0 }]
+        }
+        sites.push(DemolitionSite { target: DemolitionTarget { kind: w.kind, id: w.id },
+            pos: w.pos, priority, approaches })
+    }
+    for i in 0..grid.buildings.len() {
+        let site = grid.buildings[i]
+        if !building_standing(site) { continue }
+        let occupied = for unit in friendly {
+            if unit.health > 0.0 && unit.aboard == 0 && unit.building_site == i + 1 { break true }
+        } else { false }
+        if !occupied { continue }
+        let cell = grid.cell.to_f64()
+        let w = site.cols.to_f64() * cell
+        let h = site.rows.to_f64() * cell
+        let pos = Point { x: site.pos.x + w / 2.0, y: site.pos.y + h / 2.0 }
+        let approaches: Vec<Point> = []
+        let offset = cell / 2.0
+        while offset < w {
+            approaches.push(Point { x: site.pos.x + offset, y: site.pos.y - cell / 2.0 })
+            approaches.push(Point { x: site.pos.x + offset, y: site.pos.y + h + cell / 2.0 })
+            offset += cell
+        }
+        offset = cell / 2.0
+        while offset < h {
+            approaches.push(Point { x: site.pos.x - cell / 2.0, y: site.pos.y + offset })
+            approaches.push(Point { x: site.pos.x + w + cell / 2.0, y: site.pos.y + offset })
+            offset += cell
+        }
+        sites.push(DemolitionSite { target: DemolitionTarget { kind: 13, id: site.id },
+            pos, priority: 3.0, approaches })
+    }
+    let seen = Vec.filled<bool>(grid.kinds.len(), false)
+    for cell in 0..grid.kinds.len() {
+        if seen[cell] || grid.kinds[cell] != 10 { continue }
+        let cells = bridge_component(grid, cell)
+        let first: u64 = cell
+        for c in cells { seen[c] = true; if c < first { first = c } }
+        let bridge = bridge_component_bounds(grid, first)
+        if !bridge.approaches.is_empty() { sites.push(move bridge) }
+    }
+    sites
+}
+
+priv fn sapper_team_index(teams: Vec<SapperTeam>, unit_id: u64) -> u64 {
+    for i in 0..teams.len() {
+        let team = teams[i]
+        if team.sapper_id == unit_id || team.escort0 == unit_id || team.escort1 == unit_id { return i }
+    }
+    teams.len()
+}
+
+priv fn sapper_team_for_target(teams: Vec<SapperTeam>, team_id: u64, target: DemolitionTarget) -> bool {
+    for team in teams {
+        if team.id != team_id && team.has_target && same_demolition_target(team.target, target) { return true }
+    }
+    false
+}
+
+priv fn site_score(site: DemolitionSite, from: Point) -> f64 {
+    std.f64.sqrt(distance2(from, site.pos)) / site.priority
+}
+
+// Assign reachable demolition missions at most every two seconds per team.
+priv fn plan_sapper_teams(mut b: Battle, sector: Sector) {
+    if b.sappers.is_empty() { return }
+    let grid = sector.grid
+    let sites = demolition_sites(grid, sector.initial.units)
+    if sites.is_empty() { return }
+    for ti in 0..b.sappers.len() {
+        let team = b.sappers[ti]
+        if team.has_target || team.charge_id != 0 || b.tick < team.next_plan_tick { continue }
+        b.sappers[ti].next_plan_tick = b.tick + 60
+        let sapper_index = b.attackers.len()
+        for i in 0..b.attackers.len() {
+            let candidate = b.attackers[i]
+            if candidate.id == team.sapper_id && candidate.health > 0.0 { sapper_index = i; break }
+        }
+        if sapper_index >= b.attackers.len() { continue }
+        let sapper = b.attackers[sapper_index].clone()
+        if sapper.pinned || sapper.building_site != 0 || sapper.pos.y < 0.0 { continue }
+        let order: Vec<u64> = []
+        for i in 0..sites.len() { order.push(i) }
+        let k = order.len()
+        while k > 1 {
+            k -= 1
+            for j in 0..k {
+                if site_score(sites[order[j + 1]], sapper.pos) < site_score(sites[order[j]], sapper.pos) {
+                    let temp = order[j]
+                    order[j] = order[j + 1]
+                    order[j + 1] = temp
+                }
+            }
+        }
+        let assigned = false
+        for oi in 0..order.len() {
+            if assigned { break }
+            let site = sites[order[oi]]
+            if distance2(sapper.pos, site.pos) > sapper_seek() * sapper_seek() { continue }
+            if sapper_team_for_target(b.sappers, team.id, site.target) { continue }
+            let aids: Vec<u64> = []
+            for a in 0..site.approaches.len() { aids.push(a) }
+            let n = aids.len()
+            let m = n
+            while m > 1 {
+                m -= 1
+                for j in 0..m {
+                    let da = distance2(sapper.pos, site.approaches[aids[j + 1]])
+                    let db = distance2(sapper.pos, site.approaches[aids[j]])
+                    if da < db {
+                        let temp = aids[j]
+                        aids[j] = aids[j + 1]
+                        aids[j + 1] = temp
+                    }
+                }
+            }
+            for ai in 0..aids.len() {
+                let raw = site.approaches[aids[ai]]
+                let .Some(approach) = snap(grid, raw, 1) else { continue }
+                if approach.x < 8.0 || approach.y < 8.0 || approach.x > width(grid) - 8.0 || approach.y > height(grid) - 8.0 { continue }
+                if approach.y >= height(grid) - 56.0 - 4.0 { continue }
+                let cell = grid.cell.to_f64() * 0.75
+                let touches = for point in site.approaches {
+                    if distance2(point, approach) <= cell * cell { break true }
+                } else { false }
+                if !touches { continue }
+                let path = route(grid, sapper.pos, approach)
+                if path.is_empty() { continue }
+                b.sappers[ti].has_target = true
+                b.sappers[ti].target = site.target
+                b.sappers[ti].plant_x = approach.x
+                b.sappers[ti].plant_y = approach.y
+                b.sappers[ti].plant_ticks = 0
+                b.attackers[sapper_index].route = path
+                assigned = true
+                break
+            }
+        }
+    }
+}
+
+// One simulation step of charge fuses, planting progress and team cleanup.
+priv fn demolition_step(mut b: Battle, mut d: Defense, mut sector: Sector) {
+    if b.sappers.is_empty() && b.charges.is_empty() { return }
+    if !b.charges.is_empty() {
+        for i in 0..b.charges.len() {
+            if b.charges[i].ticks_remaining > 0 { b.charges[i].ticks_remaining -= 1 }
+        }
+        let due: Vec<DemolitionCharge> = []
+        let keep: Vec<DemolitionCharge> = []
+        for i in 0..b.charges.len() {
+            let charge = b.charges[i]
+            if charge.ticks_remaining == 0 { due.push(charge) } else { keep.push(charge) }
+        }
+        b.charges = move keep
+        for charge in due { detonate_demolition_charge(mut b, mut d, mut sector, charge) }
+    }
+    if b.sappers.is_empty() { return }
+    let live: Vec<SapperTeam> = []
+    for i in 0..b.sappers.len() {
+        let team = b.sappers[i]
+        if team.charge_id != 0 {
+            let exists = for c in b.charges { if c.id == team.charge_id { break true } } else { false }
+            if exists { live.push(team) }
+            continue
+        }
+        let sapper_alive = for unit in b.attackers {
+            if unit.id == team.sapper_id && unit.health > 0.0 { break true }
+        } else { false }
+        if !sapper_alive {
+            for j in 0..b.attackers.len() {
+                if b.attackers[j].sapper_leader == team.sapper_id { b.attackers[j].route.clear() }
+            }
+            continue
+        }
+        live.push(team)
+    }
+    b.sappers = move live
+    let grid = sector.grid
+    for ti in 0..b.sappers.len() {
+        let team = b.sappers[ti]
+        if team.charge_id != 0 { continue }
+        if team.has_target && !demolition_target_present(grid, team.target) {
+            b.sappers[ti].has_target = false
+            b.sappers[ti].plant_x = 0.0
+            b.sappers[ti].plant_y = 0.0
+            b.sappers[ti].plant_ticks = 0
+            b.sappers[ti].next_plan_tick = b.tick + 60
+            for unit in mut b.attackers { if unit.id == team.sapper_id { unit.route.clear() } }
+            continue
+        }
+        if !team.has_target { continue }
+        let si = b.attackers.len()
+        for i in 0..b.attackers.len() {
+            let unit = b.attackers[i]
+            if unit.id == team.sapper_id && unit.health > 0.0 { si = i; break }
+        }
+        if si >= b.attackers.len() { continue }
+        let sapper = b.attackers[si].clone()
+        let plant = Point { x: team.plant_x, y: team.plant_y }
+        if distance2(sapper.pos, plant) <= sapper_plant_reach() * sapper_plant_reach() &&
+            !sapper.pinned && sapper.suppression < 12.0 && sapper.building_site == 0 {
+            b.sappers[ti].plant_ticks += 1
+            if b.sappers[ti].plant_ticks >= sapper_plant_ticks() {
+                let id = sector.initial.nextEntityId
+                sector.initial.nextEntityId += 1
+                b.charges.push(DemolitionCharge { id, unit_id: sapper.id, target: team.target,
+                    x: team.plant_x, y: team.plant_y, ticks_remaining: sapper_fuse_ticks() })
+                b.sappers[ti].charge_id = id
+                for unit in mut b.attackers {
+                    if unit.id == team.sapper_id || unit.sapper_leader == team.sapper_id {
+                        unit.route.clear()
+                        unit.running = false
+                        unit.run_pace = false
+                        unit.target_id = 0
+                        unit.burst_remaining = 0
+                    }
+                }
+            }
+        }
+    }
+    plan_sapper_teams(mut b, sector)
+}
+
+priv fn remove_work_by_id(mut grid: Grid, id: u64) -> bool {
+    for i in 0..grid.works.len() {
+        if grid.works[i].id == id {
+            remove_work(mut grid, i)
+            grid.damage_revision += 1
+            return true
+        }
+    }
+    false
+}
+
+priv fn demolish_bridge_at(mut grid: Grid, cell: u64) {
+    let cells = bridge_component(grid, cell)
+    if cells.is_empty() { return }
+    for c in cells { grid.kinds[c] = 5 }
+    grid.damage_revision += 1
+}
+
+priv fn demolition_hits(mut team: Vec<Soldier>, mut grid: Grid, tick: u64,
+    pos: Point, damage: f64, radius: f64, suppression: f64, friendly: bool) -> u64 {
+    let total: u64 = 0
+    for i in 0..team.len() {
+        let unit = team[i]
+        if unit.health <= 0.0 || distance2(pos, unit.pos) > radius * radius { continue }
+        let scale: f64 = if is_vehicle_role(unit.role) { 1.5 } else { 1.0 }
+        team[i].suppression = std.num.min(30.0, team[i].suppression + suppression)
+        team[i].health -= damage * scale
+        if team[i].health <= 0.0 {
+            record_wreck(mut grid, team[i], tick)
+            total += if friendly { 1 } else { kill_value(team[i].role) }
+        }
+    }
+    total
+}
+
+priv fn detonate_demolition_charge(mut b: Battle, mut d: Defense, mut sector: Sector, charge: DemolitionCharge) {
+    let pos = Point { x: charge.x, y: charge.y }
+    let target = charge.target
+    if demolition_target_present(sector.grid, target) {
+        if target.kind == 4 { let _removed = remove_work_by_id(mut sector.grid, target.id) }
+        else if target.kind == 5 { demolish_bridge_at(mut sector.grid, target.id) }
+    }
+    let radius = sapper_blast_radius()
+    let damage = sapper_blast_damage()
+    scorch(mut sector.grid, pos)
+    damage_works(mut sector.grid, pos, radius, damage)
+    let collapsed: Vec<u64> = []
+    for index in blast_buildings(mut sector.grid, pos, damage, radius) { collapsed.push(index) }
+    if target.kind == 13 {
+        let mut_index = std.u64.MAX
+        for i in 0..sector.grid.buildings.len() {
+            if sector.grid.buildings[i].id == target.id && building_standing(sector.grid.buildings[i]) { mut_index = i; break }
+        }
+        if mut_index < sector.grid.buildings.len() {
+            let extra = std.num.max(0.0, sapper_structural_damage() - damage)
+            if damage_building(mut sector.grid, mut_index, extra) { collapsed.push(mut_index) }
+        }
+    }
+    for index in collapsed {
+        let centre = building_centre(sector.grid, sector.grid.buildings[index])
+        b.losses += collapse_team(mut sector.initial.units, mut sector.grid, index, centre, true, b.tick, mut b.rng)
+        d.score += collapse_team(mut b.attackers, mut sector.grid, index, centre, false, b.tick, mut b.rng)
+    }
+    blast_trees(mut sector.grid, pos, damage, radius)
+    b.losses += demolition_hits(mut sector.initial.units, mut sector.grid, b.tick, pos, damage, radius, 100.0, true)
+    d.score += demolition_hits(mut b.attackers, mut sector.grid, b.tick, pos, damage, radius, 100.0, false)
+}
+
+priv fn wire_distance(w: FieldWork, p: Point) -> f64 {
+    let dx = std.num.max(0.0, std.f64.abs(p.x - w.pos.x) - 36.0)
+    let dy = std.num.max(0.0, std.f64.abs(p.y - w.pos.y) - 8.0)
+    std.f64.sqrt(dx * dx + dy * dy)
+}
+
+// A searching sapper cuts the nearest wire ahead before continuing his advance.
+priv fn sapper_wire_behavior(mut enemy: Soldier, mut grid: Grid, tick: u64) -> bool {
+    if enemy.role != 3 { return false }
+    let best_index = grid.works.len()
+    let best_distance = 1e20
+    for i in 0..grid.works.len() {
+        let w = grid.works[i]
+        if w.kind != 0 || w.remaining != 0 { continue }
+        if w.pos.y < enemy.pos.y - 8.0 - 12.0 { continue }
+        let d = wire_distance(w, enemy.pos)
+        if d > 100.0 { continue }
+        if d < best_distance || (d == best_distance && best_index < grid.works.len() && w.id < grid.works[best_index].id) {
+            best_index = i
+            best_distance = d
+        }
+    }
+    if best_index >= grid.works.len() { return false }
+    let wire = grid.works[best_index]
+    if enemy.pinned {
+        enemy.route.clear()
+        enemy.running = false
+        return true
+    }
+    if best_distance <= 12.0 {
+        enemy.route.clear()
+        enemy.running = false
+        enemy.run_pace = false
+        enemy.target_id = 0
+        enemy.burst_remaining = 0
+        grid.works[best_index].cut_ticks += 1
+        if grid.works[best_index].cut_ticks >= 180 {
+            remove_work(mut grid, best_index)
+            grid.damage_revision += 1
+        }
+        return true
+    }
+    let goal = Point { x: std.num.clamp(enemy.pos.x, wire.pos.x - 32.0, wire.pos.x + 32.0),
+        y: wire.pos.y - 8.0 - 12.0 + 2.0 }
+    let current = if !enemy.route.is_empty() { enemy.route[0] } else { Point { x: -1000.0, y: -1000.0 } }
+    if enemy.route.is_empty() || distance2(current, goal) > 16.0 {
+        let path = route(grid, enemy.pos, goal)
+        if !path.is_empty() { enemy.route = path }
+    }
+    true
+}
+
+// Mission movement for a sapper and his escorts while a target or charge is live.
+priv fn sapper_mission_step(mut enemy: Soldier, mut grid: Grid, team: SapperTeam,
+    charges: Vec<DemolitionCharge>, sapper_pos: Option<Point>, tick: u64) -> bool {
+    if team.charge_id != 0 {
+        let found = false
+        let charge = DemolitionCharge {}
+        for c in charges { if c.id == team.charge_id { charge = c; found = true; break } }
+        if !found { return true }
+        let plant = Point { x: charge.x, y: charge.y }
+        let current = if !enemy.route.is_empty() { enemy.route[0] } else { Point { x: -1000.0, y: -1000.0 } }
+        let safe = sapper_blast_radius() + 36.0
+        if enemy.route.is_empty() || distance2(current, plant) < safe * safe {
+            let offsets: Vec<Point> = [Point { x: 0.0, y: -1.0 }, Point { x: -1.0, y: 0.0 },
+                Point { x: 1.0, y: 0.0 }, Point { x: 0.0, y: 1.0 }]
+            for offset in offsets {
+                let raw = Point { x: plant.x + offset.x * 120.0, y: plant.y + offset.y * 120.0 }
+                let .Some(goal) = snap(grid, raw, 2) else { continue }
+                let clearance = sapper_blast_radius() + 24.0
+                if distance2(goal, plant) < clearance * clearance { continue }
+                if goal.y >= height(grid) - 56.0 { continue }
+                let path = route(grid, enemy.pos, goal)
+                if !path.is_empty() {
+                    enemy.route = path
+                    enemy.run_pace = true
+                    break
+                }
+            }
+        }
+        return true
+    }
+    if !team.has_target { return false }
+    let plant = Point { x: team.plant_x, y: team.plant_y }
+    if enemy.id == team.sapper_id {
+        if distance2(enemy.pos, plant) <= sapper_plant_reach() * sapper_plant_reach() {
+            enemy.route.clear()
+            enemy.running = false
+            enemy.run_pace = false
+            enemy.target_id = 0
+            enemy.burst_remaining = 0
+        } else if !sapper_wire_behavior(mut enemy, mut grid, tick) {
+            let current = if !enemy.route.is_empty() { enemy.route[0] } else { Point { x: -1000.0, y: -1000.0 } }
+            if enemy.route.is_empty() || distance2(current, plant) > 4.0 {
+                let path = route(grid, enemy.pos, plant)
+                if !path.is_empty() { enemy.route = path }
+            }
+        }
+        return true
+    }
+    if sapper_pos is .Some(sp) {
+        if distance2(enemy.pos, sp) <= 64.0 * 64.0 {
+            enemy.route.clear()
+            return true
+        }
+        let current = if !enemy.route.is_empty() { enemy.route[0] } else { Point { x: -1000.0, y: -1000.0 } }
+        if enemy.route.is_empty() || distance2(current, sp) > 48.0 * 48.0 {
+            let side: f64 = if team.escort0 == enemy.id { -24.0 } else { 24.0 }
+            let raw = Point { x: sp.x + side, y: sp.y - 24.0 }
+            if snap(grid, raw, 2) is .Some(goal) {
+                let path = route(grid, enemy.pos, goal)
+                if !path.is_empty() { enemy.route = path }
+            }
+        }
+    }
+    true
+}
+
+priv fn sapper_advance(mut enemy: Soldier, grid: Grid, tick: u64) -> bool {
+    enemy.running = enemy.run_pace && enemy.role != 1 && !enemy.pinned && !enemy.crawling &&
+        !enemy.terrain_crawling && enemy.stance == 0 && enemy.stamina > 0.0
+    let moved = if !enemy.route.is_empty() {
+        advance_unit(mut enemy, grid, enemy_base_speed(enemy.role), tick)
+    } else { false }
+    if enemy.running && moved {
+        enemy.stamina = std.num.max(0.0, enemy.stamina - 1.0 / (240.0 * enemy.training.endurance))
+        if enemy.stamina == 0.0 { enemy.running = false }
+    } else {
+        let recovery: f64 = if moved { 480.0 } else { 300.0 }
+        enemy.stamina = std.num.min(1.0, enemy.stamina + enemy.training.strength / recovery)
+    }
+    if !enemy.running || enemy.route.is_empty() { enemy.run_pace = false }
+    moved
+}
+
+priv fn sapper_draw(battle: Battle, grid: Grid, raised: bool) needs { Desktop } {
+    for team in battle.sappers {
+        if team.charge_id != 0 || !team.has_target { continue }
+        let plant = Point { x: team.plant_x, y: team.plant_y }
+        support_ring(plant, grid, raised, sapper_blast_radius(), 0xe4a052)
+        for unit in battle.attackers {
+            if unit.id != team.sapper_id || unit.health <= 0.0 { continue }
+            let p = projected(grid, unit.pos, raised)
+            let x = p.x.to_f32()
+            let y = p.y.to_f32()
+            Desktop.rect(x - 3.0, y - 17.0, 6.0, 6.0, 0xe4a052)
+            Desktop.rect(x - 1.0, y - 20.0, 2.0, 6.0, 0xe4a052)
+            if team.plant_ticks > 0 {
+                let fraction = std.num.min(1.0, team.plant_ticks.to_f32() / 120.0)
+                Desktop.rect(x - 10.0, y - 25.0, 20.0, 3.0, 0x302b25)
+                Desktop.rect(x - 9.0, y - 24.0, 18.0 * fraction, 2.0, 0xe4a052)
+            }
+            break
+        }
+    }
+    for charge in battle.charges {
+        let pos = Point { x: charge.x, y: charge.y }
+        support_ring(pos, grid, raised, sapper_blast_radius(), 0xd65c43)
+        let p = projected(grid, pos, raised)
+        let x = p.x.to_f32()
+        let y = p.y.to_f32()
+        Desktop.rect(x - 5.0, y - 4.0, 10.0, 8.0, 0x985849)
+        Desktop.rect(x - 1.0, y - 7.0, 2.0, 4.0, 0xff6947)
+        let fraction = std.num.min(1.0, charge.ticks_remaining.to_f32() / 240.0)
+        let steps = (fraction * 24.0).to_u64()
+        for i in 0..steps {
+            let angle = -1.5707963 + i.to_f64() * 6.2831853 / 24.0
+            let at = Point { x: pos.x + 22.0 * std.f64.cos(angle), y: pos.y + 22.0 * std.f64.sin(angle) }
+            if at.x < 0.0 || at.y < 0.0 || at.x >= width(grid) || at.y >= height(grid) { continue }
+            let q = projected(grid, at, raised)
+            Desktop.rect(q.x.to_f32() - 1.0, q.y.to_f32() - 1.0, 2.0, 2.0, 0xffbc65)
+        }
+    }
+}

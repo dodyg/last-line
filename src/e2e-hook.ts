@@ -4,7 +4,8 @@ import { battlefieldMetrics } from './content/map-sizes';
 import { deriveRng, rngRange } from './simulation/rng';
 import { MAX_GROUND_IMPACTS } from './simulation/types';
 import { MAX_VEHICLE_TRACKS } from './simulation/battle-wear';
-import type { EnemyArchetype, FriendlyRole, SimEvent } from './simulation/types';
+import type { CampaignCountry, EnemyArchetype, FriendlyRole, SimEvent } from './simulation/types';
+import type { RunMode } from './content/operations';
 import type { RendererPort } from './game/render-contract';
 import type { BattleRuntime } from './render/app/BattleRuntime';
 
@@ -16,7 +17,7 @@ import type { BattleRuntime } from './render/app/BattleRuntime';
  */
 
 interface E2EApi {
-  startRun(seed?: number): void;
+  startRun(seed?: number, country?: CampaignCountry, runMode?: RunMode): void;
   /** Advance the simulation by N ticks through the normal frame pipeline so events reach the UI. */
   step(n: number): void;
   pause(): void;
@@ -100,8 +101,8 @@ export function installE2EHooks(controller: GameController, getRuntime: () => Ba
     ((controller as unknown as { sim: import('./simulation/simulation').Simulation | null }).sim);
 
   const api: E2EApi = {
-    startRun(seed?: number) {
-      controller.newRun(seed);
+    startRun(seed?: number, country?: CampaignCountry, runMode?: RunMode) {
+      controller.newRun(seed, country, runMode ?? 'campaign');
       controller.resumeRun();
     },
     step(n: number) {
