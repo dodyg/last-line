@@ -8,6 +8,7 @@
 
 bool sound_init(MIX_Mixer *mixer);
 void sound_close(void);
+bool sound_check(void);
 bool scene_open(SDL_Renderer *);
 bool scene_draw(SDL_Renderer *, float, float, float, float, const float *, size_t, const float *, size_t);
 void scene_close(void);
@@ -34,13 +35,21 @@ static int modal_start;
 static bool modal;
 static bool shift_click;
 static bool field_test, italy_test;
-static bool gate_test;
+static bool gate_test, resume_test;
+static int focus = -1;
+static int focus_key;
+static bool touching;
+static SDL_FingerID finger;
+static Uint64 down_ns;
+static int touch_key;
+void announce(SDL_Window *, const char *);
 static TTF_Font *hud_font;
 typedef struct {
     SDL_FRect bounds;
     int key;
     char text[1024];
     int font_size, wrap;
+    bool hit;
     SDL_Texture *texture;
 } Label;
 static Label labels[256];
@@ -57,7 +66,84 @@ static int button_at(float x, float y) {
         if (labels[i].key > 0 && SDL_PointInRectFloat(&point,&labels[i].bounds)) return labels[i].key;
     return 0;
 }
+static void read_labels(int first, int end, const SDL_FRect *within) {
+    char message[8192] = "";
+    for (int i=first; i<end; ++i) {
+        const Label *l = &labels[i];
+        if (l->hit || !l->text[0]) continue;
+        SDL_FPoint origin = { l->bounds.x, l->bounds.y };
+        if (within && !SDL_PointInRectFloat(&origin,within)) continue;
+        if (*message) SDL_strlcat(message,". ",sizeof message);
+        SDL_strlcat(message,l->text,sizeof message);
+    }
+    announce(window,message);
+}
+
+// Walk only controls on the active layer. Custom cards consist of a hit
+// rectangle and the preceding text fragments drawn inside that rectangle.
+static void cycle_focus(bool reverse) {
+    int n = label_count-modal_start;
+    int i = focus < modal_start ? (reverse ? label_count : modal_start-1) : focus;
+    for (int j=0; j<n; ++j) {
+        i = modal_start + (i-modal_start+n+(reverse ? -1 : 1))%n;
+        Label *l = &labels[i];
+        if (l->key <= 0) continue;
+        focus = i;
+        focus_key = l->key;
+        if (l->hit) read_labels(modal_start,i,&l->bounds);
+        else announce(window,l->text);
+        return;
+    }
+}
+
+static int touch_input(const SDL_TouchFingerEvent *event) {
+    int w,h;
+    float x,y;
+    if (!SDL_GetWindowSize(window,&w,&h) ||
+        !SDL_RenderCoordinatesFromWindow(renderer,event->x*w,event->y*h,&x,&y)) return 0;
+    if (event->type == SDL_EVENT_FINGER_DOWN) {
+        if (touching) return 0;
+        touch_key = button_at(x,y);
+        if (!touch_key && (modal || x<FIELD_X || x>=FIELD_X+FIELD_W || y<FIELD_Y || y>=FIELD_Y+FIELD_H)) return 0;
+        focus = -1;
+        touching = true;
+        finger = event->fingerID;
+        down_ns = event->timestamp;
+        start_x = x;
+        start_y = y;
+        selecting = !touch_key;
+    }
+    if (!touching || finger != event->fingerID) return 0;
+    pointer_x = x;
+    pointer_y = y;
+    if (event->type == SDL_EVENT_FINGER_MOTION || event->type == SDL_EVENT_FINGER_DOWN) return 0;
+    touching = selecting = false;
+    if (event->type == SDL_EVENT_FINGER_CANCELED) return 0;
+    if (touch_key) return button_at(x,y) == touch_key ? touch_key : 0;
+    if (modal) return 0;
+    if (SDL_fabsf(x-start_x)>12 || SDL_fabsf(y-start_y)>12) return 1803;
+    return event->timestamp >= down_ns + 450000000ULL ? 2 : 1;
+}
+
+// Exercise real normalized finger coordinates including the letterbox bars.
+static int test_touch(float x, float y, float dx, Uint64 duration) {
+    int w,h;
+    float wx,wy;
+    SDL_GetWindowSize(window,&w,&h);
+    SDL_RenderCoordinatesToWindow(renderer,x,y,&wx,&wy);
+    SDL_TouchFingerEvent event = { .type=SDL_EVENT_FINGER_DOWN, .fingerID=1, .x=wx/w, .y=wy/h };
+    touch_input(&event);
+    event.type=SDL_EVENT_FINGER_UP;
+    event.timestamp=duration;
+    SDL_RenderCoordinatesToWindow(renderer,x+dx,y,&wx,&wy);
+    event.x=wx/w;
+    return touch_input(&event);
+}
+
 static int frame;
+// Capture the reference countdown after three seconds of live preparation.
+enum { ITALY_PREP_FRAMES = 3 * 30 / 5 };
+static int prep_frames;
 static char hud_text[8192];
 
 static int report(const char *stage) {
@@ -95,13 +181,19 @@ static bool make_title(void) {
 
 int ll_open(void) {
     field_test = GetEnvironmentVariableA("LASTLINE_FIELD_TEST", NULL, 0) != 0;
-    italy_test = GetEnvironmentVariableA("LASTLINE_ITALY_TEST", NULL, 0) != 0;
+    italy_test = field_test && GetEnvironmentVariableA("LASTLINE_ITALY_TEST", NULL, 0) != 0;
     if (field_test) frame = italy_test ? -4 : -3;
     gate_test = GetEnvironmentVariableA("LASTLINE_GATE_TEST", NULL, 0) != 0;
     smoke = GetEnvironmentVariableA("LASTLINE_SMOKE", NULL, 0) != 0;
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) || !TTF_Init() || !MIX_Init())
-        return report("initialize");
-    window = SDL_CreateWindow("Last Line", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    resume_test = field_test && SDL_getenv("LASTLINE_RESUME_TEST");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
+    if (!SDL_Init(SDL_INIT_VIDEO) || !TTF_Init()) return report("initialize");
+    bool audio = SDL_InitSubSystem(SDL_INIT_AUDIO) && MIX_Init();
+    const char *size = field_test ? SDL_getenv("LASTLINE_TEST_SIZE") : NULL;
+    int w = 1600, h = 900;
+    if (size && (!SDL_strcmp(size,"800x600") || !SDL_strcmp(size,"1920x810")))
+        SDL_sscanf(size,"%dx%d",&w,&h);
+    window = SDL_CreateWindow("Last Line", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) return report("window");
     SDL_SetHint(SDL_HINT_GPU_DRIVER, "direct3d12");
     renderer = SDL_CreateGPURenderer(NULL, window);
@@ -116,9 +208,12 @@ int ll_open(void) {
     SDL_SetRenderVSync(renderer, 1);
     SDL_SetRenderLogicalPresentation(renderer,1600,900,SDL_LOGICAL_PRESENTATION_LETTERBOX);
     if (!make_title()) return report("font");
-    mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
+    if (audio) mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
     if (!mixer && smoke) return report("mixer");
-    if (mixer && !sound_init(mixer)) report("sound");
+    if (mixer && !sound_init(mixer)) {
+        report("sound");
+        if (smoke) return 0;
+    }
     const char *names[] = {"medic-call.wav", "battlecries.ogg"};
     for (int i=0; smoke && i<2; ++i) {
         char path[1024];
@@ -128,6 +223,7 @@ int ll_open(void) {
     }
     start = SDL_GetTicks();
     if (smoke) {
+        if (!sound_check()) return report("radio and result playback");
         SDL_SetWindowSize(window,800,600);
         SDL_Event click = {0};
         click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -149,7 +245,21 @@ int ll_frame(void) {
             report("rescale");
             return -1;
         }
+        if (e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED) {
+            action = touch_input(&e.tfinger);
+            if (action) break;
+            continue;
+        }
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+            if (e.key.key == SDLK_F6) { cycle_focus((e.key.mod & SDL_KMOD_SHIFT) != 0); break; }
+            if (e.key.key == SDLK_F7) { read_labels(modal_start,label_count,NULL); break; }
+            if (focus >= modal_start && e.key.key == SDLK_RETURN) {
+                shift_click = (e.key.mod & SDL_KMOD_SHIFT) != 0;
+                action = focus_key;
+                focus = -1;
+                break;
+            }
+            focus = -1;
             action = e.key.key == SDLK_F5 ? 1001 : e.key.key == SDLK_F9 ? 1002 : (int)e.key.key;
             break;
         }
@@ -163,7 +273,8 @@ int ll_frame(void) {
             }
         }
         if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-            dragging = selecting = false;
+            touching = dragging = selecting = false;
+            focus = -1;
             if (!field_test && !gate_test && !smoke) { action=1802; break; }
         }
         if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
@@ -184,6 +295,7 @@ int ll_frame(void) {
             drag_y += e.motion.yrel;
         }
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            focus = -1;
             if (e.button.button == SDL_BUTTON_LEFT && (SDL_GetModState() & SDL_KMOD_CTRL)) {
                 dragging = true;
                 continue;
@@ -210,18 +322,26 @@ int ll_frame(void) {
             ++clicks;
         }
     }
-    if (action != 1 && action != 2 && action != 1803) {
+    if (!touching && action != 1 && action != 2 && action != 1803) {
         SDL_GetMouseState(&pointer_x, &pointer_y);
         SDL_RenderCoordinatesFromWindow(renderer,pointer_x,pointer_y,&pointer_x,&pointer_y);
     }
-    if (field_test) {
-
+    if (resume_test) {
+        if (++frame == -1)
+            return gpu_drawn && strstr(hud_text,"Run resumed") && strstr(hud_text,"14 pts") ? 0 : -1;
+    } else if (italy_test && frame == 0 && prep_frames < ITALY_PREP_FRAMES) {
+        ++prep_frames;
+        action = 0;
+    } else if (field_test) {
         ++frame;
         if (frame == -3) action = 0;
-        if (frame == -2) action = italy_test ? button_at(580,385) : 0;
+        if (frame == -2) action = italy_test ? test_touch(580,385,0,100000000) : 0;
         if (frame == -1) {
             if (!strstr(hud_text,"Choose your campaign")) return -1;
-            action = button_at(1010,825);
+            cycle_focus(true);
+            if (focus < modal_start || focus_key != button_at(1010,825) || focus_key != 13) return -1;
+            action = focus_key;
+            focus = -1;
         }
         if (frame == 0) {
             if (!strstr(hud_text,"Field briefing")) return -1;
@@ -231,7 +351,12 @@ int ll_frame(void) {
         }
         if (italy_test && frame >= 1) {
             if (!gpu_drawn || !strstr(hud_text,"Italy")) return -1;
-            if (frame == 1) action=button_at(1450,125);
+            if (frame == 1) {
+                if (!strstr(hud_text,"Prep 27s")) return -1;
+                if (test_touch(550,350,0,100000000) != 1 || test_touch(550,350,0,500000000) != 2 ||
+                    test_touch(550,350,90,200000000) != 1803 || test_touch(2,300,0,500000000)) return -1;
+                action=test_touch(1450,125,0,100000000);
+            }
             if (frame == 2) {
                 if (!strstr(hud_text,"REINFORCEMENTS")) return -1;
                 action=button_at(1550,125);
@@ -353,7 +478,11 @@ void ll_face(float x, float y, float ax, float ay, float bx, float by, float lig
 }
 
 static bool capture_frame(const char *name) {
+    // SDL clips readback to the logical viewport. Include the physical
+    // letterbox bars so resize checks see the entire client area.
+    if (!SDL_SetRenderLogicalPresentation(renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED)) return false;
     SDL_Surface *capture = SDL_RenderReadPixels(renderer,NULL);
+    SDL_SetRenderLogicalPresentation(renderer,1600,900,SDL_LOGICAL_PRESENTATION_LETTERBOX);
     bool ok = capture && SDL_SavePNG(capture,name);
     if (!ok) report("capture");
     SDL_DestroySurface(capture);
@@ -364,11 +493,21 @@ bool ll_capture_scene(int index) {
     static const char *names[] = {"units.png", "day.png", "dusk.png", "night.png",
         "dawn.png", "fog.png", "rain.png", "lightning.png",
         "gunfire.png", "explosion.png", "smoke.png", "damage.png", "wrecks.png",
-        "building-damaged.png", "building-critical.png", "building-ruin.png"};
+        "building-damaged.png", "building-critical.png", "building-ruin.png", "headlights.png", "snow.png",
+        "field-works.png"};
     return gpu_drawn && index >= 0 && index < (int)SDL_arraysize(names) && capture_frame(names[index]);
 }
 
 void ll_present(void) {
+    if (focus < modal_start || focus >= label_count || labels[focus].key != focus_key) focus = -1;
+    if (focus >= 0) {
+        SDL_FRect box = labels[focus].bounds;
+        SDL_SetRenderDrawColor(renderer,255,229,140,255);
+        for (int i=0; i<3; ++i) {
+            box.x--; box.y--; box.w+=2; box.h+=2;
+            SDL_RenderRect(renderer,&box);
+        }
+    }
     if (selecting) {
         SDL_FRect sel = {SDL_min(start_x,pointer_x),SDL_min(start_y,pointer_y),
                          SDL_fabsf(start_x-pointer_x),SDL_fabsf(start_y-pointer_y)};
@@ -377,7 +516,7 @@ void ll_present(void) {
     }
     if (field_test && frame == -2) capture_frame(italy_test ? "italy-chooser.png" : "new-run.png");
     if (field_test && frame == -1) capture_frame(italy_test ? "italy-briefing.png" : "briefing.png");
-    if (italy_test && frame == 0) capture_frame("italy-deployment.png");
+    if (italy_test && frame == 0 && prep_frames == ITALY_PREP_FRAMES) capture_frame("italy-deployment.png");
     if (italy_test && frame == 1) capture_frame("army.png");
     if (italy_test && frame == 2) capture_frame("support.png");
     if (italy_test && frame == 6) capture_frame("italy-sources.png");
@@ -426,12 +565,11 @@ double ll_box_y(void) { return start_y-FIELD_Y; }
 double ll_x(void) { return pointer_x-FIELD_X; }
 double ll_y(void) { return pointer_y-FIELD_Y; }
 double ll_ms(void) {
-    // The scripted gate steps five fixed simulation ticks per frame without
-    // waiting for wall-clock time to pass.
-    static double gate_ms;
-    if (gate_test) {
-        gate_ms += 250.0;
-        return gate_ms;
+    // Both scripts use the controller's five-tick cap per frame.
+    static double scripted_ms;
+    if (gate_test || italy_test) {
+        scripted_ms += 250.0;
+        return scripted_ms;
     }
     return 1000.0 * (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
 }
@@ -491,6 +629,7 @@ void ll_label(int x, int y, int w, int h, int key, const unsigned char *bytes, s
     Label *item = &labels[label_count++];
     item->bounds = (SDL_FRect){(float)x,(float)y,(float)w,(float)h};
     item->key = key;
+    item->hit = false;
     SDL_FPoint mouse = {pointer_x,pointer_y};
     bool hot = key > 0 && SDL_PointInRectFloat(&mouse,&item->bounds);
     if (key > 0) {
@@ -534,6 +673,7 @@ void ll_hit(int x,int y,int w,int h,int key) {
     Label *item=&labels[label_count++];
     item->bounds=(SDL_FRect){(float)x,(float)y,(float)w,(float)h};
     item->key=key;
+    item->hit=true;
 }
 
 // Negative sizes select the display face. Wrap at the measured logical width.
@@ -541,6 +681,7 @@ int ll_text(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,s
     if (!len || len >= sizeof labels[0].text || label_count>=SDL_arraysize(labels)) return 0;
     Label *item=&labels[label_count++];
     item->key=0;
+    item->hit=false;
     TTF_Font *font=size<0 ? (display_font ? display_font : hud_font) : body_font;
     int px=size<0 ? -size : size;
     if (!item->texture || item->wrap!=w || item->font_size!=size ||
@@ -560,6 +701,7 @@ int ll_text(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,s
     SDL_Texture *t=item->texture;
     SDL_SetTextureColorMod(t,rgb>>16,(rgb>>8)&255,rgb&255);
     SDL_FRect r={(float)x,(float)y,t->w*.5f,t->h*.5f};
+    item->bounds=r;
     SDL_RenderTexture(renderer,t,NULL,&r);
     return (t->h+1)/2;
 }

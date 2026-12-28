@@ -19,7 +19,7 @@ priv fn restore_personnel(mut team: Vec<Soldier>, seed: u32) -> bool {
 priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
     let rallied: Vec<u64> = []
     for i in 0..team.len() {
-        if team[i].health <= 0.0 { continue }
+        if team[i].aboard != 0 || team[i].health <= 0.0 { continue }
         let job = team[i].specialty
         if job == 13 || job == 15 {
             if team[i].pinned || !team[i].route.is_empty() {
@@ -32,7 +32,7 @@ priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
         if job == 8 {
             let officer = team[i].id
             for ally in mut team {
-                if ally.id == officer || ally.health <= 0.0 || distance2(ally.pos, pos) > 140.0 * 140.0 { continue }
+                if ally.aboard != 0 || ally.id == officer || ally.health <= 0.0 || distance2(ally.pos, pos) > 140.0 * 140.0 { continue }
                 let boosted = for id in rallied { if id == ally.id { break true } } else { false }
                 if boosted { continue }
                 rallied.push(ally.id)
@@ -41,14 +41,14 @@ priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
             }
         }
         if (job != 2 && job != 3) || !team[i].route.is_empty() || team[i].cooldown > 0 { continue }
-        if job == 3 && team[i].supply_stock == 0 { continue }
+        if job == 3 && (team[i].duty || team[i].supply_stock == 0) { continue }
         let best = team.len()
+        if team[i].pickup_jeep != 0 { continue }
         let nearest: f64 = 190.0 * 190.0
         for j in 0..team.len() {
-            if i == j || team[j].health <= 0.0 || is_vehicle_role(team[j].role) { continue }
-            let spec = army_role(team[j].specialty)
-            if job == 2 && team[j].health >= spec.health { continue }
-            if job == 3 && team[j].grenades >= spec.grenades && team[j].special_ammo >= ammo_capacity(team[j].specialty) { continue }
+            if i == j || team[j].aboard != 0 || team[j].health <= 0.0 || is_vehicle_role(team[j].role) { continue }
+            if team[i].dispatch_to != 0 && team[i].dispatch_to != team[j].id { continue }
+            if !needs_delivery(team[j], job) { continue }
             let dist = distance2(pos, team[j].pos)
             if dist <= nearest {
                 best = j
@@ -56,7 +56,7 @@ priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
             }
         }
         if best == team.len() { continue }
-        if nearest > 42.0 * 42.0 {
+        if nearest > (if job == 2 { 1764.0 } else { 1296.0 }) {
             if job == 2 && team[i].building_site == 0 {
                 let path = route(grid, pos, team[best].pos)
                 team[i].route = move path
@@ -73,15 +73,20 @@ priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
             team[best].grenades = spec.grenades
             team[best].special_ammo = ammo_capacity(team[best].specialty)
         }
+        if !needs_delivery(team[best], job) {
+            if job == 2 { team[best].medical_request = 0 } else { team[best].ammo_request = 0 }
+            team[i].dispatch_to = 0
+        }
         team[i].cooldown = 90
     }
 }
 
 priv fn specialist_blast(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, tick: u64,
     at: Point, radius: f64, damage: f64, armor: f64, skip: u64) -> u64 {
+    damage_works(mut grid, at, radius, damage)
     let score: u64 = 0
     for i in 0..targets.len() {
-        if i == skip || targets[i].health <= 0.0 || distance2(at, targets[i].pos) > radius * radius { continue }
+        if i == skip || targets[i].aboard != 0 || targets[i].health <= 0.0 || distance2(at, targets[i].pos) > radius * radius { continue }
         targets[i].health -= damage * (if is_vehicle_role(targets[i].role) { armor } else { 1.0 })
         if targets[i].health <= 0.0 {
             record_wreck(mut grid, targets[i], tick)
@@ -96,15 +101,17 @@ priv fn specialist_blast(mut shooter: Soldier, mut targets: Vec<Soldier>, mut gr
 
 priv fn mortar_goal(unit: Soldier, allies: Vec<Soldier>, targets: Vec<Soldier>) -> Option<Point> {
     if unit.cooldown > 0 { return .None }
+    let fallback: Option<Point> = .None
     for enemy in targets {
         let d = distance2(unit.pos, enemy.pos)
         if enemy.health <= 0.0 || enemy.pos.y < 0.0 || d < 120.0 * 120.0 || d > 1560.0 * 1560.0 { continue }
         let safe = for ally in allies {
             if ally.health > 0.0 && distance2(ally.pos, enemy.pos) <= 66.0 * 66.0 { break false }
         } else { true }
-        if safe { return .Some(enemy.pos) }
+        if safe && enemy.observed { return .Some(enemy.pos) }
+        if safe && fallback is .None { fallback = .Some(enemy.pos) }
     }
-    .None
+    fallback
 }
 
 priv fn mortar_fire(mut unit: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, tick: u64, goal: Point, mut rng: u32) -> u64 {
@@ -112,7 +119,7 @@ priv fn mortar_fire(mut unit: Soldier, mut targets: Vec<Soldier>, mut grid: Grid
     let spread = random(mut rng) * 24.0
     let at = Point { x: goal.x + std.f64.cos(angle) * spread, y: goal.y + std.f64.sin(angle) * spread }
     unit.special_ammo -= 1
-    unit.cooldown = 480
+    unit.cooldown = if in_work(grid, unit.pos, 6) { 336 } else { 480 }
     unit.flash = 4
     unit.firing_at = .Some(at)
     specialist_blast(mut unit, mut targets, mut grid, tick, at, 42.0, 62.0, 1.0, std.u64.MAX)

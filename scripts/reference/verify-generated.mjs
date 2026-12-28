@@ -93,6 +93,7 @@ function expectedGrid(data, country) {
     tree_health: [],
     tree_record: [],
     tree_cleared: [],
+    works: [],
     buildings,
     roads: data.layout.roads.map((road) => ({
       points: road.points.map((point) => ({ x: point.x, y: point.y })),
@@ -117,21 +118,23 @@ try {
   const { CAMPAIGN_COUNTRIES, isNorthAfricanCountry } = await server.ssrLoadModule('/src/content/campaigns.ts');
   const { CONFIG } = await server.ssrLoadModule('/src/content/config.ts');
   const { BATTLEFIELD_SIZE_IDS } = await server.ssrLoadModule('/src/content/map-sizes.ts');
-  const seed = 2026;
   let checked = 0;
-  for (const country of CAMPAIGN_COUNTRIES) {
-    for (const size of BATTLEFIELD_SIZE_IDS) {
-      const data = generateTerrain(seed, true, 4, country, 'summer', size);
-      data.config = CONFIG;
-      data.buildingArchitecture = buildingArchitecture;
-      assert.equal(isNorthAfricanCountry(country), ['morocco', 'algeria', 'tunisia', 'libya', 'egypt'].includes(country));
-      const expected = expectedGrid(data, country);
-      const actual = nativeGrid(seed, size, country, 'summer');
-      nearEqual(actual, expected, `generated ${country} ${size}`);
-      checked++;
-    }
+  function check(seed, size, country, season) {
+    const data = generateTerrain(seed, true, 4, country, season, size);
+    data.config = CONFIG;
+    data.buildingArchitecture = buildingArchitecture;
+    nearEqual(nativeGrid(seed, size, country, season), expectedGrid(data, country),
+      `generated ${seed} ${country} ${size} ${season}`);
+    checked++;
   }
-  console.log(`Verified ${checked} generated country/size sectors against the reference`);
+  for (const country of CAMPAIGN_COUNTRIES) {
+    assert.equal(isNorthAfricanCountry(country), ['morocco', 'algeria', 'tunisia', 'libya', 'egypt'].includes(country));
+    for (const size of BATTLEFIELD_SIZE_IDS) check(2026, size, country, 'summer');
+    for (const season of ['autumn', 'winter', 'spring']) check(2026, 'medium', country, season);
+  }
+  // Match the Umbria deployment used by native/smoke.ps1.
+  check(245855, 'medium', 'italy', 'summer');
+  console.log(`Verified ${checked} generated sectors across countries, sizes and seasons against the reference`);
 } finally {
   await server.close();
   rmSync(temp, { recursive: true, force: true });

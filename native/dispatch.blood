@@ -1,0 +1,144 @@
+namespace lastline
+
+priv fn needs_delivery(u: Soldier, job: u64) -> bool {
+    if u.health <= 0.0 || u.aboard != 0 || is_vehicle_role(u.role) { return false }
+    if job == 2 { return u.health < army_role(u.specialty).health }
+    u.grenades < army_role(u.specialty).grenades || u.special_ammo < ammo_capacity(u.specialty)
+}
+
+priv fn request_delivery(mut team: Vec<Soldier>, index: u64, job: u64, tick: u64) -> str {
+    if !needs_delivery(team[index], job) { return "No delivery needed" }
+    let available = for i in 0..team.len() {
+        if i == index || team[i].specialty != job || team[i].health <= 0.0 || team[i].duty { continue }
+        if job == 2 || team[i].supply_stock > 0 { break true }
+    } else { false }
+    if !available { return "No available specialist with supplies" }
+    if job == 2 {
+        if team[index].medical_request == 0 { team[index].medical_request = tick + 1 }
+        return "Medic requested"
+    }
+    if team[index].ammo_request == 0 { team[index].ammo_request = tick + 1 }
+    "Ammunition requested"
+}
+
+priv fn release_pickup(mut u: Soldier) {
+    if u.pickup_jeep != 0 { u.dropoff = 0 }
+    u.pickup_jeep = 0
+    u.pickup_stop = 0
+}
+
+priv fn path_length(grid: Grid, start: Point, end: Point, vehicle: bool) -> f64 {
+    let path = route_mode(grid, start, end, vehicle, 0)
+    if path.is_empty() { return 1e20 }
+    let at = start
+    let total: f64 = 0.0
+    let n = path.len()
+    while n > 0 {
+        n -= 1
+        total += std.f64.sqrt(distance2(at, path[n]))
+        at = path[n]
+    }
+    total
+}
+
+// Compare the direct walk with walking to a stop, waiting for the next
+// pickup, riding the intervening legs and walking to the recipient.
+priv fn dispatch_path(mut team: Vec<Soldier>, i: u64, goal: Point, grid: Grid, reach: f64) {
+    let p = team[i].pos
+    let speed = army_role(team[i].specialty).speed * 0.6375
+    let best = std.num.max(0.0, path_length(grid, p, goal, false) - reach) / speed
+    let dest = goal
+    let pickup_jeep: u64 = 0
+    let pickup_stop: u64 = 0
+    let dropoff: u64 = 0
+    for jeep in team {
+        let n = jeep.stops.len()
+        if n < 2 || jeep.health <= 0.0 || jeep.pinned || jeep.transport_passengers >= 4 || jeep.transport_retry > 0 { continue }
+        let drive = army_role(11).speed * 0.9
+        let legs: Vec<f64> = []
+        let walks: Vec<f64> = []
+        let cycle: f64 = 0.0
+        for k in 0..n {
+            let leg = path_length(grid, jeep.stops[k], jeep.stops[(k + 1) % n], true) / drive
+            legs.push(leg)
+            cycle += leg
+            walks.push(std.num.max(0.0, path_length(grid, jeep.stops[k], goal, false) - reach) / speed)
+        }
+        if cycle <= 0.0 || cycle > 1e15 { continue }
+        let current = jeep.next_stop % n
+        let arrival = path_length(grid, jeep.pos, jeep.stops[current], true) / drive
+        for k in 0..n {
+            let pickup = (current + k) % n
+            let stop = jeep.stops[pickup]
+            let walk = if distance2(p, stop) <= 2500.0 { 0.0 } else { path_length(grid, p, stop, false) / speed }
+            let time = arrival
+            arrival += legs[pickup]
+            if walk >= best || time >= best { continue }
+            if time < walk { time += std.f64.ceil((walk - time) / cycle) * cycle }
+            for hop in 1..n {
+                let drop = (pickup + hop) % n
+                time += legs[(pickup + hop - 1) % n]
+                if time + walks[drop] >= best { continue }
+                best = time + walks[drop]
+                dest = stop
+                pickup_jeep = jeep.id
+                pickup_stop = pickup + 1
+                dropoff = drop + 1
+            }
+        }
+    }
+    team[i].pickup_jeep = pickup_jeep
+    team[i].pickup_stop = pickup_stop
+    team[i].dropoff = dropoff
+    team[i].route.clear()
+    if team[i].pickup_jeep == 0 || distance2(p, dest) > 2500.0 { team[i].route = route(grid, p, dest) }
+}
+
+priv fn dispatch_team(mut team: Vec<Soldier>, grid: Grid) {
+    for i in 0..team.len() {
+        if team[i].medical_request != 0 && !needs_delivery(team[i], 2) { team[i].medical_request = 0 }
+        if team[i].ammo_request != 0 && !needs_delivery(team[i], 3) { team[i].ammo_request = 0 }
+        let job = team[i].specialty
+        if (job != 2 && job != 3) || team[i].aboard != 0 { continue }
+        if team[i].health <= 0.0 || team[i].duty || (job == 3 && team[i].supply_stock == 0) {
+            team[i].dispatch_to = 0
+            release_pickup(mut team[i])
+            continue
+        }
+        if team[i].pinned || team[i].dropoff != 0 && team[i].pickup_jeep == 0 { continue }
+        let target = team.len()
+        let oldest = std.u64.MAX
+        for j in 0..team.len() {
+            let request = if job == 2 { team[j].medical_request } else { team[j].ammo_request }
+            if i == j || request == 0 || !needs_delivery(team[j], job) { continue }
+            if team[i].dispatch_to == team[j].id { target = j; break }
+            if request >= oldest { continue }
+            let taken = for other in team {
+                if other.specialty == job && other.dispatch_to == team[j].id { break true }
+            } else { false }
+            if !taken { target = j; oldest = request }
+        }
+        if target == team.len() {
+            if team[i].dispatch_to != 0 { team[i].route.clear(); team[i].dispatch_to = 0; release_pickup(mut team[i]) }
+            continue
+        }
+        let goal = team[target].pos
+        let reach: f64 = if job == 2 { 42.0 } else { 36.0 }
+        let assigned = team[i].dispatch_to == team[target].id
+        team[i].dispatch_to = team[target].id
+        if distance2(team[i].pos, goal) <= reach * reach {
+            release_pickup(mut team[i])
+            team[i].route.clear()
+            continue
+        }
+        if assigned && team[i].pickup_jeep != 0 {
+            let valid = for jeep in team {
+                if jeep.id == team[i].pickup_jeep && jeep.health > 0.0 && !jeep.pinned && jeep.transport_retry == 0 &&
+                    jeep.transport_passengers < 4 && jeep.stops.len() >= team[i].dropoff && jeep.stops.len() >= team[i].pickup_stop { break true }
+            } else { false }
+            if valid { continue }
+        } else if assigned && !team[i].route.is_empty() && distance2(team[i].route[0], goal) <= reach * reach { continue }
+        release_pickup(mut team[i])
+        if snap(grid, goal, 3) is .Some(dest) { dispatch_path(mut team, i, dest, grid, reach) }
+    }
+}

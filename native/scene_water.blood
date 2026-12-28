@@ -75,6 +75,15 @@ priv fn run_part(mut mesh: Vec<f32>, b: SceneRun, along: f64, across: f64,
     }
 }
 
+priv fn pontoon_deck(grid: Grid, p: Point) -> RiverBridge {
+    let span = pontoon_span(grid, p)
+    let first = center(span.start, grid)
+    let last = center(span.start + (span.cells - 1) * span.stride, grid)
+    RiverBridge { x: (first.x + last.x) / 2.0, y: (first.y + last.y) / 2.0,
+        axis: if span.stride == 1 { 0 } else { 1 }, kind: "pontoon", halfWidth: 17.0,
+        halfLength: (span.cells + 1).to_f64() * grid.cell.to_f64() / 2.0 }
+}
+
 priv fn bridge_mesh(mut mesh: Vec<f32>, grid: Grid, b: RiverBridge) {
     let run = SceneRun { x: b.x, y: b.y, axis: b.axis }
     let stone = b.kind == "stone"

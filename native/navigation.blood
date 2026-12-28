@@ -67,6 +67,7 @@ priv fn route_mode(grid: Grid, origin: Point, goal: Point, vehicle: bool, cost_m
             let terrain = traversal_cost_mode(grid.elevation, from, center(n, grid), vehicle)
             if terrain == 0.0 { continue }
             let cell_cost: f64 = if cost_mode == 1 && !is_foliage_kind(grid.kinds[n]) { 2.0 } else { 1.0 }
+            if !vehicle && in_work(grid, center(n, grid), 0) { cell_cost *= 6.0 }
             let cost = current_cost + step * cell_cost * terrain
             if cost >= costs[n].to_f64() { continue }
             costs[n] = cost.to_f32()
@@ -199,9 +200,3 @@ priv fn approach(grid: Grid, entry: Point, attackers: Vec<Soldier>, style: u64, 
     }
     best
 }
-
-
-
-
-
-

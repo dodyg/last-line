@@ -62,13 +62,30 @@ try {
     if ($field.ExitCode -ne 0) { throw "Deployment failed with exit code $($field.ExitCode)" }
     $start.Environment["LASTLINE_ITALY_TEST"] = "1"
     $start.Environment["LASTLINE_SEED"] = "245855"
-    $start.Environment["LASTLINE_SAVE"] = Join-Path $saveDir "italy.json"
-    $italy = [Diagnostics.Process]::Start($start)
-    if (!$italy.WaitForExit(15000)) {
-        $italy.Kill()
-        throw "Italy interface test timed out"
+    $artifacts = $start.WorkingDirectory
+    foreach ($size in '1600x900','800x600','1920x810') {
+        $start.Environment["LASTLINE_SAVE"] = Join-Path $saveDir "italy-$size.json"
+        $start.Environment["LASTLINE_TEST_SIZE"] = $size
+        $start.WorkingDirectory = if ($size -eq '1600x900') { $artifacts } else {
+            (New-Item -Path "$artifacts/$size" -ItemType Directory -Force).FullName
+        }
+        $before = [DateTime]::UtcNow
+        $italy = [Diagnostics.Process]::Start($start)
+        if (!$italy.WaitForExit(15000)) {
+            $italy.Kill()
+            throw "Italy interface test timed out at $size"
+        }
+        if ($italy.ExitCode -ne 0) { throw "Italy interface failed at $size with exit code $($italy.ExitCode)" }
+        foreach ($stage in 'chooser','briefing','deployment') {
+            $file = Get-Item -LiteralPath (Join-Path $start.WorkingDirectory "italy-$stage.png")
+            if ($file.LastWriteTimeUtc -lt $before) { throw "Stale capture $file" }
+            $png = [IO.File]::ReadAllBytes($file.FullName)
+            $w = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png,16))
+            $h = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png,20))
+            if ("${w}x${h}" -ne $size) { throw "$file was ${w}x${h}, expected $size" }
+        }
     }
-    if ($italy.ExitCode -ne 0) { throw "Italy interface failed with exit code $($italy.ExitCode)" }
+    $start.WorkingDirectory = $artifacts
     Push-Location $start.WorkingDirectory
     try {
         & $start.FileName --unit-preview (Join-Path $PSScriptRoot first-sector.json)
@@ -79,12 +96,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Weather preview failed" }
         & $start.FileName --building-preview (Join-Path $PSScriptRoot first-sector.json)
         if ($LASTEXITCODE -ne 0) { throw "Building preview failed at check $LASTEXITCODE" }
-        $combat = 'units.png','wrecks.png','gunfire.png','explosion.png','smoke.png','damage.png',
-            'building-damaged.png','building-critical.png','building-ruin.png'
+        $combat = 'units.png','headlights.png','wrecks.png','gunfire.png','explosion.png','smoke.png','damage.png',
+            'building-damaged.png','building-critical.png','building-ruin.png','field-works.png'
         if ((Get-FileHash -LiteralPath $combat | Sort-Object Hash -Unique).Count -ne $combat.Count) {
             throw "Combat preview frames are missing or identical"
         }
-        $images = 'day.png','dusk.png','night.png','dawn.png','fog.png','rain.png','lightning.png'
+        $images = 'day.png','dusk.png','night.png','dawn.png','fog.png','rain.png','lightning.png','snow.png'
         $distinct = Get-FileHash -LiteralPath $images | Sort-Object Hash -Unique
         if ($distinct.Count -ne $images.Count) { throw "Weather preview frames are identical" }
     } finally {

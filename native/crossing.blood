@@ -21,6 +21,11 @@ priv fn cross_north(mut b: Battle, mut sector: Sector, mut d: Defense) {
                 marcher.target_id = 0
                 marcher.burst_remaining = 0
                 marcher.order = .None
+                marcher.duty = false
+                marcher.aboard = 0
+                marcher.transport_passengers = 0
+                marcher.stops.clear()
+                marcher.dropoff = 0
                 b.crossed.push(move marcher)
             }
         }
@@ -42,6 +47,7 @@ priv fn cross_north(mut b: Battle, mut sector: Sector, mut d: Defense) {
 priv fn arrival_soldier(unit: Soldier, pos: Point) -> Soldier {
     Soldier { id: unit.id, pos, lane: pos.x, health: unit.health,
         role: unit.role, specialty: unit.specialty, identity_seed: unit.identity_seed,
+        headlights_on: unit.headlights_on,
         training_waves: unit.training_waves, grenades: army_role(unit.specialty).grenades,
         special_ammo: ammo_capacity(unit.specialty), supply_stock: if unit.specialty == 3 { 20 } else { 0 },
         xp: unit.xp, training: unit.training, stamina: unit.stamina,
@@ -110,6 +116,7 @@ priv fn install_next(mut b: Battle, mut sector: Sector, mut d: Defense, next_see
     let endless = c.endless
     if credited { d.campaign.maps_cleared += 1 }
     let night_start = sector.grid.day_night_start
+    d.support = SupportState {}
     sector.grid = grid.clone()
     sector.grid.arrival_tick = b.tick
     sector.grid.day_night_start = night_start

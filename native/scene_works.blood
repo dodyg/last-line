@@ -1,0 +1,130 @@
+namespace lastline
+
+// Instance temporary cover alongside the soldiers so damage and removal
+// appear immediately without uploading the landscape again.
+priv fn work_models(mut data: Vec<f32>, grid: Grid) {
+    for site in grid.works {
+        if site.remaining != 0 || site.kind >= 7 || site.kind == 5 { continue }
+        let p = site.pos
+        let pose = Pose { base: ground_vertex(grid, p.x, p.y), facing: Point { x: 0.0, y: -1.0 } }
+        let damaged = site.health < work_health(site.kind) * 0.5
+        if site.kind == 0 {
+            for i in 0..13 {
+                let x = i.to_f64() * 6.0 - 36.0
+                pose.base = ground_vertex(grid, p.x + x, p.y)
+                if i % 6 == 0 {
+                    for sign in [-1.0f64, 1.0] {
+                        part(mut data, pose, 0.0, 0.0, 6.0, 1.6, 1.6, 13.0, 0x71634a, -1.0, sign * 0.36)
+                    }
+                }
+                if i < 12 {
+                    part(mut data, pose, 3.0, 0.0, 6.0, 6.4, 0.8, 0.8, 0x74796c, -1.0, 0.0)
+                    part(mut data, pose, 3.0, 0.0, 6.0, 0.8, 11.0, 0.8, 0xabae9d, -1.0, 0.65)
+                }
+            }
+        } else if site.kind == 1 {
+            for row in 0..3 {
+                let count: u64 = if row == 2 { 4 } else { 6 }
+                for i in 0..count {
+                    if damaged && (row == 2 || (row == 1 && i == 3)) { continue }
+                    let x = (i.to_f64() - (count - 1).to_f64() * 0.5) * 6.4
+                    pose.base = ground_vertex(grid, p.x + x, p.y)
+                    part(mut data, pose, 0.0, -row.to_f64() * 0.6, 1.6 + row.to_f64() * 2.6,
+                        6.9, 5.8, 3.2, if (i + row) % 2 == 0 { 0x9f8c64 } else { 0xb09c73 }, 0.82, 0.0)
+                }
+            }
+        } else if site.kind == 2 {
+            for x in [-40.0f64, 0.0, 40.0] {
+                for y in [-25.0f64, 25.0] {
+                    part(mut data, pose, x, y, 17.5, 2.5, 2.5, 40.0, 0x65543d, -1.0, 0.0)
+                }
+                part(mut data, pose, x, 0.0, 37.0, 2.0, 60.0, 2.0, 0x504735, -1.0, 0.0)
+            }
+            for i in 0..7 {
+                let y = i.to_f64() * 8.0 - 24.0
+                let canvas: u32 = if i % 3 == 0 { 0x74725a } else if i % 3 == 1 { 0x807c62 } else { 0x666850 }
+                part(mut data, pose, 0.0, y, 38.5, 94.0, 7.8, 1.6, canvas, -1.0, 0.0)
+            }
+        } else if site.kind == 3 {
+            for i in 0..20 {
+                pose.base = ground_vertex(grid, p.x - 58.9 + 6.2 * i.to_f64(), p.y)
+                part(mut data, pose, 0.0, 0.0, 0.5, 6.4, 23.0, 1.0, 0x352e23, -1.0, 0.0)
+                if i % 8 != 3 {
+                    part(mut data, pose, 0.0, 0.0, 1.3, 4.2, 16.0, 0.9, 0x65543d, -1.0, 0.0)
+                }
+                for y in [-13.0f64, 13.0] {
+                    let soil: u32 = if i % 3 == 0 { 0x584632 } else { 0x766044 }
+                    part(mut data, pose, 0.0, y, 2.4, 10.0, 10.0, 6.5, soil, 0.66, 0.0)
+                }
+                if !damaged && i >= 6 && i <= 14 {
+                    part(mut data, pose, 0.0, 14.0, 6.6, 6.5, 5.1, 3.1, 0xa49370, 0.85, 0.0)
+                }
+            }
+        } else if site.kind == 4 {
+            part(mut data, pose, 0.0, 0.0, 6.0, 36.0, 31.0, 12.0, 0x35352c, -1.0, 0.0)
+            for sign in [-1.0f64, 1.0] {
+                part(mut data, pose, sign * 19.0, 0.0, 6.8, 6.0, 36.0, 14.0, 0x747261, -1.0, 0.0)
+                for y in [-16.0f64, 16.0] {
+                    part(mut data, pose, sign * 13.0, y, 6.5, 14.0, 5.5, 13.0, 0x7d7967, -1.0, 0.0)
+                }
+            }
+            part(mut data, pose, 0.0, 0.0, 15.4, 47.0, 40.0, 4.0, 0x817c68, -1.0, 0.0)
+            if damaged {
+                part(mut data, pose, -5.0, 3.0, 17.5, 18.0, 14.0, 0.5, 0x454438, 0.8, 0.0)
+            }
+        } else {
+            part(mut data, pose, 0.0, 0.0, 0.6, 34.0, 34.0, 1.4, 0x4c402f, 1.0, 0.0)
+            for i in 0..15 {
+                let angle = i.to_f64() * 0.392699
+                pose.facing = Point { x: std.f64.sin(angle), y: std.f64.cos(angle) }
+                part(mut data, pose, 0.0, 16.0, 2.5, 7.2, 5.8, 5.0, 0xa49370, 0.82, 0.0)
+            }
+        }
+    }
+}
+
+// A flat training field keeps every type of cover in the close-up, including
+// the deck an engineer builds over a two-cell river.
+priv fn works_preview() -> u8 needs { Desktop } {
+    if Desktop.frame() != 1 { return 1 }
+    let sector = support_fixture()
+    sector.initial.units.clear()
+    sector.grid.elevation = Elevation { cols: 81, rows: 61, heights: Vec.filled<f64>(81 * 61, 0.0) }
+    for row in 0..sector.grid.rows {
+        for col in 9..11 { sector.grid.kinds[row * sector.grid.cols + col] = 5 }
+    }
+    let xs: Vec<f64> = [104.0, 160.0, 78.0, 108.0, 324.0, 228.0, 324.0]
+    let ys: Vec<f64> = [135.0, 289.0, 292.0, 204.0, 167.0, 228.0, 286.0]
+    for i in 0..xs.len() {
+        let site = FieldWork { id: i + 1, kind: i, pos: Point { x: xs[i], y: ys[i] }, health: work_health(i) }
+        sector.grid.works.push(site)
+        support_finish(site, mut sector.grid)
+    }
+    Desktop.view(0.0, 100.0, 3.0)
+    let mesh = terrain_mesh(sector.grid)
+    if !Desktop.mesh(mesh.view_of()) { return 2 }
+    let scene = Scene { seed: sector.initial.seed, damage_revision: sector.grid.damage_revision }
+    let selected: Vec<u64> = []
+    draw(mut scene, sector, Battle { rng: 11 }, Defense {}, 3.0, selected.view_of(), false, true, false, "Field works")
+    let ok = Desktop.capture_scene(18)
+    Desktop.present()
+    if ok { 0 } else { 3 }
+}
+
+test "completed works gain solid models and lose them on removal" {
+    let grid = support_fixture().grid
+    let data: Vec<f32> = []
+    let p = Point { x: 120.0, y: 120.0 }
+    for kind in [0u64, 1, 2, 3, 4, 6] {
+        grid.works.push(FieldWork { kind, pos: p, remaining: 1, health: work_health(kind) })
+        work_models(mut data, grid)
+        assert data.is_empty()
+        grid.works[0].remaining = 0
+        work_models(mut data, grid)
+        assert !data.is_empty() && data.len() % 12 == 0
+        data.clear()
+        remove_work(mut grid, 0)
+        work_models(mut data, grid)
+        assert data.is_empty()
+    }
+}

@@ -30,8 +30,16 @@ struct Fragment {
 
 Fragment vertex(float4 data : TEXCOORD0) {
     Fragment f;
-    f.world = data.xyz;
     f.pigment = (uint)abs(data.w);
+    if (f.pigment >= 0x1000000) {
+        f.pigment &= 0xffffff;
+        if (map.x >= 0) {
+            float phase = dot(data.xy,float2(.018,.021));
+            float gust = 1 + .38*sin(map.x*.83) + .22*sin(map.x*.31);
+            data.xy += float2(.9,.32) * sin(phase + map.x*2.1) * gust;
+        }
+    }
+    f.world = data.xyz;
     f.mud = data.w < 0 ? 1 : 0;
     if (camera.z == 0) {
         float3 uv = lightSpace(f.world, orbit.xy, map.zw);
@@ -104,6 +112,13 @@ float rainLayer(float2 pixel, float t, float speed, float density) {
     return saturate(1 - d.x * 21) * saturate(1 - d.y * 5) * step(rnd, density);
 }
 
+float snowLayer(float2 pixel, float t, float speed, float density) {
+    float2 q = (pixel - float2(19*t + 7*sin(t + pixel.y*.013),speed*t))/22;
+    float2 cell = floor(q);
+    float2 center = .1 + .8*float2(noise(cell+5),noise(cell+39));
+    return (1-smoothstep(.01,.085,length(frac(q)-center))) * step(noise(cell),density);
+}
+
 float cloudNoise(float2 p);
 
 float4 fragment(Fragment f) : SV_Target {
@@ -111,7 +126,7 @@ float4 fragment(Fragment f) : SV_Target {
     float day = smoothstep(-.12, .45, sky.y);
     float dusk = 1 - smoothstep(0, .38, abs(sky.y));
     float dawn = step(0, sky.x) * (1 - smoothstep(.04, .43, abs(sky.y - .06)));
-    float rain = sky.z, fog = sky.w, t = max(0, environment.x);
+    float rain = max(0,sky.z), snow = max(0,-sky.z), fog = sky.w, t = max(0, environment.x);
     float cloud = min(.85, fog * .55 + rain * .45);
     float visibility = shadowVisibility(f.world, n);
     float shade = (1 - visibility) * smoothstep(.025, .16, abs(sky.y)) * (1 - cloud * .6);
@@ -207,6 +222,10 @@ float4 fragment(Fragment f) : SV_Target {
             + rainLayer(f.clip.xy * 1.47 + 31, t, 318, rain * .65);
         color += float3(.29,.34,.4) * streak * (.5 + .5 * rain);
     }
+    if (snow > 0 && environment.x >= 0) {
+        float flakes = snowLayer(f.clip.xy,t,53,snow) + snowLayer(f.clip.xy*1.55+47,t,69,snow*.7);
+        color = lerp(color,float3(.88,.92,1),saturate(flakes)*(.32+.44*day));
+    }
     color += environment.y * float3(.19,.22,.27);
     return float4(color, 1);
 }
@@ -233,7 +252,7 @@ Particle particle(float4 start : TEXCOORD0, float4 end : TEXCOORD1,
     p.tint = float4(float3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255, end.w);
     float3 world = start.xyz;
     float2 offset = p.uv * shape.x;
-    if (shape.y == 0) {
+    if (shape.y == 0 || shape.y == 5) {
         float3 d = end.xyz - start.xyz;
         float2 axis = float2(d.x, d.y - camera.w * d.z);
         world += d * (.5 + .5 * p.uv.x);
@@ -258,6 +277,14 @@ float4 plume(Particle p) : SV_Target {
         color.a *= (1 - abs(p.uv.y)) * (.68 + .32 * p.uv.x);
     } else if (kind == 1) {
         color.a *= pow(saturate(1 - r), 2);
+    } else if (kind == 5) {
+        float distance = .5 + .5 * p.uv.x;
+        float lateral = .95 * p.uv.y / (.12 + .83 * distance);
+        float radial = lateral * lateral;
+        float core = exp(-9 * radial);
+        color.rgb = lerp(color.rgb, float3(1,.95,.81), core);
+        color.a *= smoothstep(0,.045,distance) * pow(saturate(1-distance),1.25)
+                 * (.65 * pow(saturate(1-radial),2) + .35 * core);
     } else if (kind == 4) {
         color.a *= 1 - smoothstep(.01,.12,abs(r - .87));
     } else {

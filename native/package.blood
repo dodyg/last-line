@@ -5,10 +5,10 @@ Package {
     ffi: Ffi {
         symbols: ["ll_*"]
         windows: Link {
-            c_sources: ["desktop.c", "scene.c", "sound.c"]
+            c_sources: ["desktop.c", "scene.c", "sound.c", "accessibility.c"]
             include_dirs: ["vendor/SDL3-3.4.22/include", "vendor/SDL3_ttf-3.2.2/include", "vendor/SDL3_mixer-3.2.6/include"]
             lib_dirs: ["vendor/lib"]
-            libs: ["SDL3", "SDL3_ttf", "SDL3_mixer"]
+            libs: ["SDL3", "SDL3_ttf", "SDL3_mixer", "UIAutomationCore", "OleAut32"]
         }
     }
 }

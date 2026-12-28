@@ -19,7 +19,9 @@ priv fn sky_uniforms(grid: Grid, tick: u64, animate: bool) -> Vec<f32> {
     let elapsed: u64 = if start == 0 || tick < start { 0 } else { (tick - start) % 10800 }
     let angle = elapsed.to_f64() * 6.283185307179586 / 10800.0
     let weather = weather_from_grid(grid)
-    let rain = grid.rainIntensity
+    // One signed precipitation channel. Snow and rain are mutually exclusive.
+    let rain = if weather == "lightSnow" { -0.3 } else if weather == "snow" { -0.65 }
+        else if weather == "heavySnow" { -1.0 } else { grid.rainIntensity }
     let fog = weather_fog(weather)
     let flash = if animate && weather == "heavyRain" { storm_flash(tick) * rain } else { 0.0 }
     // Negative time suppresses streaks and freezes fog drift in the shader.
@@ -45,6 +47,8 @@ test "sunset and sunrise move across the field and weather uses the map's state"
     apply_weather(mut foggy, "lightFog")
     let fog_sky = sky_uniforms(foggy, 120, true)
     assert fog_sky[2] == 0.0 && fog_sky[3] == 0.3 && fog_sky[5] == 0.0
+    apply_weather(mut foggy, "heavySnow")
+    assert sky_uniforms(foggy, 120, true)[2] == -1.0
     apply_weather(mut foggy, "rain")
     let arrival = sky_uniforms(foggy, 50000, true)
     assert arrival[2] == 0.65 && arrival[5] == 0.0
@@ -54,15 +58,16 @@ test "sunset and sunrise move across the field and weather uses the map's state"
 priv fn weather_preview(mut sector: Sector) -> u8 needs { Desktop } {
     let scene = Scene {}
     let selected: Vec<u64> = []
-    let ticks: Vec<u64> = [23200, 15800, 18992, 21692, 11000, 5840, 120]
+    let ticks: Vec<u64> = [23200, 15800, 18992, 21692, 11000, 5840, 120, 120]
     sector.grid.day_night_start = 13592
     let base = sector.grid.clone()
     for i in 0..ticks.len() {
         if Desktop.frame() != 1 { return 1 }
-        apply_weather(mut sector.grid, weather_after(base, "france", "summer", ticks[i]))
+        if i == 7 { apply_weather(mut sector.grid, "heavySnow") }
+        else { apply_weather(mut sector.grid, weather_after(base, "france", "summer", ticks[i])) }
         let b = Battle { rng: 11, tick: ticks[i] }
         draw(mut scene, sector, b, Defense {}, 1.0, selected.view_of(), false, true, false, "Weather preview")
-        if !Desktop.capture_scene((i + 1).to_i32()) { return 2 }
+        if !Desktop.capture_scene(if i == 7 { 17 } else { (i + 1).to_i32() }) { return 2 }
         Desktop.present()
     }
     0

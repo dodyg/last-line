@@ -1,0 +1,11 @@
+unitselection.ogg
+soldiers/michael-contact-1.wav
+soldiers/puck-contact-2.wav
+soldiers/michael-clear-1.wav
+soldiers/puck-clear-2.wav
+soldiers/michael-breakthrough-1.wav
+soldiers/puck-breakthrough-2.wav
+soldiers/michael-ambient-1.wav
+soldiers/puck-ambient-2.wav
+soldiers/control-roger.wav
+soldiers/control-fire-away.wav

@@ -8,6 +8,9 @@ priv struct Scene {
     show_range: bool = false
     fade: bool = true
     weather_motion: bool = true
+    ambient: bool = true
+    autumn: bool = false
+    air: Vec<AirSprite> = []
     seed: u32 = 0
     damage_revision: u64 = 0
 }
@@ -396,6 +399,9 @@ priv fn landscape_mesh(grid: Grid, country: u8, season: str, seed: u32, zones: G
     }
     for road in grid.roads { road_mesh(mut mesh, grid, road) }
     if zones.hasRiver { waterways(mut mesh, grid, zones, seed) }
+    for site in grid.works {
+        if site.kind == 5 && site.remaining == 0 { bridge_mesh(mut mesh, grid, pontoon_deck(grid, site.pos)) }
+    }
     village_props(mut mesh, grid, country, season)
     for scar in grid.scars { scar_mesh(mut mesh, grid, scar) }
     for i in 0..grid.kinds.len() {
@@ -410,6 +416,7 @@ priv fn landscape_mesh(grid: Grid, country: u8, season: str, seed: u32, zones: G
         } else if tree_kind(kind) || kind == 20 {
             let size: f64 = if kind == 1 || kind == 20 { 0.9 + ((i * 37) % 13).to_f64() * 0.023 }
                 else { 0.82 + ((i * 37) % 17).to_f64() * 0.023 }
+            let first = mesh.len()
             if kind == 24 {
                 box_mesh(mut mesh, p.x - 1.5, p.y - 1.5, p.z, 3.0, 3.0, 32.0 * size, 0x8e6039)
                 let hub = Vertex { x: p.x, y: p.y, z: p.z + 32.0 * size }
@@ -421,9 +428,16 @@ priv fn landscape_mesh(grid: Grid, country: u8, season: str, seed: u32, zones: G
                     quad(mut mesh, hub, mid, Vertex { x: p.x + dx * 18.0, y: p.y + dy * 18.0, z: hub.z - 5.0 },
                         Vertex { x: mid.x - dy * 5.0, y: mid.y + dx * 5.0, z: mid.z }, if j % 2 == 0 { 0x647c37 } else { 0x435c32 })
                 }
-                continue
+            } else {
+                tree_mesh(mut mesh, p, kind, size, season)
             }
-            tree_mesh(mut mesh, p, kind, size, season)
+            // Use one bit of blue precision to tag elevated vegetation vertices
+            // for wind. Bases stay planted and both GPU passes share the bend.
+            for v in (first / 4)..(mesh.len() / 4) {
+                if mesh[v * 4 + 2] > (p.z + 2.0).to_f32() {
+                    mesh[v * 4 + 3] = (0x1000000u32 | (mesh[v * 4 + 3].to_u32() & 0xfffffe)).to_f32()
+                }
+            }
         } else if kind == 18 {
             vegetable_bed(mut mesh, grid, p, season)
         } else if kind == 21 || kind == 22 {
@@ -468,6 +482,8 @@ priv fn prepare_scene(mut scene: Scene, sector: Sector, campaign: Campaign) need
     if scene.seed == sector.initial.seed && scene.damage_revision == sector.grid.damage_revision { return }
     if scene.seed != sector.initial.seed { scene.motion.clear() }
     let season = campaign_season(campaign.country, campaign.maps_cleared, campaign_goal(campaign))
+    scene.autumn = season == "autumn"
+    scene.air = scatter_air(sector.grid, sector.initial.seed, season)
     let mesh = seeded_landscape(sector.grid, campaign.country, season, sector.initial.seed)
     scene.enabled = Desktop.mesh(mesh.view_of())
     if scene.enabled {

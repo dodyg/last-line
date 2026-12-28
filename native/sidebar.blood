@@ -31,7 +31,7 @@ priv fn personnel_card(u: Soldier, index: u64, y: i32, selected: bool) needs { D
     }
     Desktop.text(1382, y + 5, 194, -14, 0xf0efdf, personnel_name(u))
     Desktop.text(1382, y + 22, 138, 11, 0xb7c1ae, personnel_role(u))
-    let state = if u.pinned { "Pinned" } else if u.running { "Running" } else if !u.route.is_empty() { "Moving" } else { "Ready" }
+    let state = if u.aboard != 0 { "Aboard" } else if u.duty { "On duty" } else if u.pinned { "Pinned" } else if u.running { "Running" } else if !u.route.is_empty() { "Moving" } else { "Ready" }
     let state_color: u32 = if u.pinned { 0xff8975 } else { 0x9bce83 }
     Desktop.panel(1511, y + 26, 4, 4, state_color)
     Desktop.text(1519, y + 22, 63, 11, state_color, state)
@@ -76,14 +76,47 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64]) n
             Desktop.text(1354, y + 38, 226, 13, 0xb7c1ae, "No unit selected. Drag a box over the field, or shift-click to select several.")
         } else {
             for u in sector.initial.units {
-                if !selected_id(selected, u.id) { continue }
+                if u.health <= 0.0 || !selected_id(selected, u.id) { continue }
                 Desktop.text(1354, y + 37, 226, -15, 0xefbc62, personnel_name(u))
                 Desktop.text(1354, y + 61, 226, 13, 0xf0efdf, "${personnel_role(u)} · ${u.xp} XP · ${u.grenades} grenades")
-                Desktop.text(1354, y + 85, 226, 13, 0xb7c1ae, "Stamina ${(u.stamina * 100.0).to_i32()}% · Range ${weapon_range(u).to_i32()}")
+                let status = if u.aboard != 0 { "Aboard Jeep · destination D${u.dropoff}" }
+                    else if u.specialty == 11 && u.transport_retry > 0 { "Stop unreachable · retrying" }
+                    else if u.specialty == 11 { "Seats ${u.transport_passengers}/4 · Stops ${u.stops.len()}/4" }
+                    else if u.specialty == 3 { "Crates ${u.supply_stock} · Forward stock ${u.duty_stock.to_u64()}" }
+                    else if u.dropoff > 0 { "Jeep destination D${u.dropoff}" }
+                    else { "Stamina ${(u.stamina * 100.0).to_i32()}% · Range ${weapon_range(u).to_i32()}" }
+                Desktop.text(1354, y + 85, 226, 13, 0xb7c1ae, status)
                 Desktop.label(1354, y + 116, 111, 29, 120, "Focus")
                 Desktop.label(1472, y + 116, 111, 29, 116, "Range")
                 Desktop.label(1354, y + 151, 111, 29, 1520, "Halt")
                 Desktop.label(1472, y + 151, 111, 29, 1521, "Select all")
+                if u.aboard == 0 && !is_vehicle_role(u.role) {
+                    if needs_delivery(u, 2) { Desktop.label(1354, y + 253, 111, 20, 1537, if u.medical_request > 0 { "Medic called" } else { "Call medic" }) }
+                    if needs_delivery(u, 3) { Desktop.label(1472, y + 253, 111, 20, 1538, if u.ammo_request > 0 { "Ammo called" } else { "Call supplies" }) }
+                }
+                if u.specialty == 11 {
+                    Desktop.label(1354, y + 186, 111, 29, 1530, "Load nearby")
+                    Desktop.label(1472, y + 186, 111, 29, 1531, "Unload")
+                    Desktop.label(1354, y + 221, 111, 29, 1532, "Add stop")
+                    Desktop.label(1472, y + 221, 111, 29, 1533, "Clear route")
+                } else if rider(u) {
+                    let name = ability_name(u.specialty)
+                    if name != "" {
+                        let title = if u.duty { "Cancel $name" } else if u.role_cooldown > 0 { "Ready in ${(u.role_cooldown + 29) / 30}s" }
+                            else if u.specialty == 3 { "Supply (3 pt)" } else { name }
+                        let key: i32 = if !u.duty && (u.specialty == 1 || u.specialty == 13) { 1535 } else { 1534 }
+                        Desktop.label(1354, y + 186, 111, 29, key, title)
+                    }
+                    if u.specialty == 6 && first_mine(sector.grid, u.id) != 0 {
+                        Desktop.label(1472, y + 186, 111, 29, 1536, "Cancel mine")
+                    } else { Desktop.label(1472, y + 186, 111, 29, 1530, "Board Jeep") }
+                    for k in 0..5 {
+                        let x = 1354 + k.to_i32() * 47
+                        let label = if k == 0 { "Off" } else { "D$k" }
+                        if k == u.dropoff { accent_button(x, y + 221, 42, 29, 1540 + k.to_i32(), label) }
+                        else { Desktop.label(x, y + 221, 42, 29, 1540 + k.to_i32(), label) }
+                    }
+                }
                 break
             }
         }
@@ -114,7 +147,8 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64]) n
         Desktop.label(1224, 136, 116, 29, 1002, "Load   F9")
         Desktop.label(1100, 171, 240, 29, 110, "Restart")
     } else if ui.tools == 1511 {
-        frame_panel(18, 709, 165, 130)
+        frame_panel(18, 670, 165, 169)
+        Desktop.label(26, 679, 149, 32, 108, "L   Headlights")
         Desktop.label(26, 718, 149, 32, 116, "Show range")
         Desktop.label(26, 757, 149, 32, 112, "Plan orders")
         Desktop.label(26, 796, 149, 32, 1520, "Halt selected")

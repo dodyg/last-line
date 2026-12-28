@@ -74,9 +74,10 @@ priv fn infantry_speed(unit: Soldier, grid: Grid, base: f64, tick: u64) -> f64 {
     let pace: f64 = if vehicle { 0.9 } else if unit.crawling || unit.terrain_crawling { 0.285 } else if unit.running { 1.2825 } else { 0.6375 * stance }
     let exhaustion = if vehicle || unit.crawling || unit.terrain_crawling { 0.0 } else { std.num.max(0.0, unit.fatigue - 70.0) / 30.0 }
     let fatigue_speed = 1.0 - 0.15 * unit.fatigue / 100.0 - 0.10 * exhaustion
-    let night_speed: f64 = if day_night_night(tick, grid.day_night_start) { if vehicle { 1.0 } else { 0.75 } } else { 1.0 }
+    let night_speed: f64 = if day_night_night(tick, grid.day_night_start) && !(vehicle && unit.headlights_on) { 0.75 } else { 1.0 }
     let training_speed: f64 = if vehicle { 1.0 } else { unit.training.speed }
-    base * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * foliage_ground * grid.movementMult * night_speed * training_speed
+    let wire: f64 = if !vehicle && in_work(grid, unit.pos, 0) { 0.3 } else { 1.0 }
+    base * wire * pace * fatigue_speed * (0.75 + 0.25 * unit.morale / 100.0) * foliage_ground * grid.movementMult * night_speed * training_speed
 }
 
 test "both elevation triangles and the far boundary" {
@@ -173,12 +174,3 @@ test "a run order raises infantry speed over walking" {
     unit.running = true
     assert infantry_speed(unit, grid, 34.0, 1) > walking
 }
-
-
-
-
-
-
-
-
-

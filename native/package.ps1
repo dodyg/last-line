@@ -10,6 +10,7 @@ $files = @(
     'first-sector.json','second-sector.json','medic-call.wav','battlecries.ogg',
     'LICENSE-SDL3.txt','LICENSE-SDL3_ttf.txt','LICENSE-SDL3_mixer.txt','LICENSE.ogg-vorbis.txt','SOURCES.md'
 )
+$files += Get-Content "$PSScriptRoot/radio-files.txt" | ForEach-Object { Split-Path $_ -Leaf }
 $paths = foreach ($file in $files) { (Resolve-Path -LiteralPath (Join-Path $folder $file)).Path }
 $paths += "$PSScriptRoot/README.md","$PSScriptRoot/../LICENSE","$PSScriptRoot/../ASSETS.md"
 Compress-Archive -LiteralPath $paths -DestinationPath $archive -Force
@@ -32,6 +33,15 @@ try {
     if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $start.Environment["LASTLINE_SAVE"])) {
         throw "Packaged field test failed"
     }
+    # The second process must resume from disk even with no usable audio driver.
+    $start.Environment["LASTLINE_RESUME_TEST"] = "1"
+    $start.Environment["SDL_AUDIO_DRIVER"] = "lastline-unavailable"
+    $resume = [Diagnostics.Process]::Start($start)
+    if (!$resume.WaitForExit(15000)) {
+        $resume.Kill()
+        throw "Packaged resume timed out"
+    }
+    if ($resume.ExitCode -ne 0) { throw "Packaged resume failed" }
     Get-FileHash -LiteralPath $archive
 } finally {
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($check)) -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and

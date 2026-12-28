@@ -30,6 +30,9 @@ try {
     Copy-Item first-sector.json,second-sector.json $out -Force
     $voices = '../src/assets/ww2/voices'
     Copy-Item "$voices/medic-call.wav","$voices/battlecries.ogg","$voices/SOURCES.md" $out -Force
+    foreach ($file in (Get-Content "$PSScriptRoot/radio-files.txt")) {
+        Copy-Item "$voices/$file" $out -Force
+    }
     $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
     $dxc = Get-ChildItem "$sdk/*/$Arch/dxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
     if (!$dxc) { throw "Windows SDK dxc.exe missing for $Arch" }

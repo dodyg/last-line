@@ -122,6 +122,7 @@ priv fn clear_sight(grid: Grid, a: Point, b: Point) -> bool {
 }
 
 priv fn sheltered(grid: Grid, a: Point, b: Point) -> bool {
+    if field_cover(grid, a, b) < 1.0 { return true }
     let id = index_at(b, grid)
     let col = (id % grid.cols).to_i64()
     let row = (id / grid.cols).to_i64()
@@ -199,10 +200,17 @@ priv fn line_of_sight(grid: Grid, a: Point, b: Point, from_eye: f64, to_eye: f64
 }
 
 priv fn can_see(shooter: Soldier, target: Soldier, grid: Grid, tick: u64) -> bool {
-    if target.health <= 0.0 { return false }
+    sees_at_range(shooter, target, grid, tick, weapon_range(shooter))
+}
+
+priv fn sees_at_range(shooter: Soldier, target: Soldier, grid: Grid, tick: u64, reach: f64) -> bool {
+    if target.aboard != 0 || shooter.aboard != 0 || target.health <= 0.0 { return false }
     if !line_of_sight(grid, shooter.pos, target.pos, eye_height(grid, shooter), eye_height(grid, target)) { return false }
-    let sight = weapon_range(shooter) * grid.visibilityMult
+    let sight = reach * grid.visibilityMult
     let visible = sight * foliage_factor(grid, shooter.pos, target.pos)
+    if is_vehicle_role(target.role) && day_night_night(tick, grid.day_night_start) {
+        visible *= if target.headlights_on { 1.25 } else { 0.75 }
+    }
     if visible > 0.0 && target.revealed_until <= tick {
         visible /= target.training.stealth
     }
@@ -218,6 +226,11 @@ priv fn target_threat(target: Soldier, friendly: bool) -> f64 {
 }
 
 priv fn acquire(shooter: Soldier, targets: Vec<Soldier>, grid: Grid, tick: u64, friendly: bool) -> u64 {
+    if friendly && shooter.specialty == 5 {
+        for i in 0..targets.len() {
+            if targets[i].observed && targets[i].pos.y >= 0.0 && can_see(shooter, targets[i], grid, tick) { return i }
+        }
+    }
     if shooter.target_id != 0 {
         for i in 0..targets.len() {
             if targets[i].id == shooter.target_id && targets[i].health > 0.0 && targets[i].pos.y >= 0.0 &&
@@ -270,14 +283,3 @@ test "rocks stop direct fire while a low fence shelters the far side" {
     assert sheltered(grid, a, b)
     assert !sheltered(grid, b, a)
 }
-
-
-
-
-
-
-
-
-
-
-

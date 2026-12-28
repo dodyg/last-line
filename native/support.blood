@@ -1,9 +1,9 @@
 namespace lastline
 
-// Defense is Copy. Keep a bounded set of field works and separate radio
-// channels so a full construction roster never blocks a fire mission.
 @derive(Copy, std.Json)
 priv struct FieldWork {
+    id: u64 = 0
+    health: f64 = 0.0
     kind: u64 = 13
     pos: Point = Point { x: 0.0, y: 0.0 }
     remaining: u64 = 0
@@ -23,6 +23,7 @@ priv struct SupportState {
     pending: Point = Point { x: 0.0, y: 0.0 }
     light: Point = Point { x: 0.0, y: 0.0 }
     light_ticks: u64 = 0
+    // Version-one save migration only. New orders live on the sector grid.
     site0: FieldWork = FieldWork {}
     site1: FieldWork = FieldWork {}
     site2: FieldWork = FieldWork {}
@@ -128,97 +129,87 @@ priv fn support_label(index: u64, d: Defense) -> str {
 
 priv fn support_water(kind: u64) -> bool { kind == 5 || kind == 9 }
 
+priv fn radio_target(index: u64, p: Point, grid: Grid) -> Point {
+    if index != 9 && index != 10 { return p }
+    let margin: f64 = if index == 10 { 68.0 } else { 20.0 }
+    Point { x: std.num.clamp(p.x, margin, width(grid) - margin), y: std.num.clamp(p.y, 60.0, height(grid) - 10.0) }
+}
+
 priv fn support_apply(index: u64, pos: Point, mut d: Defense, mut sector: Sector, mut battle: Battle) -> str {
     if index >= support_count() || d.integrity == 0 { return "Support unavailable" }
     if index != 12 && !(pos.x >= 0.0 && pos.y >= 0.0 && pos.x < width(sector.grid) && pos.y < height(sector.grid)) {
         return "Choose a target on the map"
     }
     if d.support.used && d.support.seed != sector.initial.seed { d.support = SupportState {} }
+    if index == 11 {
+        if !day_night_night(battle.tick, sector.grid.day_night_start) { return "Flares can only be called at night" }
+        if pos.x < 4.0 || pos.y < 4.0 || pos.x > width(sector.grid) - 4.0 || pos.y > height(sector.grid) - 4.0 { return "Move flare inside the field" }
+    }
     if support_wait(index, d.support) > 0 { return "Radio request cooling down" }
     let cost = support_price(index)
     if d.points < cost { return "Not enough points" }
-    let slot: u64 = 8
-    let target = pos
+    let worker: u64 = 0
     if index < 9 {
-        let cell = index_at(pos, sector.grid)
-        let kind = sector.grid.kinds[cell]
-        if index == 5 {
-            if !support_water(kind) { return "Place bridge on river" }
-        } else if sector.grid.blocked[cell] != 0 || support_water(kind) || kind == 10 || kind == 8 {
-            return "Choose open dry ground"
+        let reason = placement_error(index, pos, sector.grid)
+        if reason != "" { return reason }
+        worker = work_builder(sector, pos, index >= 7, 0)
+        if worker == 0 {
+            if index >= 7 { return "No engineer can reach that location" }
+            return "Need an available Combat Support Engineer within 112 px"
         }
-        if index < 7 && tree_kind(kind) { return "Choose ground clear of trees" }
-        if index < 7 { target = center(cell, sector.grid) }
-        for i in 0..8 {
-            let site = support_site(d.support, i)
-            if site.kind == 13 { slot = i }
-            else if distance2(site.pos, target) < 16.0 * 16.0 && !(site.kind == 2 && (index == 1 || index == 3)) &&
-                !(index == 2 && (site.kind == 1 || site.kind == 3)) { return "Site already occupied" }
-        }
-        if slot == 8 { return "All eight sites in use" }
-    }
-    let worker = for unit in sector.initial.units {
-        if unit.health <= 0.0 || unit.pinned || is_vehicle_role(unit.role) { continue }
-        if index >= 9 && unit.specialty == 7 { break unit.id }
-        if index >= 9 || unit.specialty != 6 { continue }
-        if distance2(unit.pos, target) > 112.0 * 112.0 { continue }
-        let busy = for j in 0..8 {
-            let work = support_site(d.support, j)
-            if work.remaining > 0 && work.builder == unit.id { break true }
+    } else {
+        let radio = for u in sector.initial.units {
+            if u.specialty == 7 && u.health > 0.0 && !u.pinned && u.aboard == 0 { break true }
         } else { false }
-        if !busy { break unit.id }
-    } else { std.u64.MAX }
-    if worker == std.u64.MAX {
-        if index >= 9 { return "Deploy an unpinned Combat Radio Engineer" }
-        return "Need an available Combat Support Engineer within 112 px"
+        if !radio { return "Deploy an unpinned Combat Radio Engineer" }
     }
     d.support.seed = sector.initial.seed
     d.support.used = true
     d.points -= cost
     if index < 9 {
-        support_store(mut d.support, slot, FieldWork { kind: index, pos: target, remaining: support_duration(index), builder: worker })
+        sector.grid.works.push(FieldWork { id: sector.initial.nextEntityId, kind: index, pos, remaining: support_duration(index), builder: worker })
+        sector.initial.nextEntityId += 1
+        if index >= 7 { return "Mine queued for engineer" }
         return "Building - keep builder nearby"
     }
     if index == 9 {
         d.support.artillery = 720
-        d.support.shell = pos
+        d.support.shell = radio_target(index, pos, sector.grid)
+        sector.initial.nextEntityId += 1
         return "Artillery inbound - clear blast zone"
     }
     if index == 10 {
         d.support.air = 1350
-        d.support.bombs = Point { x: std.num.clamp(pos.x, 68.0, width(sector.grid) - 68.0),
-            y: std.num.clamp(pos.y, 60.0, height(sector.grid) - 10.0) }
+        d.support.bombs = radio_target(index, pos, sector.grid)
+        sector.initial.nextEntityId += 3
         return "Bombs inbound - clear blast zones"
     }
     if index == 11 {
         d.support.flare = 900
         d.support.pending = pos
+        sector.initial.nextEntityId += 1
         return "Flare inbound"
+    }
+    for u in mut sector.initial.units {
+        if u.specialty == 3 && u.health > 0.0 { u.supply_stock = std.num.min(30, u.supply_stock + 5) }
     }
     d.support.food = 1800
     d.points += 5
     "Rations received +5 points"
 }
 
-priv fn support_hits(mut team: Vec<Soldier>, mut grid: Grid, s: SupportState, tick: u64,
+priv fn support_hits(mut team: Vec<Soldier>, mut grid: Grid, tick: u64,
     pos: Point, kind: u64, damage: f64, radius: f64, friendly: bool) -> u64 {
     let total: u64 = 0
     let pressure: f64 = if kind == 7 { 30.0 } else if kind == 8 { 34.0 } else if kind == 9 { 45.0 } else { 38.0 }
     for unit in mut team {
-        if unit.health <= 0.0 { continue }
-        if distance2(pos, unit.pos) > radius * radius { continue }
-        let scale: f64 = if kind == 7 && is_vehicle_role(unit.role) { 0.1 } else { 1.0 }
-        let shock = pressure
+        if unit.health <= 0.0 || distance2(pos, unit.pos) > radius * radius { continue }
+        let scale: f64 = if kind == 7 && !friendly && unit.role == 8 { 0.1 } else { 1.0 }
+        let shock = if !friendly && unit.role == 8 { 0.0 } else { pressure }
         if kind >= 9 {
-            for i in 0..8 {
-                let site = support_site(s, i)
-                if site.remaining != 0 || (site.kind != 3 && site.kind != 6) { continue }
-                if distance2(unit.pos, site.pos) <= 324.0 {
-                    scale = if site.kind == 3 { 0.45 } else { 0.35 }
-                    shock *= 0.5
-                    break
-                }
-            }
+            if friendly && unit.specialty == 9 && in_work(grid, unit.pos, 6) { scale = 0.35 }
+            else if in_work(grid, unit.pos, 3) { scale = 0.45 }
+            if scale < 1.0 { shock *= 0.5 }
         }
         unit.suppression = std.num.min(30.0, unit.suppression + shock)
         unit.health -= damage * scale
@@ -234,6 +225,7 @@ priv fn support_blast(pos: Point, kind: u64, mut d: Defense, mut sector: Sector,
     let damage: f64 = if kind == 7 { 90.0 } else if kind == 8 { 150.0 } else if kind == 9 { 130.0 } else { 118.0 }
     let radius: f64 = if kind == 7 { 44.0 } else if kind == 8 { 50.0 } else if kind == 9 { 85.0 } else { 32.0 }
     scorch(mut sector.grid, pos)
+    damage_works(mut sector.grid, pos, radius, damage)
     let collapsed = blast_buildings(mut sector.grid, pos, damage, radius)
     for index in collapsed {
         let centre = building_centre(sector.grid, sector.grid.buildings[index])
@@ -241,60 +233,70 @@ priv fn support_blast(pos: Point, kind: u64, mut d: Defense, mut sector: Sector,
         d.score += collapse_team(mut b.attackers, mut sector.grid, index, centre, false, b.tick, mut b.rng)
     }
     blast_trees(mut sector.grid, pos, damage, radius)
-    b.losses += support_hits(mut sector.initial.units, mut sector.grid, d.support, b.tick, pos, kind, damage, radius, true)
-    d.score += support_hits(mut b.attackers, mut sector.grid, d.support, b.tick, pos, kind, damage, radius, false)
+    b.losses += support_hits(mut sector.initial.units, mut sector.grid, b.tick, pos, kind, damage, radius, true)
+    d.score += support_hits(mut b.attackers, mut sector.grid, b.tick, pos, kind, damage, radius, false)
+}
+
+priv fn enemy_radius(role: u64) -> f64 {
+    match role {
+        5 => 15.0
+        6 => 13.0
+        8 => 14.0
+        9 => 10.0
+        _ => 9.0
+    }
 }
 
 priv fn support_trigger(site: FieldWork, team: Vec<Soldier>) -> bool {
     for unit in team {
+        let reach = enemy_radius(unit.role) + (if site.kind == 7 { 15.0 } else { 20.0 })
         if unit.health > 0.0 && is_vehicle_role(unit.role) == (site.kind == 8) &&
-            distance2(unit.pos, site.pos) <= (if site.kind == 7 { 225.0 } else { 400.0 }) { return true }
+            distance2(unit.pos, site.pos) <= reach * reach { return true }
     }
     false
 }
 
-priv fn support_area(site: FieldWork, mut team: Vec<Soldier>, tick: u64) {
-    for unit in mut team {
-        if unit.health <= 0.0 || is_vehicle_role(unit.role) { continue }
-        if site.kind == 0 {
-            // A waypoint at the current position consumes one movement step.
-            // Hold seven of ten steps without changing the soldier's orders.
-            if tick % 10 >= 7 || unit.pinned || unit.route.is_empty() { continue }
-            if std.f64.abs(unit.pos.x - site.pos.x) <= 36.0 && std.f64.abs(unit.pos.y - site.pos.y) <= 8.0 &&
-                distance2(unit.pos, unit.route[unit.route.len() - 1]) > 0.0 {
-                unit.route.push(unit.pos)
-            }
-        } else if site.kind == 4 && distance2(unit.pos, site.pos) <= 24.0 * 24.0 {
-            unit.suppression = std.num.max(0.0, unit.suppression - 0.25)
-        } else if site.kind == 2 && std.f64.abs(unit.pos.x - site.pos.x) <= 44.0 && std.f64.abs(unit.pos.y - site.pos.y) <= 28.0 {
-            unit.weather_exposure = std.num.max(0.0, unit.weather_exposure - 4.0 / 30.0)
-        }
-    }
+@derive(Copy)
+priv struct DeckSpan {
+    start: u64
+    stride: u64
+    cells: u64
+}
+
+// Before construction cross the narrow axis of the water. After construction
+// follow the actual deck cells, including crossings restored from old saves.
+priv fn pontoon_span(grid: Grid, p: Point) -> DeckSpan {
+    let cell = index_at(p, grid)
+    let built = grid.kinds[cell] == 10
+    let lo = cell
+    let hi = cell
+    let top = cell
+    let bottom = cell
+    while lo % grid.cols > 0 && span_cell(grid.kinds[lo - 1], built) { lo -= 1 }
+    while hi % grid.cols + 1 < grid.cols && span_cell(grid.kinds[hi + 1], built) { hi += 1 }
+    while top >= grid.cols && span_cell(grid.kinds[top - grid.cols], built) { top -= grid.cols }
+    while bottom + grid.cols < grid.kinds.len() && span_cell(grid.kinds[bottom + grid.cols], built) { bottom += grid.cols }
+    let across = hi - lo + 1
+    let down = (bottom - top) / grid.cols + 1
+    let horizontal = if !built { across < down } else if across != down { across > down }
+        else { (cell >= grid.cols && support_water(grid.kinds[cell - grid.cols])) ||
+            (cell + grid.cols < grid.kinds.len() && support_water(grid.kinds[cell + grid.cols])) }
+    if horizontal { DeckSpan { start: lo, stride: 1, cells: across } }
+    else { DeckSpan { start: top, stride: grid.cols, cells: down } }
+}
+
+priv fn span_cell(kind: u64, built: bool) -> bool {
+    if built { kind == 10 } else { support_water(kind) }
 }
 
 priv fn support_finish(site: FieldWork, mut grid: Grid) {
-    let cell = index_at(site.pos, grid)
-    if site.kind == 5 {
-        // Span the shorter continuous water run through the selected cell.
-        let lo = cell
-        let hi = cell
-        let top = cell
-        let bottom = cell
-        while lo % grid.cols > 0 && support_water(grid.kinds[lo - 1]) { lo -= 1 }
-        while hi % grid.cols + 1 < grid.cols && support_water(grid.kinds[hi + 1]) { hi += 1 }
-        while top >= grid.cols && support_water(grid.kinds[top - grid.cols]) { top -= grid.cols }
-        while bottom + grid.cols < grid.kinds.len() && support_water(grid.kinds[bottom + grid.cols]) { bottom += grid.cols }
-        let horizontal = hi - lo < (bottom - top) / grid.cols
-        let start = if horizontal { lo } else { top }
-        let count = if horizontal { hi - lo } else { (bottom - top) / grid.cols }
-        for j in 0..=count {
-            let k = start + j * (if horizontal { 1 } else { grid.cols })
-            grid.kinds[k] = 10
-            grid.blocked[k] = 0
-        }
-    } else if site.kind == 1 || site.kind == 3 || site.kind == 4 || site.kind == 6 {
-        grid.kinds[cell] = 8
-    } else { return }
+    if site.kind != 5 { return }
+    let span = pontoon_span(grid, site.pos)
+    for j in 0..span.cells {
+        let k = span.start + j * span.stride
+        grid.kinds[k] = 10
+        grid.blocked[k] = 0
+    }
     grid.damage_revision += 1
 }
 
@@ -343,32 +345,23 @@ priv fn support_tick(mut d: Defense, mut sector: Sector, mut battle: Battle) {
             }
         }
     }
-    for i in 0..8 {
-        let site = support_site(d.support, i)
-        if site.kind >= 13 { continue }
-        if site.remaining > 0 {
-            let alive = false
-            for unit in sector.initial.units {
-                if unit.id != site.builder || unit.health <= 0.0 { continue }
-                alive = true
-                if !unit.pinned && distance2(unit.pos, site.pos) <= 112.0 * 112.0 { site.remaining -= 1 }
-                break
-            }
-            if !alive {
-                d.points += support_price(site.kind)
-                site = FieldWork {}
-            } else if site.remaining == 0 { support_finish(site, mut sector.grid) }
-            support_store(mut d.support, i, site)
-        } else if site.kind == 7 || site.kind == 8 {
-            if support_trigger(site, battle.attackers) {
-                support_store(mut d.support, i, FieldWork {})
-                support_blast(site.pos, site.kind, mut d, mut sector, mut battle)
-            }
-        } else if site.kind == 0 || site.kind == 2 || site.kind == 4 {
-            support_area(site, mut sector.initial.units, battle.tick)
-            support_area(site, mut battle.attackers, battle.tick)
+    let i = sector.grid.works.len()
+    while i > 0 {
+        i -= 1
+        let site = sector.grid.works[i]
+        if site.remaining == 0 && site.kind >= 7 && support_trigger(site, battle.attackers) {
+            remove_work(mut sector.grid, i)
+            support_blast(site.pos, site.kind, mut d, mut sector, mut battle)
+            // Blasts can also remove earlier fortifications.
+            i = std.num.min(i, sector.grid.works.len())
         }
     }
+    i = sector.grid.works.len()
+    while i > 0 {
+        i -= 1
+        if sector.grid.works[i].remaining > 0 { build_step(mut sector, mut d, i) }
+    }
+    crush_works(mut sector.grid, battle.attackers)
 }
 
 priv fn support_ring(pos: Point, grid: Grid, raised: bool, radius: f64, color: u32) needs { Desktop } {
@@ -381,7 +374,8 @@ priv fn support_ring(pos: Point, grid: Grid, raised: bool, radius: f64, color: u
     }
 }
 
-priv fn support_preview(index: u64, pos: Point, grid: Grid, raised: bool) needs { Desktop } {
+priv fn support_preview(index: u64, point: Point, grid: Grid, raised: bool) needs { Desktop } {
+    let pos = radio_target(index, point, grid)
     if index == 10 {
         for n in 0..3 { support_ring(support_bomb(pos, n), grid, raised, 32.0, 0xff6340) }
     } else if index == 9 { support_ring(pos, grid, raised, 85.0, 0xff6340) }
@@ -398,9 +392,9 @@ priv fn support_draw(d: Defense, grid: Grid, raised: bool) needs { Desktop } {
     }
     if s.flare > 825 { support_ring(s.pending, grid, raised, 12.0, 0xffdc62) }
     if s.light_ticks > 0 { support_ring(s.light, grid, raised, 180.0, 0xffee99) }
-    for i in 0..8 {
-        let site = support_site(s, i)
+    for site in grid.works {
         if site.kind >= 9 { continue }
+        if site.remaining == 0 && (site.kind == 5 || (raised && site.kind < 7)) { continue }
         let p = projected(grid, site.pos, raised)
         let x = p.x.to_f32()
         let y = p.y.to_f32()
@@ -420,7 +414,6 @@ priv fn support_draw(d: Defense, grid: Grid, raised: bool) needs { Desktop } {
                 2 => 0x819048
                 3 => 0x865934
                 4 => 0xa5a295
-                5 => 0xb18854
                 _ => 0x686b58
             }
             let h: f32 = if site.kind == 1 { 4.0 } else { 9.0 }
@@ -486,6 +479,10 @@ test "support air strike spacing flare and cooldowns" {
     let b = Battle { rng: 42, attackers: [Soldier { id: 2, pos: Point { x: 500.0, y: 320.0 }, health: 70.0 }] }
     let sector = support_fixture()
     let _air = support_apply(10, pos, mut d, mut sector, mut b)
+    let _day = support_apply(11, pos, mut d, mut sector, mut b)
+    assert d.points == 10 && d.support.flare == 0
+    sector.grid.day_night_start = 1
+    b.tick = 5401
     let _flare = support_apply(11, pos, mut d, mut sector, mut b)
     assert d.points == 6
     for i in 0..48 { support_tick(mut d, mut sector, mut b) }
@@ -509,9 +506,26 @@ test "support bridge spans narrow axis and sandbags provide cover" {
     let _bridge = support_apply(5, pos, mut d, mut sector, mut b)
     for i in 0..240 { support_tick(mut d, mut sector, mut b) }
     assert sector.grid.kinds[cell] == 10 && sector.grid.kinds[cell + 1] == 10 && sector.grid.kinds[cell + 40] == 5
+    let deck = pontoon_deck(sector.grid, pos)
+    assert deck.axis == 0 && deck.x == 264.0 && deck.y == pos.y && deck.halfLength == 36.0
     let _bags = support_apply(1, Point { x: 180.0, y: 156.0 }, mut d, mut sector, mut b)
     for i in 0..75 { support_tick(mut d, mut sector, mut b) }
     assert sheltered(sector.grid, Point { x: 180.0, y: 12.0 }, Point { x: 180.0, y: 170.0 })
+}
+
+test "pontoon deck follows the opened cells from either bank after saving" {
+    let grid = support_fixture().grid
+    let p = Point { x: 180.0, y: 180.0 }
+    let cell = index_at(p, grid)
+    for i in 0..5 { grid.kinds[cell + i] = 5 }
+    grid.kinds[cell - grid.cols] = 9
+    grid.kinds[cell + grid.cols] = 5
+    support_finish(FieldWork { kind: 5, pos: p }, mut grid)
+    let restored = std.json.decode<Grid>(std.json.encode(grid))?
+    let deck = pontoon_deck(restored, center(cell - grid.cols, restored))
+    assert deck.axis == 1 && deck.x == p.x && deck.y == p.y
+    assert deck.halfLength == 48.0 && deck.halfWidth == 17.0 && deck.kind == "pontoon"
+    assert restored.kinds[cell + 1] == 5
 }
 
 test "support mines trigger only on enemy targets and harm nearby allies" {
@@ -543,7 +557,6 @@ test "support snapshot resumes building and radio timers" {
     }
     assert saved.defense.support.food == 1799
     for i in 0..179 { support_tick(mut saved.defense, mut saved.sector, mut saved.battle) }
-    assert saved.sector.grid.kinds[index_at(pos, saved.sector.grid)] == 8
+    assert in_work(saved.sector.grid, pos, 3)
     assert saved.defense.support.food == 1620
 }
-

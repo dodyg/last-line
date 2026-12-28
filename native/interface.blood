@@ -132,9 +132,11 @@ priv fn draw_panel(page: i32, prefs: Preferences) needs { Desktop } {
             "Arrows or Ctrl-drag to pan   /   Wheel or +/- to zoom",
             "X focuses selection   /   0 resets camera   /   V switches view",
             "Space pauses   /   F changes speed   /   O opens settings",
-            "F5 saves   /   F9 loads   /   N starts over   /   Esc closes"
+            "F5 saves   /   F9 loads   /   N starts over   /   Esc closes",
+            "F6 cycles buttons   /   Enter activates   /   F7 reads the screen",
+            "Touch: tap to select, drag a box or hold to move   /   L lights"
         ]
-        for i in 0..lines.len() { Desktop.text(518, 218 + i.to_i32() * 48, 575, 16, 0xf0efdf, lines[i]) }
+        for i in 0..lines.len() { Desktop.text(518, 218 + i.to_i32() * 42, 575, 16, 0xf0efdf, lines[i]) }
     }
     Desktop.label(680, 697, 240, 40, 27, "Esc    Back")
 }

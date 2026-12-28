@@ -8,6 +8,35 @@ priv struct Snapshot {
     sector: Sector
 }
 
+priv fn field_point(p: Point, grid: Grid) -> bool {
+    p.x >= 0.0 && p.y >= 0.0 && p.x < width(grid) && p.y < height(grid)
+}
+
+priv fn valid_orders(sector: Sector) -> bool {
+    if !valid_transport(sector.initial.units) { return false }
+    for u in sector.initial.units {
+        if !u.stops.is_empty() && u.next_stop >= u.stops.len() { return false }
+        for p in u.stops { if !field_point(p, sector.grid) { return false } }
+        if u.role_cooldown > 1350 || u.duty_stock < 0.0 || u.duty_stock > 40.0 { return false }
+        if !u.duty { continue }
+        if u.aboard != 0 || ability_name(u.specialty) == "" { return false }
+        if u.specialty == 3 && u.duty_stock > 12.0 { return false }
+        if u.specialty == 8 && (u.duty_ticks == 0 || u.duty_ticks > 360) { return false }
+        if u.specialty == 1 || u.specialty == 13 {
+            if u.duty_ticks == 0 || u.duty_ticks > 300 || !field_point(u.duty_target, sector.grid) { return false }
+        }
+    }
+    let pending: u64 = 0
+    for w in sector.grid.works {
+        if w.kind >= 9 || !field_point(w.pos, sector.grid) || w.id == 0 { return false }
+        if w.remaining > 0 {
+            pending += 1
+            if pending > 100 || w.remaining > support_duration(w.kind) { return false }
+        } else if work_health(w.kind) > 0.0 && (w.health <= 0.0 || w.health > work_health(w.kind)) { return false }
+    }
+    true
+}
+
 priv fn usable(snapshot: Snapshot) -> bool {
     let grid = snapshot.sector.grid
     let d = snapshot.defense
@@ -35,6 +64,22 @@ priv fn decode_snapshot(text: str) -> Option<Snapshot> {
         std.json.Bad { .. } => .None
     }
     if parsed is .Some(snapshot) && usable(snapshot) {
+        for i in 0..8 {
+            let site = support_site(snapshot.defense.support, i)
+            if site.kind >= 9 { continue }
+            site.id = snapshot.sector.initial.nextEntityId
+            snapshot.sector.initial.nextEntityId += 1
+            if site.remaining == 0 {
+                site.health = work_health(site.kind)
+                let cell = index_at(site.pos, snapshot.sector.grid)
+                if (site.health > 0.0 || site.kind == 6) && snapshot.sector.grid.kinds[cell] == 8 {
+                    snapshot.sector.grid.kinds[cell] = 0
+                }
+            }
+            snapshot.sector.grid.works.push(site)
+            support_store(mut snapshot.defense.support, i, FieldWork {})
+        }
+        if !valid_orders(snapshot.sector) { return .None }
         let seed = snapshot.sector.initial.seed
         if !restore_personnel(mut snapshot.sector.initial.units, seed) ||
             !restore_personnel(mut snapshot.battle.recovering, seed) ||
@@ -252,5 +297,3 @@ priv fn save_self_check(path: str, mut sector: Sector) -> u8 needs { Desktop, st
     std.sys.Stdio.write_out("Persistence round trip verified\n")?
     0
 }
-
-

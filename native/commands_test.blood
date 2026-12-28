@@ -1,0 +1,249 @@
+namespace lastline
+
+test "only qualified engineers can spend points and rations restore crates" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let b = Battle { rng: 11 }
+    let p = sector.initial.units[0].pos
+    sector.initial.units[0].specialty = 3
+    sector.initial.units[0].supply_stock = 28
+    sector.initial.units[1].pinned = true
+    let _no_builder = support_apply(1, p, mut d, mut sector, mut b)
+    let _no_radio = support_apply(12, p, mut d, mut sector, mut b)
+    assert d.points == 22 && sector.grid.works.is_empty()
+    sector.initial.units[1].pinned = false
+    let _food = support_apply(12, p, mut d, mut sector, mut b)
+    assert d.points == 27 && sector.initial.units[0].supply_stock == 30
+}
+
+test "remote mine orders walk in sequence and cancel with a refund beyond eight sites" {
+    let sector = support_fixture()
+    let d = Defense { points: 100 }
+    let b = Battle { rng: 11 }
+    for i in 0..10 {
+        let p = Point { x: 396.0 + i.to_f64() * 48.0, y: 180.0 }
+        let _order = support_apply(7, p, mut d, mut sector, mut b)
+    }
+    assert sector.grid.works.len() == 10 && d.points == 70
+    let _too_close = support_apply(7, Point { x: 400.0, y: 180.0 }, mut d, mut sector, mut b)
+    let _too_south = support_apply(8, Point { x: 400.0, y: 605.0 }, mut d, mut sector, mut b)
+    assert d.points == 70
+    support_tick(mut d, mut sector, mut b)
+    assert !sector.initial.units[0].route.is_empty() && sector.grid.works[0].remaining == 90
+    let _cancel = cancel_mine(mut sector, mut d, 5)
+    assert d.points == 73 && sector.initial.units[0].route.is_empty()
+    sector.initial.units[0].pos = Point { x: 444.0, y: 180.0 }
+    for _ in 0..90 { support_tick(mut d, mut sector, mut b) }
+    assert sector.grid.works[0].remaining == 0 && sector.grid.works[1].remaining == 90
+    sector.initial.units[0].health = 0.0
+    support_tick(mut d, mut sector, mut b)
+    assert sector.grid.works.len() == 1 && d.points == 97
+}
+
+test "nearest engineer takes over a paused site and trench protects only its south side" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let b = Battle { rng: 11 }
+    let p = Point { x: 252.0, y: 180.0 }
+    sector.initial.units.push(Soldier { id: 3, pos: p, health: 100.0, specialty: 6 })
+    let _order = support_apply(3, p, mut d, mut sector, mut b)
+    assert sector.grid.works[0].builder == 3
+    sector.initial.units[2].pinned = true
+    for _ in 0..180 { support_tick(mut d, mut sector, mut b) }
+    assert sector.grid.works[0].builder == 1 && sector.grid.works[0].health == 180.0
+    let n = Point { x: 304.0, y: 150.0 }
+    let s = Point { x: 304.0, y: 200.0 }
+    assert field_cover(sector.grid, n, s) == 0.25 && field_cover(sector.grid, s, n) == 1.0
+    damage_works(mut sector.grid, p, 85.0, 130.0)
+    assert sector.grid.works[0].health == 89.0
+    damage_works(mut sector.grid, p, 85.0, 130.0)
+    assert sector.grid.works.is_empty()
+}
+
+test "mortar pit reload and shell protection are restricted to mortarmen" {
+    let sector = support_fixture()
+    let p = sector.initial.units[0].pos
+    let b = Battle { rng: 11 }
+    let d = Defense {}
+    sector.grid.works.push(FieldWork { kind: 6, pos: p })
+    sector.initial.units.push(Soldier { id: 3, pos: p, health: 82.0, specialty: 9, special_ammo: 2 })
+    let _score = mortar_fire(mut sector.initial.units[2], mut b.attackers, mut sector.grid, 1, Point { x: 300.0, y: 300.0 }, mut b.rng)
+    assert sector.initial.units[2].cooldown == 336
+    support_blast(p, 9, mut d, mut sector, mut b)
+    assert sector.initial.units[2].health == 36.5 && sector.initial.units[0].health <= 0.0
+}
+
+test "Jeep seats exclude pinned infantry and AT guns and dismount on destruction" {
+    let sector = army_fixture()
+    let p = Point { x: 180.0, y: 180.0 }
+    sector.initial.units.push(Soldier { id: 1, pos: p, health: 135.0, specialty: 11, role: 5 })
+    for i in 2..9 {
+        sector.initial.units.push(Soldier { id: i, pos: p, health: 100.0, pinned: i == 2, specialty: if i == 3 { 15 } else { 0 } })
+    }
+    assert board_near(mut sector.initial.units, 0, [], 0) == 4
+    assert sector.initial.units[1].aboard == 0 && sector.initial.units[2].aboard == 0
+    assert sector.initial.units[3].aboard == 1 && sector.initial.units[7].aboard == 0
+    assert !can_see(sector.initial.units[7], sector.initial.units[3], sector.grid, 0)
+    sector.initial.units[0].pos.x = 300.0
+    sync_riders(mut sector.initial.units, sector.grid)
+    assert sector.initial.units[3].pos.x == 300.0
+    sector.initial.units[0].health = 0.0
+    sync_riders(mut sector.initial.units, sector.grid)
+    assert sector.initial.units[3].aboard == 0 && valid_transport(sector.initial.units)
+    assert distance2(sector.initial.units[3].pos, sector.initial.units[4].pos) > 0.0
+}
+
+test "Jeep route picks up at D1 and saved passengers dismount at D2" {
+    let sector = army_fixture()
+    let p = Point { x: 180.0, y: 180.0 }
+    let goal = Point { x: 396.0, y: 180.0 }
+    sector.initial.units.push(Soldier { id: 1, pos: p, health: 135.0, specialty: 11, role: 5 })
+    sector.initial.units.push(Soldier { id: 2, pos: p, health: 100.0 })
+    let _first = add_stop(mut sector.initial.units[0], p, sector.grid)
+    let _second = add_stop(mut sector.initial.units[0], goal, sector.grid)
+    let _assignment = transport_command(mut sector.initial.units, sector.grid, [2], 1542, goal)
+    jeep_routes(mut sector.initial.units, sector.grid, 1)
+    assert sector.initial.units[1].aboard == 1 && sector.initial.units[0].next_stop == 1
+    let snapshot = Snapshot { sector: move sector, defense: Defense {}, battle: Battle { rng: 11 } }
+    let .Some(saved) = decode_snapshot(std.json.encode(snapshot)) else { assert false; return }
+    saved.sector.initial.units[0].pos = goal
+    jeep_routes(mut saved.sector.initial.units, saved.sector.grid, 2)
+    assert saved.sector.initial.units[1].aboard == 0 && saved.sector.initial.units[0].next_stop == 0
+    assert distance2(saved.sector.initial.units[1].pos, goal) <= 2304.0
+    saved.sector.initial.units[1].aboard = 99
+    assert !valid_transport(saved.sector.initial.units)
+}
+
+test "rally steadies nearby troops and pinning cancels without resetting cooldown" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let b = Battle { rng: 11 }
+    let p = sector.initial.units[0].pos
+    sector.initial.units[0].specialty = 8
+    sector.initial.units.push(Soldier { id: 2, pos: p, health: 90.0, panic_ticks: 45, suppression: 6.0 })
+    let _rally = role_command(mut sector.initial.units[0], mut d, sector.grid, p)
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 1)
+    assert sector.initial.units[2].panic_ticks == 0 && sector.initial.units[2].suppression == 5.7
+    sector.initial.units[0].pinned = true
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 2)
+    assert !sector.initial.units[0].duty && sector.initial.units[0].role_cooldown == 1348
+}
+
+test "forward supply spends one crate and delivers one item every two seconds" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let b = Battle { rng: 11 }
+    let p = sector.initial.units[0].pos
+    sector.initial.units[0].specialty = 3
+    sector.initial.units[0].supply_stock = 1
+    sector.initial.units.push(Soldier { id: 2, pos: p, health: 82.0, specialty: 9 })
+    let _supply = role_command(mut sector.initial.units[0], mut d, sector.grid, p)
+    assert d.points == 19 && sector.initial.units[0].supply_stock == 0
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 59)
+    assert sector.initial.units[2].special_ammo == 0
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 60)
+    assert sector.initial.units[2].special_ammo == 1 && sector.initial.units[0].duty_stock == 11.0
+    sector.initial.units[0].route.push(p)
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 61)
+    assert !sector.initial.units[0].duty
+}
+
+test "repair prioritizes lowest health fraction and pauses under pressure" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let b = Battle { rng: 11 }
+    let p = sector.initial.units[0].pos
+    sector.grid.works.push(FieldWork { kind: 1, health: 70.0, pos: p })
+    sector.grid.works.push(FieldWork { kind: 4, health: 100.0, pos: p })
+    let _repair = role_command(mut sector.initial.units[0], mut d, sector.grid, p)
+    sector.initial.units[0].suppression = 6.0
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 1)
+    assert d.points == 22
+    sector.initial.units[0].suppression = 0.0
+    for tick in 2..122 { duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, tick) }
+    assert d.points == 21 && sector.grid.works[0].health == 70.0
+    assert std.f64.abs(sector.grid.works[1].health - 140.0) < 0.0001
+}
+
+test "scout reports persist without granting stale targeting priority" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let p = sector.initial.units[0].pos
+    let b = Battle { rng: 11, attackers: [Soldier { id: 3, health: 70.0, pos: Point { x: 600.0, y: 180.0 } }] }
+    sector.initial.units[0].specialty = 12
+    let _observe = role_command(mut sector.initial.units[0], mut d, sector.grid, p)
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 30)
+    assert b.attackers[0].observed && b.attackers[0].report_until == 390
+    b.attackers[0].pos.x = 880.0
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 31)
+    assert !b.attackers[0].observed && b.attackers[0].report_pos.x == 600.0
+}
+
+test "area suppression checks range and uses a burst without damage" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let p = Point { x: 180.0, y: 100.0 }
+    let b = Battle { rng: 11, attackers: [Soldier { id: 3, health: 70.0, pos: p }, Soldier { id: 5, health: 120.0, pos: p, role: 8 }] }
+    sector.initial.units[0].specialty = 1
+    let _invalid = role_command(mut sector.initial.units[0], mut d, sector.grid, Point { x: 600.0, y: 180.0 })
+    assert !sector.initial.units[0].duty
+    let _suppress = role_command(mut sector.initial.units[0], mut d, sector.grid, p)
+    area_fire(mut sector.initial.units[0], mut b.attackers, sector.grid, 1)
+    assert b.attackers[0].health == 70.0 && b.attackers[0].suppression == 3.75
+    assert b.attackers[1].suppression == 0.0 && sector.initial.units[0].burst_remaining == 11
+}
+
+test "dispatched medic and supply officer ride the faster Jeep then resume delivery" {
+    let sector = army_fixture()
+    let p = Point { x: 180.0, y: 180.0 }
+    let goal = Point { x: 780.0, y: 180.0 }
+    sector.initial.units.push(Soldier { id: 1, pos: p, health: 135.0, specialty: 11, role: 5, stops: [p, goal] })
+    sector.initial.units.push(Soldier { id: 2, pos: p, health: 100.0, specialty: 2 })
+    sector.initial.units.push(Soldier { id: 3, pos: p, health: 90.0, specialty: 3, supply_stock: 1 })
+    sector.initial.units.push(Soldier { id: 4, pos: goal, health: 45.0, grenades: 0 })
+    let _care = request_delivery(mut sector.initial.units, 3, 2, 0)
+    let _supply = request_delivery(mut sector.initial.units, 3, 3, 0)
+    dispatch_team(mut sector.initial.units, sector.grid)
+    jeep_routes(mut sector.initial.units, sector.grid, 0)
+    assert sector.initial.units[0].transport_passengers == 2
+    assert sector.initial.units[1].dropoff == 2 && sector.initial.units[2].dropoff == 2
+    sector.initial.units[0].pos = goal
+    jeep_routes(mut sector.initial.units, sector.grid, 300)
+    assert sector.initial.units[1].dropoff == 0 && sector.initial.units[2].aboard == 0
+    support_team(mut sector.initial.units, sector.grid)
+    assert sector.initial.units[3].health == 70.0 && sector.initial.units[3].grenades == 4
+    assert sector.initial.units[2].supply_stock == 0
+}
+
+test "blocked Jeep stops retry until a cell inside the zone is reachable" {
+    let sector = army_fixture()
+    let p = Point { x: 180.0, y: 180.0 }
+    let goal = Point { x: 420.0, y: 180.0 }
+    sector.initial.units.push(Soldier { id: 1, pos: p, health: 135.0, specialty: 11, role: 5, stops: [p, goal] })
+    for row in 5..10 {
+        for col in 15..20 { sector.grid.blocked[row * 40 + col] = 1 }
+    }
+    jeep_routes(mut sector.initial.units, sector.grid, 0)
+    assert sector.initial.units[0].route.is_empty() && sector.initial.units[0].transport_retry == 30
+    sector.grid.blocked[7 * 40 + 15] = 0
+    jeep_routes(mut sector.initial.units, sector.grid, 30)
+    assert !sector.initial.units[0].route.is_empty() && sector.initial.units[0].transport_retry == 0
+}
+
+test "legacy site migration and active duties survive save and reject corrupt health or roles" {
+    let sector = support_fixture()
+    let p = sector.initial.units[0].pos
+    let d = Defense {}
+    d.support = SupportState { seed: 11, used: true, site0: FieldWork { kind: 1, pos: p } }
+    sector.grid.kinds[index_at(p, sector.grid)] = 8
+    let _repair = role_command(mut sector.initial.units[0], mut d, sector.grid, p)
+    let snapshot = Snapshot { sector: move sector, defense: d, battle: Battle { rng: 11 } }
+    let .Some(saved) = decode_snapshot(std.json.encode(snapshot)) else { assert false; return }
+    assert saved.sector.grid.works.len() == 1 && saved.defense.support.site0.kind == 13
+    assert saved.sector.grid.works[0].health == 90.0 && saved.sector.initial.units[0].duty
+    saved.sector.grid.works[0].health = 91.0
+    assert !valid_orders(saved.sector)
+    saved.sector.grid.works[0].health = 45.0
+    saved.sector.initial.units[0].specialty = 0
+    assert !valid_orders(saved.sector)
+}

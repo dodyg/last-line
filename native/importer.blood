@@ -129,6 +129,7 @@ priv fn ts_soldier(node: std.json.Cursor, friendly: bool, seed: u32) -> Option<S
         pos: pos
         health
         suppression: node.opt_f64("suppression")? ?? 0.0
+        headlights_on: node.opt_bool("headlightsOn")? ?? true
         pinned: node.opt_bool("pinned")? ?? false
         running: node.opt_bool("running")? ?? false
         crawling: node.opt_bool("crawling")? ?? false

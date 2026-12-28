@@ -9,6 +9,8 @@ priv struct Motion {
     facing: Point
     travel: f64 = 0.0
     moving: bool = false
+    lamps: u64 = 0
+    damaged: bool = false
 }
 
 @derive(Copy)
@@ -142,7 +144,7 @@ priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Mot
             part(mut data, hull, side * 9.0, -7.0, 13.0, 1.6, length - 14.0, 6.0, 0x918365, -1.0, 0.0)
         }
         part(mut data, hull, side * 7.0, -length / 2.0, 9.0, 2.5, 1.4, 2.0, 0xa73824, -1.0, 0.0)
-        part(mut data, hull, side * 7.0, length / 2.0, 9.0, 3.5, 1.5, 3.0, if damaged && i == 0 { 0x25281f } else { 0xffdc92 }, -1.0, 0.0)
+        part(mut data, hull, side * 7.0, length / 2.0, 9.0, 3.5, 1.5, 3.0, if !unit.headlights_on || (damaged && i == 0) { 0x25281f } else { 0xffdc92 }, -1.0, 0.0)
     }
     if tank {
         part(mut data, hull, 7.0, -6.0, 20.0, 0.7, 0.7, 19.0, 0x252a24, -1.0, -0.15)
@@ -201,8 +203,10 @@ priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Mot
 priv fn team_models(mut data: Vec<f32>, mut current: Vec<Motion>, previous: [Motion],
     team: Vec<Soldier>, opponents: Vec<Soldier>, grid: Grid, enemy: bool, advanced: bool) {
     for unit in team {
-        if unit.health <= 0.0 { continue }
+        if unit.health <= 0.0 || unit.aboard != 0 { continue }
         let m = motion(unit, previous, enemy, advanced)
+        m.lamps = if is_vehicle_role(unit.role) && unit.headlights_on { if unit.role == 5 { 24 } else { 17 } } else { 0 }
+        m.damaged = unit.health < enemy_health(unit.role) * 0.5
         current.push(m)
         let base = ground_vertex(grid, unit.pos.x, unit.pos.y)
         let hull = Pose { base, facing: m.facing }
@@ -233,14 +237,17 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     let data: Vec<f32> = []
     let current: Vec<Motion> = []
     wear_models(mut data, sector.grid)
+    work_models(mut data, sector.grid)
     let advanced = scene.tick != b.tick
     team_models(mut data, mut current, scene.motion.view_of(), sector.initial.units, b.attackers, sector.grid, false, advanced)
     team_models(mut data, mut current, scene.motion.view_of(), b.attackers, sector.initial.units, sector.grid, true, advanced)
     scene.motion = move current
     scene.tick = b.tick
     let opaque = data.len()
-    effects_data(mut data, scene.effects, b.tick)
     let sky = sky_uniforms(sector.grid, b.tick, scene.weather_motion)
+    if scene.ambient && scene.weather_motion { air_particles(mut data, scene, sector.grid, sky[1].to_f64()) }
+    headlights(mut data, scene.motion, sector.grid, b.tick)
+    effects_data(mut data, scene.effects, b.tick)
     scene.enabled = Desktop.scene(tilt().to_f32(), data.view_of(), sky.view_of(), opaque)
 }
 
@@ -268,6 +275,13 @@ priv fn unit_preview(mut sector: Sector) -> u8 needs { Desktop } {
     let ok = Desktop.capture_scene(0)
     Desktop.present()
     if !ok || Desktop.frame() != 1 { return 2 }
+    sector.grid.day_night_start = 1
+    b.tick = 5401
+    draw(mut scene, sector, b, Defense {}, 4.0, selected.view_of(), false, true, false, "Headlights")
+    ok = Desktop.capture_scene(16)
+    Desktop.present()
+    if !ok || Desktop.frame() != 1 { return 3 }
+    sector.grid.day_night_start = 0
     for i in 0..3 {
         let u = b.attackers[i]
         for j in 0..9 {
@@ -280,7 +294,8 @@ priv fn unit_preview(mut sector: Sector) -> u8 needs { Desktop } {
     draw(mut scene, sector, b, Defense {}, 4.0, selected.view_of(), false, true, false, "Wreck preview")
     ok = Desktop.capture_scene(12)
     Desktop.present()
-    if ok { 0 } else { 1 }
+    if !ok { return 4 }
+    works_preview()
 }
 
 test "animation follows actual travel and retains its phase while paused" {

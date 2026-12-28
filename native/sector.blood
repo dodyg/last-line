@@ -21,6 +21,7 @@ priv struct Grid {
     tree_health: Vec<f64> = []
     tree_record: Vec<u64> = []
     tree_cleared: Vec<bool> = []
+    works: Vec<FieldWork> = []
     buildings: Vec<Building> = []
     roads: Vec<Road> = []
     mud: Vec<Mud> = []
@@ -79,6 +80,25 @@ priv struct Soldier {
     wave_slot: u64 = 0
     burst_remaining: u64 = 0
     shot_timer: u32 = 0
+    headlights_on: bool = true
+    medical_request: u64 = 0
+    ammo_request: u64 = 0
+    dispatch_to: u64 = 0
+    pickup_jeep: u64 = 0
+    pickup_stop: u64 = 0
+    aboard: u64 = 0
+    dropoff: u64 = 0
+    stops: Vec<Point> = []
+    next_stop: u64 = 0
+    duty: bool = false
+    duty_origin: Point = Point { x: 0.0, y: 0.0 }
+    duty_target: Point = Point { x: 0.0, y: 0.0 }
+    duty_ticks: u64 = 0
+    duty_stock: f64 = 0.0
+    role_cooldown: u64 = 0
+    report_until: u64 = 0
+    report_pos: Point = Point { x: 0.0, y: 0.0 }
+    observed: bool = false
     transport_passengers: u64 = 0
     transport_drop_x: f64 = 0.0
     transport_drop_y: f64 = 0.0
@@ -251,13 +271,13 @@ priv fn psychology_step(mut units: Vec<Soldier>, seed: u32, tick: u64) {
         withdrawing.push(units[i].health > 0.0 && units[i].panic_ticks > 0)
     }
     for i in 0..units.len() {
-        if units[i].health <= 0.0 { continue }
+        if units[i].aboard != 0 || units[i].health <= 0.0 { continue }
         let mentor = false
         let leader = false
         let alarm = false
         let friend = false
         for j in 0..units.len() {
-            if j == i || units[j].health <= 0.0 { continue }
+            if j == i || units[j].aboard != 0 || units[j].health <= 0.0 { continue }
             if distance2(units[i].pos, units[j].pos) > 16384.0 { continue }
             if withdrawing[j] {
                 alarm = true
@@ -293,12 +313,13 @@ priv fn psychology_step(mut units: Vec<Soldier>, seed: u32, tick: u64) {
 priv fn update_friendly_stance(mut units: Vec<Soldier>, seed: u32) {
     for i in 0..units.len() { apply_friendly_stance(mut units[i], seed) }
 }
-priv fn weather_step(mut team: Vec<Soldier>, rate: f64) {
-    let per_tick = rate / 30.0
+priv fn weather_step(mut team: Vec<Soldier>, rate: f64, grid: Grid) {
     for i in 0..team.len() {
-        if team[i].health <= 0.0 || is_vehicle_role(team[i].role) { continue }
-        if rate > 0.0 {
-            team[i].weather_exposure = std.num.min(100.0, team[i].weather_exposure + per_tick)
+        if team[i].aboard != 0 || team[i].health <= 0.0 || is_vehicle_role(team[i].role) { continue }
+        let p = team[i].pos
+        let sheltered = team[i].building_site > 0 || in_work(grid, p, 2) || in_work(grid, p, 3) || in_work(grid, p, 4) || in_work(grid, p, 6)
+        if rate > 0.0 && !sheltered {
+            team[i].weather_exposure = std.num.min(100.0, team[i].weather_exposure + rate / 30.0)
             let chill = std.num.clamp((team[i].weather_exposure - 55.0) / 45.0, 0.0, 1.0)
             if chill > 0.0 {
                 team[i].morale = std.num.max(0.0, team[i].morale - 4.0 * chill / 30.0)
@@ -311,7 +332,7 @@ priv fn weather_step(mut team: Vec<Soldier>, rate: f64) {
 }
 priv fn cohesion(mut team: Vec<Soldier>) {
     for i in 0..team.len() {
-        if team[i].health <= 0.0 { continue }
+        if team[i].aboard != 0 || team[i].health <= 0.0 { continue }
         if team[i].grenade_timer > 0 { team[i].grenade_timer -= 1 }
         if team[i].cooldown > 0 { team[i].cooldown -= 1 }
         if team[i].shot_timer > 0 { team[i].shot_timer -= 1 }
@@ -356,13 +377,13 @@ priv fn update_morale_one(mut unit: Soldier, team: Vec<Soldier>, exclude: u64) {
 
 priv fn update_morale_team(mut team: Vec<Soldier>) {
     for i in 0..team.len() {
-        if team[i].health <= 0.0 { continue }
+        if team[i].aboard != 0 || team[i].health <= 0.0 { continue }
         if team[i].pinned || team[i].suppression > 5.0 {
             let pressure = std.num.max(0.25, team[i].suppression / 12.0)
             team[i].morale = std.num.max(0.0, team[i].morale - 3.0 * pressure / 30.0)
         } else if team[i].morale < 100.0 {
             let supported = for j in 0..team.len() {
-                if i != j && team[j].health > 0.0 && distance2(team[i].pos, team[j].pos) <= 16384.0 { break true }
+                if i != j && team[j].aboard == 0 && team[j].health > 0.0 && distance2(team[i].pos, team[j].pos) <= 16384.0 { break true }
             } else { false }
             let recovery: f64 = 1.2 + (if supported { 1.8 } else { 0.0 })
             team[i].morale = std.num.min(100.0, team[i].morale + recovery / 30.0)
@@ -385,39 +406,3 @@ test "cohesion applies to living nearby allies only" {
     update_morale_team(mut team)
     assert team[0].morale == 82.1 + 0.04
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

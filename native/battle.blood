@@ -327,11 +327,13 @@ priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, fr
     shooter.firing_at = .Some(target)
     shooter.revealed_until = tick + 120
     shooter.flash = 4
-    let accuracy = weapon.accuracy
+    let dark_vehicle = armored && !targets[best].headlights_on && day_night_night(tick, grid.day_night_start)
+    let braced = friendly && shooter.specialty == 1 && in_work(grid, shooter.pos, 3)
+    let accuracy = weapon.accuracy * (if braced { 1.35 } else { 1.0 }) * (if dark_vehicle { 0.8 } else { 1.0 })
     let distance = std.f64.sqrt(limit)
     let range_factor = 1.0 - 0.65 * std.num.min(1.0, distance / weapon.reach)
-    let cover: f64 = if sheltered(grid, shooter.pos, target) { 0.45 } else { 1.0 }
-    let stance_factor: f64 = if targets[best].stance == 2 { 0.72 } else if targets[best].stance == 1 { 0.88 } else { 1.0 }
+    let cover = shot_cover(grid, shooter.pos, targets[best])
+    let stance_factor: f64 = if cover == 0.22 || cover == 0.3 { 1.0 } else if targets[best].stance == 2 { 0.72 } else if targets[best].stance == 1 { 0.88 } else { 1.0 }
     let landscape = landscape_cover(grid, target, shooter.pos)
     let foliage_target: f64 = std.num.min(1.0, (1.0 - landscape) / cover)
     let line_foliage = std.num.min(8.0, foliage_obstruction(grid, shooter.pos, target))
@@ -379,18 +381,18 @@ priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, fr
             record_wreck(mut grid, targets[best], tick)
             shooter.xp += 1
             for j in 0..targets.len() {
-                if targets[j].health > 0.0 && distance2(targets[j].pos, target) <= 128.0 * 128.0 {
+                if targets[j].aboard == 0 && targets[j].health > 0.0 && distance2(targets[j].pos, target) <= 128.0 * 128.0 {
                     targets[j].morale = std.num.max(0.0, targets[j].morale - 10.0)
                 }
             }
             true
         } else { false }
     } else { false }
-    let amount = weapon.suppression
+    let amount = weapon.suppression * (if braced { 1.6 } else { 1.0 })
     let suppress: f64 = if hit { amount } else { amount * 0.5 }
-    let radius = weapon.radius
+    let radius = weapon.radius * (if braced { 1.45 } else { 1.0 })
     for j in 0..targets.len() {
-        if targets[j].health <= 0.0 { continue }
+        if targets[j].aboard != 0 || targets[j].health <= 0.0 { continue }
         if distance2(targets[j].pos, target) <= radius * radius {
             targets[j].suppression = std.num.min(30.0, targets[j].suppression + suppress)
         }
@@ -588,9 +590,9 @@ priv fn nudge(mut unit: Soldier, grid: Grid, dx: f64, dy: f64) {
 
 priv fn separate(mut team: Vec<Soldier>, grid: Grid) {
     for i in 0..team.len() {
-        if team[i].health <= 0.0 { continue }
+        if team[i].aboard != 0 || team[i].health <= 0.0 { continue }
         for j in (i + 1)..team.len() {
-            if team[j].health <= 0.0 { continue }
+            if team[j].aboard != 0 || team[j].health <= 0.0 { continue }
             let radius: f64 = if is_vehicle_role(team[i].role) || is_vehicle_role(team[j].role) { 46.0 } else { 13.0 }
             let moving_a = !team[i].pinned && !team[i].route.is_empty()
             let moving_b = !team[j].pinned && !team[j].route.is_empty()
@@ -678,13 +680,18 @@ priv fn prepare(mut sector: Sector) {
 priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
     if d.integrity == 0 || d.campaign.victory { return }
     if d.support.used { support_tick(mut d, mut sector, mut b) }
+    if !captured(d, sector) {
+        dispatch_team(mut sector.initial.units, sector.grid)
+        jeep_routes(mut sector.initial.units, sector.grid, b.tick)
+    }
     psychology_step(mut sector.initial.units, sector.initial.seed, b.tick + 1)
     cohesion(mut sector.initial.units)
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, b.tick + 1)
     support_team(mut sector.initial.units, sector.grid)
     update_morale_team(mut sector.initial.units)
     update_friendly_stance(mut sector.initial.units, sector.initial.seed)
     for unit in mut sector.initial.units {
-        if unit.health <= 0.0 { continue }
+        if unit.aboard != 0 || unit.health <= 0.0 { continue }
         if unit.panic_ticks > 0 {
             unit.running = false
             continue
@@ -705,6 +712,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         if unit.route.is_empty() { unit.running = false }
     }
     if !b.active {
+        sync_riders(mut sector.initial.units, sector.grid)
         b.tick += 1
         update_weather(mut sector.grid, d, b.tick)
         if d.prep_ticks > 0 && !captured(d, sector) {
@@ -784,7 +792,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
     } else { false }
     projectiles(mut b, mut d, mut sector.grid, mut sector.initial.units)
     for i in 0..sector.initial.units.len() {
-        if sector.initial.units[i].health <= 0.0 { continue }
+        if sector.initial.units[i].aboard != 0 || sector.initial.units[i].health <= 0.0 { continue }
         if sector.initial.units[i].panic_ticks > 0 {
             sector.initial.units[i].panic_ticks -= 1
             if sector.initial.units[i].panic_ticks == 0 { sector.initial.units[i].composure_ticks = 360 }
@@ -792,6 +800,14 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         }
         if sector.initial.units[i].composure_ticks > 0 { sector.initial.units[i].composure_ticks -= 1 }
         if sector.initial.units[i].pinned || !sector.initial.units[i].route.is_empty() { continue }
+        if sector.initial.units[i].duty {
+            let job = sector.initial.units[i].specialty
+            if job == 1 || job == 13 {
+                area_fire(mut sector.initial.units[i], mut b.attackers, sector.grid, b.tick)
+                continue
+            }
+            if job == 6 || job == 12 { continue }
+        }
         if sector.initial.units[i].specialty == 9 && sector.initial.units[i].special_ammo > 0 {
             let goal = mortar_goal(sector.initial.units[i], sector.initial.units, b.attackers)
             if goal is .Some(at) {
@@ -956,14 +972,15 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         b.attackers[idx] = enemy
     }
     separate(mut sector.initial.units, sector.grid)
+    sync_riders(mut sector.initial.units, sector.grid)
     separate(mut b.attackers, sector.grid)
     for wheel in wheels {
         let unit = b.attackers[wheel.index]
         if unit.health > 0.0 { record_track(mut sector.grid, unit.id, wheel.pos, unit.pos) }
     }
     let weather_rate = weather_exposure_rate(weather_from_grid(sector.grid))
-    weather_step(mut sector.initial.units, weather_rate)
-    weather_step(mut b.attackers, weather_rate)
+    weather_step(mut sector.initial.units, weather_rate, sector.grid)
+    weather_step(mut b.attackers, weather_rate, sector.grid)
     if d.integrity == 0 {
         b.active = false
     } else if !remaining && b.queue.is_empty() {
