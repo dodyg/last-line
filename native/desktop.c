@@ -674,11 +674,14 @@ void ll_present(void) {
     if (focus < focus_start || focus >= label_count || labels[focus].key != focus_key) focus = -1;
     if (focus >= 0) {
         SDL_FRect box = labels[focus].bounds;
-        SDL_SetRenderDrawColor(renderer,255,229,140,255);
-        for (int i=0; i<3; ++i) {
-            box.x--; box.y--; box.w+=2; box.h+=2;
-            SDL_RenderRect(renderer,&box);
-        }
+        SDL_FRect halo = {box.x-3,box.y-3,box.w+6,box.h+6};
+        SDL_SetRenderDrawColor(renderer,12,17,12,255);
+        SDL_RenderRect(renderer,&halo);
+        SDL_FRect outer = {box.x-2,box.y-2,box.w+4,box.h+4};
+        SDL_SetRenderDrawColor(renderer,255,231,179,255);
+        SDL_RenderRect(renderer,&outer);
+        SDL_FRect inner = {box.x-1,box.y-1,box.w+2,box.h+2};
+        SDL_RenderRect(renderer,&inner);
     }
     if (selecting) {
         SDL_FRect sel = {SDL_min(start_x,pointer_x),SDL_min(start_y,pointer_y),
@@ -818,8 +821,10 @@ void ll_label(int x, int y, int w, int h, int key, const unsigned char *bytes, s
     SDL_FPoint mouse = {pointer_x,pointer_y};
     bool hot = key > 0 && SDL_PointInRectFloat(&mouse,&item->bounds);
     if (key > 0) {
-        ll_panel(x,y,w,h,hot ? 0xefbc62 : 0x424f41);
-        ll_panel(x+1,y+1,w-2,h-2,hot ? 0xefbc62 : 0x272e20);
+        ll_panel(x,y,w,h,hot ? 0xefbc62 : 0x3f4c3b);
+        ll_panel(x+1,y+1,w-2,h-2,hot ? 0x2f3928 : 0x1e261f);
+        ll_panel(x+1,y+1,w-2,1,hot ? 0x45543a : 0x2a3427);
+        if (hot && w > 44) ll_panel(x+1,y+1,2,h-2,0xefbc62);
     }
     if (!item->texture || item->font_size || strlen(item->text)!=len || memcmp(item->text,bytes,len)) {
         item->font_size = 0;
@@ -835,9 +840,9 @@ void ll_label(int x, int y, int w, int h, int key, const unsigned char *bytes, s
     }
     if (field_test) SDL_strlcat(hud_text,item->text,sizeof hud_text);
     SDL_Texture *tex = item->texture;
-    if (hot) SDL_SetTextureColorMod(tex,20,34,31);
+    if (hot) SDL_SetTextureColorMod(tex,255,246,221);
     else if (key < 0) SDL_SetTextureColorMod(tex,241,198,124);
-    else SDL_SetTextureColorMod(tex,235,240,221);
+    else SDL_SetTextureColorMod(tex,238,240,224);
     float scale = SDL_min((float)(w-10)/tex->w,(float)(key>0 ? SDL_min(17,h-7) : h)/tex->h);
     SDL_FRect r = {x+(w-scale*tex->w)/2,y+(h-scale*tex->h)/2,scale*tex->w,scale*tex->h};
     SDL_RenderTexture(renderer,tex,NULL,&r);
@@ -861,8 +866,8 @@ void ll_hit(int x,int y,int w,int h,int key) {
     item->key=key;
     item->hit=true;
     SDL_FPoint mouse = {pointer_x,pointer_y};
-    if (key >= 2100 && key < 2300 && SDL_PointInRectFloat(&mouse,&item->bounds)) {
-        SDL_SetRenderDrawColor(renderer,239,188,98,255);
+    if (key > 0 && key != PANEL_BACKGROUND && SDL_PointInRectFloat(&mouse,&item->bounds)) {
+        SDL_SetRenderDrawColor(renderer,255,231,179,255);
         SDL_RenderRect(renderer,&item->bounds);
     }
 }

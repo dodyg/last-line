@@ -21,8 +21,9 @@ priv struct ConsoleState {
 }
 
 priv fn stat(x: i32, w: i32, title: str, value: str) needs { Desktop } {
-    Desktop.line(x, 14, w, -11, 0xb7c1ae, title)
-    Desktop.line(x, 31, w, -17, 0xf0efdf, value)
+    let t = theme()
+    Desktop.line(x, 14, w, -11, t.text_muted, title)
+    Desktop.line(x, 31, w, -17, t.text, value)
 }
 
 priv fn intelligence(b: Battle, d: Defense, sector: Sector, planning: bool) needs { Desktop } {
@@ -70,8 +71,13 @@ priv fn season_label(season: str) -> str {
 priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: str, fast: bool, note: str,
     preview_season: str) needs { Desktop } {
     let c = d.campaign
+    let t = theme()
     frame_panel(5, 5, 1590, 94)
-    Desktop.panel(16, 14, 2, 35, 0xefbc62)
+    Desktop.panel(16, 14, 2, 35, t.accent)
+    theme_vrule(176, 13, 38)
+    theme_vrule(386, 13, 38)
+    theme_vrule(594, 13, 38)
+    theme_vrule(1248, 13, 38)
     Desktop.line(26, 12, 142, -15, 0xf1d99d, if operation_mode(c) { operation_title(c) } else { "Hold the line" })
     let goal = wave_goal(d, sector)
     let wave = if c.endless { "Endless ${c.endless_cleared + 1}" } else { "Wave ${std.num.min(goal, d.cleared + 1)} of $goal" }
@@ -87,13 +93,13 @@ priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: 
     let time = if day_night_night(b.tick, sector.grid.day_night_start) { "Night" } else { "Day" }
     let water = for k in sector.grid.kinds { if k == 5 || k == 9 { break true } } else { false }
     let terrain = if water { "river" } else { "Dry" }
-    Desktop.text(600, 14, 640, -11, 0xb7c1ae, "MAP ${b.map_number}")
-    Desktop.line(600, 31, 648, 14, 0xf0efdf, "${campaign_country_name(c.country)} · $location · ${season_label(season)} · ${weather_label(weather_from_grid(sector.grid))} · $terrain · $time")
+    Desktop.text(600, 14, 640, -11, t.text_muted, "MAP ${b.map_number}")
+    Desktop.line(600, 31, 648, 14, t.text, "${campaign_country_name(c.country)} · $location · ${season_label(season)} · ${weather_label(weather_from_grid(sector.grid))} · $terrain · $time")
     Desktop.label(1260, 18, 104, 29, 1510, "Commands")
     Desktop.label(1370, 18, 65, 29, 104, "Help")
     Desktop.label(1441, 18, 82, 29, 111, "Settings")
     Desktop.label(1529, 18, 56, 29, 1454, "Menu")
-    Desktop.panel(16, 55, 1568, 1, 0x424f41)
+    theme_rule(16, 55, 1568)
     Desktop.label(1508, 61, 76, 28, 102, if fast { "2× speed" } else { "1× speed" })
     if supply_waiting(d) {
         Desktop.label(18, 61, 304, 30, 49, "1   Supplies    +8 pts")
@@ -128,7 +134,7 @@ priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: 
 }
 
 priv fn setting_note(x: i32, y: i32, text: str) needs { Desktop } {
-    Desktop.line(x, y, 560, 14, 0xb7c1ae, text)
+    Desktop.line(x, y, 560, 14, theme().text_muted, text)
 }
 
 priv fn setting_toggle(x: i32, y: i32, key: i32, text: str) needs { Desktop } {
@@ -137,11 +143,17 @@ priv fn setting_toggle(x: i32, y: i32, key: i32, text: str) needs { Desktop } {
 
 priv fn setting_slider(x: i32, y: i32, label: str, value: str, fraction: f64,
     dec_key: i32, inc_key: i32) needs { Desktop } {
-    Desktop.line(x, y + 12, 250, 14, 0xf0efdf, label)
+    let t = theme()
+    Desktop.line(x, y + 12, 250, 14, t.text_dim, label)
     Desktop.label(x + 258, y + 2, 36, 36, dec_key, "−")
-    Desktop.panel(x + 300, y + 8, 190, 24, 0x272e20)
-    Desktop.panel(x + 302, y + 10, (186.0 * std.num.clamp(fraction, 0.0, 1.0)).to_i32(), 20, 0x5e6b52)
-    Desktop.line(x + 310, y + 12, 170, 14, 0xf0efdf, value)
+    Desktop.panel(x + 300, y + 8, 190, 24, t.border)
+    Desktop.panel(x + 301, y + 9, 188, 22, 0x121813)
+    let fill = (184.0 * std.num.clamp(fraction, 0.0, 1.0)).to_i32()
+    if fill > 0 {
+        Desktop.panel(x + 303, y + 11, fill, 18, 0x6f805c)
+        Desktop.panel(x + 303, y + 11, fill, 2, 0x8ca075)
+    }
+    Desktop.line(x + 314, y + 12, 170, 14, t.text, value)
     Desktop.label(x + 496, y + 2, 36, 36, inc_key, "+")
 }
 
@@ -181,6 +193,7 @@ priv fn draw_panel(page: i32, ui: ConsoleState, prefs: Preferences) needs { Desk
             if ui.settings_tab == i.to_i32() { accent_button(x, 190, 112, 32, 1600 + i.to_i32(), tabs[i]) }
             else { Desktop.label(x, 190, 112, 32, 1600 + i.to_i32(), tabs[i]) }
         }
+        theme_rule(509, 228, 584)
         let x = 526
         if ui.settings_tab == 0 {
             let sound = if prefs.muted { "Muted" } else { "On" }
@@ -233,22 +246,42 @@ priv fn draw_panel(page: i32, ui: ConsoleState, prefs: Preferences) needs { Desk
         Desktop.label(509, 697, 160, 40, 1655, "Reset defaults")
         Desktop.label(680, 697, 240, 40, 27, "Esc    Back")
     } else {
-        let lines: Vec<str> = [
+        let t = theme()
+        let x = 526
+        let y = 206
+        Desktop.text(x, y, 560, -12, t.accent_dim, "SELECTION AND ORDERS")
+        theme_rule(x, y + 20, 560)
+        y += 28
+        let selection: Vec<str> = [
             "Drag a box to select   /   Shift-click to add   /   ${key_label(prefs.keys.panel)} cycles panels",
             "Right-click to move   /   Double right-click to run",
             "Shift-right-click queues a waypoint   /   T toggles range",
             "P stages or commits orders   /   Esc discards staged orders",
-            "R recruits at the pointer below the gold line   /   C calls a wave",
+            "R recruits at the pointer below the gold line   /   C calls a wave"
+        ]
+        for line in selection { Desktop.line(x, y, 560, 14, t.text_dim, line); y += 26 }
+        y += 12
+        Desktop.text(x, y, 560, -12, t.accent_dim, "CAMERA AND VIEW")
+        theme_rule(x, y + 20, 560)
+        y += 28
+        let camera: Vec<str> = [
             "Arrows or Ctrl-drag to pan   /   Wheel or ${key_label(prefs.keys.zoomIn)}/${key_label(prefs.keys.zoomOut)} to zoom",
             "X focuses selection   /   M fits map   /   ${key_label(prefs.keys.resetCamera)} resets camera",
+            "Camera adjusts tilt and rotation   /   W toggles weather motion"
+        ]
+        for line in camera { Desktop.line(x, y, 560, 14, t.text_dim, line); y += 26 }
+        y += 12
+        Desktop.text(x, y, 560, -12, t.accent_dim, "SYSTEM")
+        theme_rule(x, y + 20, 560)
+        y += 28
+        let system: Vec<str> = [
             "${key_label(prefs.keys.pause)} pauses   /   F changes speed   /   O opens settings",
             "F5 saves   /   F9 loads   /   N starts over   /   Esc closes",
             "F6 cycles buttons   /   Enter activates   /   F7 reads the screen",
             "Tap to select, drag a box or hold to move   /   L lights",
-            "Click a card twice or hold for orders   /   Shift+F10 on focus",
-            "Camera adjusts tilt and rotation   /   W toggles weather motion"
+            "Click a card twice or hold for orders   /   Shift+F10 on focus"
         ]
-        for i in 0..lines.len() { Desktop.text(518, 207 + i.to_i32() * 37, 575, 15, 0xf0efdf, lines[i]) }
+        for line in system { Desktop.line(x, y, 560, 14, t.text_dim, line); y += 26 }
         Desktop.label(680, 697, 240, 40, 27, "Esc    Back")
     }
 }
