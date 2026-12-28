@@ -172,7 +172,10 @@ float4 fragment(Fragment f) : SV_Target {
         float fade = 1 - smoothstep(10, 21, length(delta));
         clip(noise(floor(f.clip.xy)) - fade * .88);
     }
-    bool water = rgb == 0x507e87 || rgb == 0x79a7aa || rgb == 0x729791 || rgb == 0x426e7c;
+    bool water = rgb == 0x275669 || rgb == 0x37646e || rgb == 0x4d7775
+        || rgb == 0x215963 || rgb == 0x376969 || rgb == 0x557f73
+        || rgb == 0x39595c || rgb == 0x4f655d || rgb == 0x6e755f
+        || rgb == 0x405d75 || rgb == 0x567284 || rgb == 0x758f9a;
     if (water || rgb == 0x8e7954) {
         float2 border = min(f.world.xy, environment.zw - f.world.xy);
         clip(min(border.x, border.y));
@@ -183,15 +186,27 @@ float4 fragment(Fragment f) : SV_Target {
         float ripple = sin(p.y * 1.21 + p.x * .24 + 5 * current + t * 1.8);
         float foam = smoothstep(.73,1,ripple) * smoothstep(.28,.76,current);
         albedo += .05 * (current - .5);
-        albedo = lerp(albedo, float3(.81,.9,.83), foam * (rgb == 0x79a7aa ? .88 : .31));
+        albedo = lerp(albedo, float3(.81,.9,.83), foam * .31);
     }
     uint crop = rgb & 0xfffffe;
-    if (crop == 0xb8ab56 || crop == 0x87684a || crop == 0x7e883e || crop == 0xb99850) {
+    bool field = crop == 0xb8ab56 || crop == 0x87684a || crop == 0x7e883e || crop == 0xb99850
+        || crop == 0x98aa64 || crop == 0xb89e52 || crop == 0xb49a60 || crop == 0xb7b5a0
+        || crop == 0x695142 || crop == 0x71604a || crop == 0x785640 || crop == 0x85878a
+        || crop == 0x59804a || crop == 0x596b40 || crop == 0x975936 || crop == 0xbdc5bc
+        || crop == 0x698b56 || crop == 0x798048 || crop == 0xa57f46 || crop == 0xc0cac4
+        || crop == 0xc2aa62 || crop == 0xd1b36a || crop == 0xc8a764 || crop == 0xb4a06e
+        || crop == 0x8c7356 || crop == 0x9a7c56 || crop == 0x8c6d4c || crop == 0x84725a
+        || crop == 0x7c8552 || crop == 0x7d8050 || crop == 0x84804e || crop == 0x737a54
+        || crop == 0x9b955e || crop == 0xb29d62 || crop == 0xb59a60 || crop == 0x988f6a;
+    if (field) {
+        float winter = crop == 0xb7b5a0 || crop == 0x85878a || crop == 0xbdc5bc || crop == 0xc0cac4
+            || crop == 0xb4a06e || crop == 0x84725a || crop == 0x737a54 || crop == 0x988f6a;
         float u = (rgb & 1) ? f.world.x : f.world.y;
         float furrow = cos(u * 1.19 + .27 * moss);
-        albedo *= .97 + .12 * furrow + .09 * grain;
-        if (crop == 0x7e883e || crop == 0xb99850)
-            albedo += float3(.16,.13,.02) * smoothstep(.6,1,furrow) * (.5 + grain);
+        albedo *= .98 + .055 * furrow * (winter ? .35 : 1) + .07 * grain;
+        bool sown = crop == 0x7e883e || crop == 0xb99850 || crop == 0xb89e52 || crop == 0x98aa64
+            || crop == 0xc2aa62 || crop == 0xd1b36a || crop == 0x798048 || crop == 0x698b56;
+        if (sown) albedo += float3(.08,.075,.02) * smoothstep(.6,1,furrow) * (.5 + grain) * (winter ? .3 : 1);
     }
     bool dirt = rgb == 0x99886b || rgb == 0x97805c || rgb == 0xbca177 || rgb == 0xa79562 || rgb == 0x8e7954;
     if (dirt) {
@@ -199,7 +214,8 @@ float4 fragment(Fragment f) : SV_Target {
         albedo *= .88 + .08 * grit + .06 * grain;
         if (grain > .43) albedo += .05;
     }
-    float mud = smoothstep(.14,.86,f.mud + .12 * moss + .19 * grain);
+    float mottle = cloudNoise(f.world.xy * .09);
+    float mud = smoothstep(.32,.72, f.mud + .20 * (mottle - .5) + .10 * grain + .08 * moss);
     albedo = lerp(albedo,float3(.37,.30,.20),mud * .78);
     float3 color = albedo * light;
     if (rgb == 0x394245 || rgb == 0xffdc92) {

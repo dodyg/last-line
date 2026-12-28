@@ -30,6 +30,19 @@ priv fn scatter_air(grid: Grid, seed: u32, season: str) -> Vec<AirSprite> {
                 phase: random(mut rng), seed: random(mut rng) })
         }
     }
+    let chimneys: u64 = 0
+    for site in grid.buildings {
+        if chimneys >= 10 { break }
+        if !building_standing(site) { continue }
+        let centre = building_centre(grid, site)
+        let at = ground_vertex(grid, centre.x, centre.y)
+        at.z += 12.0 + 12.0 * site.floors.to_f64() + 4.0
+        let phase = random(mut rng)
+        for j in 0..6 {
+            sprites.push(AirSprite { at, kind: 5, phase: phase + j.to_f64() / 6.0, seed: random(mut rng) })
+        }
+        chimneys += 1
+    }
     sprites
 }
 
@@ -42,7 +55,15 @@ priv fn air_particles(mut data: Vec<f32>, scene: Scene, grid: Grid, sun: f64) {
     for sprite in scene.air {
         let p = sprite.at
         let f = t * 1.6 + sprite.seed * 42.0
-        if sprite.kind == 0 {
+        if sprite.kind == 5 {
+            let a = sprite.phase + t * 0.24
+            a -= std.f64.floor(a)
+            p.x += 24.0 * a * a * (0.7 + 0.45 * gust)
+            p.z += 24.0 * a * 1.35
+            p.y += 24.0 * (-0.22 * a + 0.06 * std.f64.sin(f))
+            particle(mut data, p, p, 0x948f82, 0.32 * (1.0 - a) * smooth_fraction(a / 0.1),
+                4.3 + 13.7 * a, 2.0, sprite.seed, a)
+        } else if sprite.kind == 0 {
             p.x += 34.0 * std.f64.sin(f * 0.16)
             p.y += 7.2 * std.f64.cos(f * 0.24)
             p.z += 4.0
@@ -113,6 +134,21 @@ test "air anchors follow seasons and redraw identically while paused" {
     assert !a.is_empty() && a.len() == b.len()
     for i in 0..a.len() { assert a[i] == b[i] }
 }
+
+test "standing buildings emit slow chimney smoke above the roof" {
+    let house = Grid { cols: 4, rows: 2, cell: 24, kinds: Vec.filled<u64>(8, 0),
+        blocked: Vec.filled<u64>(8, 0),
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 24.0, y: 0.0 }, cols: 2, rows: 2,
+            floors: 1, rooftopAccess: false, roofStyle: "gable", health: 100.0 }] }
+    let smoke = scatter_air(house, 11, "summer")
+    assert smoke.len() == 6
+    let data: Vec<f32> = []
+    air_particles(mut data, Scene { air: smoke, tick: 80 }, house, 0.8)
+    assert data.len() == 168 && data[2] > 20.0
+    let ruined = house.clone()
+    ruined.buildings[0].destroyed = true
+    assert scatter_air(ruined, 11, "summer").is_empty()
+  }
 
 test "lights follow hull direction and night speed and visibility follow the switch" {
     let grid = Grid { cols: 16, rows: 1, cell: 24, kinds: Vec.filled<u64>(16, 0),

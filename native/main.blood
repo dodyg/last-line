@@ -35,6 +35,7 @@ priv extern service Desktop {
     fn frame() -> i32 = "ll_frame"
     fn face(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32, light: f32) = "ll_face"
     fn capture_scene(index: i32) -> bool = "ll_capture_scene"
+    fn capture_named(path: [u8]) -> bool = "ll_capture_named"
     fn present() = "ll_present"
     fn close() = "ll_close"
 }
@@ -116,6 +117,10 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Ov
         provide { Desktop } {
             defer Desktop.close()
             if Desktop.open() == 0 { return 1 }
+            if args.len() == 3 && args[0] == "--visual-matrix" {
+                let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+                return visual_matrix(sector, args[2])?
+            }
             if args.len() == 2 && (args[0] == "--unit-preview" || args[0] == "--weather-preview" || args[0] == "--combat-preview" || args[0] == "--building-preview") {
                 let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
                 if args[0] == "--combat-preview" { return combat_preview(mut sector) }

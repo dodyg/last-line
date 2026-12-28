@@ -392,8 +392,8 @@ priv fn gen_terrace_edges(country: str) -> bool {
 }
 
 priv fn gen_crop_count(country: str) -> u64 {
-    if country == "france" { 4 } else if country == "belgium" || country == "germany" ||
-        country == "luxembourg" || country == "netherlands" { 3 }
+    if country == "france" { 4 } else if country == "belgium" || country == "italy" ||
+        country == "germany" || country == "luxembourg" || country == "netherlands" { 3 }
     else if country == "morocco" || country == "tunisia" || country == "egypt" { 3 }
     else if country == "algeria" { 4 } else { 2 }
 }

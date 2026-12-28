@@ -43,7 +43,23 @@ priv fn intelligence(b: Battle, d: Defense, sector: Sector) needs { Desktop } {
     }
 }
 
-priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: str, fast: bool, note: str) needs { Desktop } {
+priv fn weather_label(weather: str) -> str {
+    if weather == "clear" { "Clear" } else if weather == "lightRain" { "Light rain" }
+    else if weather == "rain" { "Steady rain" } else if weather == "heavyRain" { "Heavy rain" }
+    else if weather == "lightFog" { "Light fog" } else if weather == "fog" { "Steady fog" }
+    else if weather == "heavyFog" { "Heavy fog" } else if weather == "lightSnow" { "Light snowstorm" }
+    else if weather == "snow" { "Steady snowstorm" } else if weather == "heavySnow" { "Heavy snowstorm" }
+    else { "Clear" }
+}
+
+priv fn season_label(season: str) -> str {
+    if season == "spring" { "Spring" } else if season == "summer" { "Summer" }
+    else if season == "autumn" { "Autumn" } else if season == "winter" { "Winter" }
+    else { season.clone() }
+}
+
+priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: str, fast: bool, note: str,
+    preview_season: str) needs { Desktop } {
     let c = d.campaign
     frame_panel(5, 5, 1590, 94)
     Desktop.panel(16, 14, 2, 35, 0xefbc62)
@@ -57,12 +73,13 @@ priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: 
     stat(391, 125, "SECTORS SECURED", "${c.maps_cleared}/${campaign_goal(c)}")
     stat(523, 65, "SCORE", "${d.score}")
     let location = campaign_sector_label_for(c.country, sector.initial.seed)
-    let season = campaign_season(c.country, c.maps_cleared, campaign_goal(c))
+    let season = if preview_season.len() > 0 { preview_season.clone() }
+        else { campaign_season(c.country, c.maps_cleared, campaign_goal(c)) }
     let time = if day_night_night(b.tick, sector.grid.day_night_start) { "Night" } else { "Day" }
     let water = for k in sector.grid.kinds { if k == 5 || k == 9 { break true } } else { false }
-    let terrain = if water { "river" } else { "land" }
+    let terrain = if water { "river" } else { "Dry" }
     Desktop.text(600, 14, 640, -11, 0xb7c1ae, "MAP ${b.map_number}")
-    Desktop.text(600, 31, 648, 14, 0xf0efdf, "${campaign_country_name(c.country)} · $location · $season · ${weather_from_grid(sector.grid)} · $terrain · $time")
+    Desktop.text(600, 31, 648, 14, 0xf0efdf, "${campaign_country_name(c.country)} · $location · ${season_label(season)} · ${weather_label(weather_from_grid(sector.grid))} · $terrain · $time")
     Desktop.label(1260, 18, 104, 29, 1510, "Commands")
     Desktop.label(1370, 18, 65, 29, 104, "Help")
     Desktop.label(1441, 18, 82, 29, 111, "Settings")

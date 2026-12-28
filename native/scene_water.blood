@@ -16,9 +16,30 @@ priv fn branch_normal(path: Vec<Point>, i: u64) -> Point {
     Point { x: (a.y - b.y) / length, y: (b.x - a.x) / length }
 }
 
+@derive(Copy)
+priv struct WaterPalette {
+    shallow: u32
+    deep: u32
+}
+
+// Three.js WATER_COLORS: shallow bank water and deeper channel per season.
+priv fn water_palette(season: str) -> WaterPalette {
+    if season == "spring" { WaterPalette { shallow: 0x698f7d, deep: 0x275669 } }
+    else if season == "autumn" { WaterPalette { shallow: 0x948961, deep: 0x39595c } }
+    else if season == "winter" { WaterPalette { shallow: 0x9cb3b5, deep: 0x405d75 } }
+    else { WaterPalette { shallow: 0x7b9b7e, deep: 0x215963 } }
+}
+
+priv fn water_tint(palette: WaterPalette, j: u64) -> u32 {
+    if j == 5 { blend_rgb(palette.deep, palette.shallow, 0.58) }
+    else if j < 3 { palette.deep }
+    else { blend_rgb(palette.deep, palette.shallow, 0.24) }
+}
+
 priv fn channel_mesh(mut mesh: Vec<f32>, grid: Grid, zones: GenZones, seed: u32,
-    path: Vec<Point>, branch_width: f64) {
+    path: Vec<Point>, branch_width: f64, season: str) {
     let river = zones.river
+    let palette = water_palette(season)
     let normal = if river.orientation == 1 { Point { x: 1.0, y: 0.0 } }
         else if river.orientation == 2 { Point { x: -river.diagonalSlope.to_f64() * 0.707107, y: 0.707107 } }
         else { Point { x: 0.0, y: 1.0 } }
@@ -29,7 +50,6 @@ priv fn channel_mesh(mut mesh: Vec<f32>, grid: Grid, zones: GenZones, seed: u32,
         let wb = if branch_width > 0.0 { branch_width } else { river_width_at_point(river, seed, b.x, b.y) }
         let na = if branch_width > 0.0 { branch_normal(path, i - 1) } else { normal }
         let nb = if branch_width > 0.0 { branch_normal(path, i) } else { normal }
-        let rapid = zone_is_rapids_at(zones, seed, a.x, a.y)
         for side in 0..2 {
             let sign: f64 = if side == 0 { -1.0 } else { 1.0 }
             let left = shore_vertex(grid, a, na, 0.0, 1.1)
@@ -40,8 +60,7 @@ priv fn channel_mesh(mut mesh: Vec<f32>, grid: Grid, zones: GenZones, seed: u32,
                 let lift: f64 = if bank { 0.35 } else { 1.1 }
                 let u = shore_vertex(grid, a, na, sign * if bank { wa + 5.0 } else { fraction * wa }, lift)
                 let v = shore_vertex(grid, b, nb, sign * if bank { wb + 5.0 } else { fraction * wb }, lift)
-                let tint: u32 = if bank { 0x8e7954 } else if rapid { 0x79a7aa }
-                    else if j == 5 { 0x729791 } else if j < 3 { 0x426e7c } else { 0x507e87 }
+                let tint: u32 = if bank { 0x8e7954 } else { water_tint(palette, j) }
                 quad(mut mesh, left, right, v, u, tint)
                 left = u
                 right = v
@@ -114,11 +133,11 @@ priv fn bridge_mesh(mut mesh: Vec<f32>, grid: Grid, b: RiverBridge) {
     }
 }
 
-priv fn waterways(mut mesh: Vec<f32>, grid: Grid, zones: GenZones, seed: u32) {
+priv fn waterways(mut mesh: Vec<f32>, grid: Grid, zones: GenZones, seed: u32, season: str) {
     let path = river_path_points(zones.river, seed, width(grid), height(grid), 4.0)
-    channel_mesh(mut mesh, grid, zones, seed, path, 0.0)
+    channel_mesh(mut mesh, grid, zones, seed, path, 0.0, season)
     for branch in zones.river.branches {
-        channel_mesh(mut mesh, grid, zones, seed, branch.points, branch.halfWidth)
+        channel_mesh(mut mesh, grid, zones, seed, branch.points, branch.halfWidth, season)
     }
     for b in zones.bridges { bridge_mesh(mut mesh, grid, b) }
 }

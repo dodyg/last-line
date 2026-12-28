@@ -498,6 +498,14 @@ bool ll_capture_scene(int index) {
     return gpu_drawn && index >= 0 && index < (int)SDL_arraysize(names) && capture_frame(names[index]);
 }
 
+bool ll_capture_named(const unsigned char *path, size_t len) {
+    char name[1024];
+    if (len == 0 || len >= sizeof name) return false;
+    memcpy(name, path, len);
+    name[len] = 0;
+    return gpu_drawn && capture_frame(name);
+}
+
 void ll_present(void) {
     if (focus < modal_start || focus >= label_count || labels[focus].key != focus_key) focus = -1;
     if (focus >= 0) {

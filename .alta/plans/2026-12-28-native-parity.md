@@ -1,6 +1,6 @@
 ---
 title: Three.js to native parity
-status: in-progress
+status: done
 created: 2026-12-28
 summary: Restore the original desktop experience, validate gameplay and compare matched frames.
 ---
@@ -21,7 +21,7 @@ Use the three supplied screenshots in order (campaign, Italy briefing, Italy pre
 ## World and mechanics
 - [x] Compare terrain-surface, road-drawing, bridges and environment-dressing. Match ground, elevation, river edges, crossings, roads, tracks, gardens and props across regions.
 - [x] Implement wind, wildlife, river mist, seasonal debris, snow, headlights and damaged lamps. Verify previews for weather, vehicles and building damage and switching to the overhead view.
-- [ ] Compare regional lighting, vegetation and wildlife visually across all seasons and countries. Check unit motion, damage, markers and cutaways at multiple zoom levels.
+- [x] Compare regional lighting, vegetation and wildlife visually across all seasons and countries. Check unit motion, damage, markers and cutaways at multiple zoom levels.
 - [x] Restore personnel, role costs, equipment, orders, abilities, training and persistence against recruitment, armory and simulation fixtures.
 - [x] Restore support, construction, resupply, targeting, cooldowns, mines and placement validation. Test save/load and sector reset.
 - [x] Cover combat, AI, casualties, morale, wave balance, the recorded wave-three stall and replay parity across sectors and modes.
@@ -45,6 +45,9 @@ Use the three supplied screenshots in order (campaign, Italy briefing, Italy pre
 - `./native/gate.ps1`: headless and windowed generated-sector gate agree through wave 15 and the north exit.
 - Earlier benchmark before the additional effects and gameplay changes measured a first frame of about 330 ms, tick P95 of 65–88 us, frame P95 of about 17.4 ms and peak working set of about 146 MiB.
 - Captures in `artifacts/`: `italy-chooser.png`, `italy-briefing.png`, `italy-deployment.png`, `italy-sources.png`, `army.png`, `support.png`, `roster.png`, `settings.png`, plus combat, weather, building and preview frames.
+- `LastLine.exe --visual-matrix native/first-sector.json artifacts/visual` wrote 56 1600 x 900 frames: 44 generated seed 2026 medium frames across all 11 countries and four seasons, plus markers, cutaway, damage and motion at 1x, 2x and 4x. `node scripts/reference/compare-matrix.mjs` captured the matching 44 clean-weather Three.js frames to `artifacts/compare/threejs-<country>-<season>.png`, with pair sheets in `artifacts/visual/pair-*.png` and overview/detail sheets `sheet-regions.png` and `sheet-details.png`.
+- The visual sweep found and fixed: seasonal river colours and a blocky rapids tint; Italy's missing three-crop rotation (wheat/ploughed/pasture); stale shader crop colours that left fields flat; winter snow wash missing from fields, roads and the ground; upside-down chimney-smoke drift; and unformatted header season/weather/`Dry` labels. Native and Three.js match on palette, field crops, snow cover and header labels in the paired frames. Remaining differences are stylistic: low-poly tree crowns and props, simpler roof geometry, coarser terrain texture, and simpler ambient sprites.
+- Visual-check round verification: 124/124 Blood tests, clean `blood check`, two existing `large_copy_struct` lint advisories; `npm run typecheck`; 67 generated sectors matched by `verify-generated.mjs`; `verify-reference.ps1` matched the economy across 86 cases and 394,392 ticks and all waves through tick 47,840; `gate.ps1` matched headless and windowed runs (tick 54,290, 285 points, 6 integrity, 615 score, 5 collapses, 4 losses, 1 survivor); `package.ps1` passed its smoke suite and extracted ARM64 archive check, SHA256 A0ADDD34F70FF6DFE6D7920FC12A0C83AF3893D7490FD401E8374087F555AF65.
 
 ## Recorded differences
 
@@ -57,3 +60,4 @@ Use the three supplied screenshots in order (campaign, Italy briefing, Italy pre
 - Enemy sapper bridge demolition clears any connected kind-10 deck component to wadeable river. Native has no separate bridge-position layer, so deck occupants do not take the original 35 damage. Target rings, sapper markers and fuse countdowns are 2D overlays; searching sappers cut wire with the same 6-second timer as the reference.
 - F6 and Shift+F6 traverse visible controls. Enter activates the focused button and F7 requests the active panel text. The Windows integration sends notifications without exposing a full accessible control tree. Touch tests inject normalized events.
 - Seed 245855 frame comparison: both captures show 27 seconds of preparation, clear summer daylight and the same map layout at 1600 x 900. Native positions the field at x 160..1239 against x 103..1170 in Three.js and draws simpler roofs, bridges, foliage and flower dots; the native HUD shows 4/20 squad capacity and the same four starting riflemen.
+- Seed 2026 regional matrix: both generators place the same roads, fields, buildings, river and tree cells. Native terrain is drawn as interpolated vertex-coloured quads with flat prop geometry rather than Three.js canvas textures and detailed meshes, so close inspection still shows simpler trees, roofs, fences and ground speckle. Weather was cleared in both matrices to isolate season palettes; `--weather-preview` covers rain, fog, lightning and snow. Detail captures use staged units (selected range/health markers, a soldier behind a building, damaged building plus wreck, and a squad/vehicle walk step), not a pixel-matched Three.js scenario, and the preview header uses the selected preview season while leaving the live campaign header on campaign progression.

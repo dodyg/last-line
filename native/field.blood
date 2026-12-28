@@ -877,6 +877,6 @@ priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom:
             else if battle.wave_label.len() > 0 { battle.wave_label.clone() }
             else { "WAVE" }
         } else { "Prep ${(d.prep_ticks + 29) / 30}s" }
-    command_strip(battle, d, sector, phase, speed, fast, note)
+    command_strip(battle, d, sector, phase, speed, fast, note, scene.preview_season)
 }
 

@@ -115,3 +115,7 @@ On 2026-12-27, three Windows ARM64 runs on the Snapdragon X Elite used Direct3D 
 
 
 
+
+## Visual comparison matrix
+
+Run `LastLine.exe --visual-matrix native/first-sector.json artifacts/visual` to generate 56 frames at 1600 x 900: seed 2026 medium landscapes for all 11 countries and four seasons in clean weather, plus staged markers, cutaway, damage and motion captures at 1x, 2x and 4x. Run `node scripts/reference/compare-matrix.mjs` for the matching 44 clean-weather Three.js frames in `artifacts/compare/`; it accepts `--countries`, `--seasons`, `--seed`, `--out` and `--port`. Compare matching frames with the generated `artifacts/visual/pair-<country>.png` sheets. The matrix exists for visual review only: it stages units and resets preview focus, and it does not write saves or affect campaign progress.
