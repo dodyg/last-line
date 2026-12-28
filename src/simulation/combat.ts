@@ -1,11 +1,11 @@
 import { specialistPriority } from './specialists';
 import type { Content } from '../content/validate';
 import { CONFIG } from '../content/config';
+import { fieldHeight } from '../content/map-sizes';
 import { threatOf } from '../content/validate';
 import type { Bunker, EnemyArchetype, FireOrder, FriendlyRole, GameConfig, Sandbag, SmokeCloud, Team, Terrain, Trench, TrenchRoleBonus, Unit, Vec2, WeaponStats } from './types';
 import { hasLineOfSight, TERRAIN_KIND } from './terrain';
 import { unitEyeHeight } from './buildings';
-import { elevationLineOfSight } from './elevation';
 
 /**
  * Combat math: hit probability, directional cover, suppression, and damage
@@ -18,7 +18,7 @@ export function dist(a: Vec2, b: Vec2): number {
 }
 
 export function isVehicle(_content: Content, unit: Unit): boolean {
-  return unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
+  return unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport';
 }
 
 export function unitRadius(content: Content, unit: Unit): number {
@@ -176,21 +176,27 @@ export function targetIsValid(
   visibilityRangeMult: number | ((target: Unit) => number) = 1,
 ): boolean {
   if (target.dead || target.health <= 0) return false;
+  if (target.aboardJeepId !== undefined) return false;
   if (target.team === shooter.team) return false;
   if (shooter.role === 'at_infantry' && !isVehicle(_content, target)) return false;
   const d = dist(shooter.pos, target.pos);
   const rangeMultiplier = typeof visibilityRangeMult === 'function' ? visibilityRangeMult(target) : visibilityRangeMult;
   if (d > weapon.range * rangeMultiplier) return false;
   // Small arms may not strike through solid rock; splash weapons can arc over.
-  const ownBuildings = [shooter.buildingPosition?.buildingId, target.buildingPosition?.buildingId].filter((id): id is number => id !== undefined);
-  if (weapon.kind === 'hitscan' && !elevationLineOfSight(terrain, shooter.pos, target.pos, unitEyeHeight(terrain, shooter), unitEyeHeight(terrain, target))) return false;
-  if (weapon.kind === 'hitscan' && !hasLineOfSight(terrain, shooter.pos, target.pos, unitEyeHeight(terrain, shooter), unitEyeHeight(terrain, target), ownBuildings)) {
-    // Except: a covered defender may still be engaged point-blank over cover.
-    if (weapon === _content.weapons.flamethrower || !hasDirectionalCover(sandbags, target.pos, shooter.pos, config, trenches, terrain) || d > config.cover.radius * 2.5) {
-      return false;
+  if (weapon.kind === 'hitscan') {
+    const ownBuildings = [shooter.buildingPosition?.buildingId, target.buildingPosition?.buildingId].filter((id): id is number => id !== undefined);
+    const fromEye = unitEyeHeight(terrain, shooter);
+    const toEye = unitEyeHeight(terrain, target);
+    // hasLineOfSight already checks elevation before its terrain sample; do not
+    // repeat the elevation sweep for every candidate.
+    if (!hasLineOfSight(terrain, shooter.pos, target.pos, fromEye, toEye, ownBuildings)) {
+      // Except: a covered defender may still be engaged point-blank over cover.
+      if (weapon === _content.weapons.flamethrower || !hasDirectionalCover(sandbags, target.pos, shooter.pos, config, trenches, terrain) || d > config.cover.radius * 2.5) {
+        return false;
+      }
     }
+    if (smokes.some((cloud) => pointSegmentDistance(cloud.pos, shooter.pos, target.pos) <= cloud.radius)) return false;
   }
-  if (weapon.kind === 'hitscan' && smokes.some((cloud) => pointSegmentDistance(cloud.pos, shooter.pos, target.pos) <= cloud.radius)) return false;
   return true;
 }
 
@@ -215,7 +221,7 @@ export function grenadeTargets(
 ): Unit[] {
   const grenade = config.grenade;
   return candidates.filter((cand) => {
-    if (cand.dead || cand.health <= 0 || cand.team === shooter.team) return false;
+    if (cand.dead || cand.health <= 0 || cand.team === shooter.team || cand.aboardJeepId !== undefined) return false;
     return dist(shooter.pos, cand.pos) <= grenade.range;
   });
 }
@@ -303,16 +309,20 @@ export function chooseGrenadeTarget(
   smokes: readonly SmokeCloud[] = [],
   visibilityRangeMult: number | ((target: Unit) => number) = 1,
   revealedByGunfire: (target: Unit) => boolean = () => false,
+  targetPriority: (target: Unit) => number = () => 1,
 ): Unit | null {
+  const scoreCandidate = (cand: Unit): number => {
+    const d = dist(shooter.pos, cand.pos);
+    const sheltered = shooter.role === 'sharpshooter' && (cand.buildingPosition !== undefined
+      || hasDirectionalCover(sandbags, cand.pos, shooter.pos, config, trenches, terrain));
+    const priority = (sheltered ? 1.5 : specialistPriority(shooter, cand)) * targetPriority(cand);
+    return targetScoreForOrder(content, cand, d, config, fireOrder, terrain) * priority;
+  };
   let best: Unit | null = null;
   let bestScore = Infinity;
   for (const cand of candidates) {
     if (!canAcquireTarget(content, terrain, sandbags, shooter, cand, weapon, config, trenches, smokes, visibilityRangeMult, revealedByGunfire)) continue;
-    const d = dist(shooter.pos, cand.pos);
-    const sheltered = shooter.role === 'sharpshooter' && (cand.buildingPosition !== undefined
-      || hasDirectionalCover(sandbags, cand.pos, shooter.pos, config, trenches, terrain));
-    const priority = sheltered ? 1.5 : specialistPriority(shooter, cand);
-    const score = targetScoreForOrder(content, cand, d, config, fireOrder) * priority;
+    const score = scoreCandidate(cand);
     if (score < bestScore || (score === bestScore && best !== null && cand.id < best.id)) {
       best = cand;
       bestScore = score;
@@ -323,10 +333,7 @@ export function chooseGrenadeTarget(
   const wounded = candidates
     .filter((cand) => cand.health > 0 && cand.health < maxHealthFor(content, cand) * config.enemy.targetPriority.damagedHealthFraction)
     .filter((cand) => canAcquireTarget(content, terrain, sandbags, shooter, cand, weapon, config, trenches, smokes, visibilityRangeMult, revealedByGunfire))
-    .filter((cand) => {
-      const d = dist(shooter.pos, cand.pos);
-      return targetScoreForOrder(content, cand, d, config, fireOrder) <= bestScore * (1 + config.enemy.targetPriority.preferDamagedBonus);
-    })
+    .filter((cand) => scoreCandidate(cand) <= bestScore * (1 + config.enemy.targetPriority.preferDamagedBonus))
     .sort((a, b) => a.health / maxHealthFor(content, a) - b.health / maxHealthFor(content, b) || a.id - b.id)[0];
   return shooter.role === 'sharpshooter' || shooter.role === 'at_gun' ? best : wounded ?? best;
 }
@@ -353,10 +360,10 @@ function canAcquireTarget(
   return true;
 }
 
-function targetScoreForOrder(content: Content, target: Unit, distance: number, config: GameConfig, order: FireOrder): number {
+function targetScoreForOrder(content: Content, target: Unit, distance: number, config: GameConfig, order: FireOrder, terrain: Terrain): number {
   let score = targetScore(content, target, distance, config);
   if (order === 'antiArmor') score *= isVehicle(content, target) ? 0.15 : 1.6;
-  if (order === 'stopBreakthrough') score *= 1.7 - 0.8 * target.pos.y / config.field.height;
+  if (order === 'stopBreakthrough') score *= 1.7 - 0.8 * target.pos.y / fieldHeight(terrain);
   return score;
 }
 
@@ -444,11 +451,14 @@ export function suppressNear(
   radius: number,
   amount: number,
   config: GameConfig,
+  onApplied?: (unit: Unit, before: number, after: number) => void,
 ): void {
   for (const unit of units) {
     if (unit.team !== victimTeam || unit.health <= 0) continue;
     if (dist(unit.pos, pos) <= radius) {
+      const before = unit.suppression;
       applySuppression(unit, amount, config);
+      onApplied?.(unit, before, unit.suppression);
     }
   }
 }

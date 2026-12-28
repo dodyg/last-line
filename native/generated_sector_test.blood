@@ -1,0 +1,123 @@
+namespace lastline
+
+// Full grid generation exceeds the Blood VM test lane's budget, so the
+// campaign-wide checks run in the native --terrain-check command. These tests
+// exercise the same validation helpers on small synthetic grids.
+
+test "generated roads connect north to south and avoid blocked cells" {
+    let kinds = Vec.filled<u64>(100, 0)
+    let blocked = Vec.filled<u64>(100, 0)
+    let north_south = Road { points: [Point { x: 60.0, y: 0.0 }, Point { x: 60.0, y: 240.0 }], halfWidth: 10.0 }
+    let branch = Road { points: [Point { x: 60.0, y: 120.0 }, Point { x: 180.0, y: 120.0 }], halfWidth: 8.0 }
+    let grid = Grid { cols: 10, rows: 10, cell: 24, kinds, blocked,
+        roads: [north_south.clone(), branch] }
+    assert generated_validate_roads(grid) == 0
+
+    let detached = grid.clone()
+    detached.roads[1] = Road { points: [Point { x: 100.0, y: 0.0 }, Point { x: 100.0, y: 240.0 }], halfWidth: 8.0 }
+    assert generated_validate_roads(detached) == 3
+
+    let single = grid.clone()
+    single.roads = [north_south.clone()]
+    assert generated_validate_roads(single) == 1
+
+    let narrow = grid.clone()
+    narrow.roads[1].halfWidth = 0.0
+    assert generated_validate_roads(narrow) == 2
+
+    let blocked_road = grid.clone()
+    blocked_road.blocked[3 * 10 + 2] = 1
+    assert generated_validate_roads(blocked_road) == 6
+
+    let open_north = grid.clone()
+    open_north.roads[0].points[0].y = 20.0
+    assert generated_validate_roads(open_north) == 4
+
+    let open_south = grid.clone()
+    open_south.roads[0].points[1].y = 220.0
+    assert generated_validate_roads(open_south) == 5
+}
+
+test "generated buildings keep their kind, size, health and footprint" {
+    let kinds = Vec.filled<u64>(192, 0)
+    let blocked = Vec.filled<u64>(192, 0)
+    for cell in [3u64 * 12 + 4, 3 * 12 + 5, 4 * 12 + 4, 4 * 12 + 5] {
+        kinds[cell] = 7
+        blocked[cell] = 1
+    }
+    let grid = Grid { cols: 12, rows: 16, cell: 24, kinds, blocked,
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 96.0, y: 72.0 }, cols: 2, rows: 2,
+            floors: 2, rooftopAccess: false, roofStyle: "pitched", health: 500.0, maxHealth: 500.0,
+            name: "Test House" }] }
+    assert generated_validate_buildings(grid) == 0
+
+    let wrong_kind = grid.clone()
+    wrong_kind.buildings[0].kind = "tower"
+    assert generated_validate_buildings(wrong_kind) == 2
+
+    let wrong_size = grid.clone()
+    wrong_size.buildings[0].cols = 3
+    assert generated_validate_buildings(wrong_size) == 3
+
+    let wrong_health = grid.clone()
+    wrong_health.buildings[0].health = 400.0
+    wrong_health.buildings[0].maxHealth = 400.0
+    assert generated_validate_buildings(wrong_health) == 4
+
+    let open_footprint = grid.clone()
+    open_footprint.blocked[3 * 12 + 4] = 0
+    assert generated_validate_buildings(open_footprint) == 8
+
+    let overlapping = grid.clone()
+    overlapping.buildings.push(overlapping.buildings[0].clone())
+    overlapping.buildings[1].id = 2
+    assert generated_validate_buildings(overlapping) == 9
+
+    let in_deployment = grid.clone()
+    in_deployment.buildings[0].pos = Point { x: 96.0, y: 216.0 }
+    for cell in [9u64 * 12 + 4, 9 * 12 + 5, 10 * 12 + 4, 10 * 12 + 5] {
+        in_deployment.kinds[cell] = 7
+        in_deployment.blocked[cell] = 1
+    }
+    assert generated_validate_buildings(in_deployment) == 7
+}
+
+test "generated spawns stay inside the deployment zone and reach the north exit" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    assert generated_validate_spawns(grid) == 0
+    assert generated_validate_reachability(grid) == 0
+
+    let walled = grid.clone()
+    for row in 23..28u64 {
+        for col in 11..16u64 {
+            walled.blocked[row * 40 + col] = 1
+        }
+    }
+    assert generated_validate_spawns(walled) == 2
+}
+
+test "collapsing a generated building reopens its sightline and route" {
+    let kinds = Vec.filled<u64>(121, 0)
+    let blocked = Vec.filled<u64>(121, 0)
+    for cell in [4u64 * 11 + 4, 4 * 11 + 5, 5 * 11 + 4, 5 * 11 + 5] {
+        kinds[cell] = 7
+        blocked[cell] = 1
+    }
+    let grid = Grid { cols: 11, rows: 11, cell: 24, kinds, blocked,
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 96.0, y: 96.0 }, cols: 2, rows: 2,
+            floors: 1, rooftopAccess: false, roofStyle: "pitched", health: 500.0, maxHealth: 500.0,
+            name: "Test House" }] }
+    let centre = Point { x: 108.0, y: 108.0 }
+    let corner = Point { x: 132.0, y: 132.0 }
+    assert route(grid, centre, corner).is_empty()
+    assert generated_validate_destruction(mut grid) == 0
+    assert grid.buildings[0].destroyed
+    assert grid.blocked[4 * 11 + 4] == 0 && grid.blocked[5 * 11 + 5] == 0
+    assert line_of_sight(grid, Point { x: 46.0, y: 120.0 }, Point { x: 194.0, y: 120.0 }, 12.0, 12.0)
+    assert !route(grid, centre, corner).is_empty()
+
+    let bare = Grid { cols: 11, rows: 11, cell: 24,
+        kinds: Vec.filled<u64>(121, 0), blocked: Vec.filled<u64>(121, 0) }
+    assert generated_validate_destruction(mut bare) == 1
+}

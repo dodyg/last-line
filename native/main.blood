@@ -1,0 +1,180 @@
+namespace lastline
+
+priv extern service Desktop {
+    fn sound_mix(tick: u64, seed: u32, wave: u64, active: bool, effects: f64, ambient: f64, music: f64, rain: f64, pressure: f64, blasts: u64, pan: f64) -> u64 = "ll_sound_mix"
+    fn sound_play(kind: i32, pan: f64) = "ll_sound_play"
+    fn radio(tick: u64, seed: u32, active: bool, integrity: u64, outcome: i32, selected: u64, pan: f64, support: bool, voice: f64, effects: f64) = "ll_radio"
+    fn campaign_seed() -> u32 = "ll_campaign_seed"
+    fn shade() = "ll_shade"
+    fn text(x: i32, y: i32, w: i32, size: i32, color: u32, label: [u8]) -> i32 = "ll_text"
+    fn hit(x: i32, y: i32, w: i32, h: i32, key: i32) = "ll_hit"
+    fn box_x() -> f64 = "ll_box_x"
+    fn box_y() -> f64 = "ll_box_y"
+    fn action() -> i32 = "ll_action"
+    fn shift() -> bool = "ll_shift"
+    fn x() -> f64 = "ll_x"
+    fn y() -> f64 = "ll_y"
+    fn peak_bytes() -> u64 = "ll_peak_bytes"
+    fn gpu_ready() -> bool = "ll_gpu_ready"
+    fn mesh(data: [f32]) -> bool = "ll_mesh"
+    fn scene(tilt: f32, parts: [f32], sky: [f32], opaque: u64) -> bool = "ll_scene"
+    fn view(x: f32, y: f32, zoom: f32) = "ll_view"
+    fn pan_x() -> f64 = "ll_pan_x"
+    fn pan_y() -> f64 = "ll_pan_y"
+    fn drag_x() -> f64 = "ll_drag_x"
+    fn drag_y() -> f64 = "ll_drag_y"
+    fn ms() -> f64 = "ll_ms"
+    fn rect(x: f32, y: f32, width: f32, height: f32, color: u32) = "ll_rect"
+    fn panel(x: i32, y: i32, w: i32, h: i32, color: u32) = "ll_panel"
+    fn label(x: i32, y: i32, w: i32, h: i32, key: i32, text: [u8]) = "ll_label"
+    fn focus(x: f32, y: f32, z: f32) = "ll_focus"
+    fn load_sector(number: i32, mut bytes: [u8]) -> u64 = "ll_load_sector"
+    fn commit_file(from: [u8], to: [u8]) -> i32 = "ll_commit_file"
+    fn remove_file(path: [u8]) -> i32 = "ll_remove_file"
+    fn open() -> i32 = "ll_open"
+    fn frame() -> i32 = "ll_frame"
+    fn face(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32, light: f32) = "ll_face"
+    fn capture_scene(index: i32) -> bool = "ll_capture_scene"
+    fn capture_named(path: [u8]) -> bool = "ll_capture_named"
+    fn present() = "ll_present"
+    fn close() = "ll_close"
+}
+
+// Isometric projection of a block. Draw visible faces from back to front.
+priv fn block(x: f32, y: f32, size: f32, height: f32) needs { Desktop } {
+    let half = size / 2.0
+    Desktop.face(x - size, y, size, half, 0.0, height, 0.75)
+    Desktop.face(x + size, y, -size, half, 0.0, height, 0.48)
+    Desktop.face(x, y - half, size, half, -size, half, 1.0)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Overflow } {
+    let smoking = false
+    provide { std.sys.Host } {
+        smoking = std.sys.Env.var("LASTLINE_SMOKE").is_some()
+        let args = std.os.args()
+        if args.len() == 2 && (args[0] == "--simulate" || args[0] == "--benchmark" || args[0] == "--simulate-two" || args[0] == "--simulate-three" || args[0] == "--simulate-four" || args[0] == "--simulate-five" || args[0] == "--simulate-six" || args[0] == "--simulate-seven" || args[0] == "--simulate-eight" || args[0] == "--simulate-nine" || args[0] == "--simulate-ten" || args[0] == "--simulate-eleven" || args[0] == "--simulate-twelve" || args[0] == "--simulate-thirteen" || args[0] == "--simulate-fourteen" || args[0] == "--simulate-fifteen") {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            let waves: u64 = if args[0] == "--simulate-two" { 2 } else if args[0] == "--simulate-three" { 3 } else if args[0] == "--simulate-four" { 4 } else if args[0] == "--simulate-five" { 5 } else if args[0] == "--simulate-six" { 6 } else if args[0] == "--simulate-seven" { 7 } else if args[0] == "--simulate-eight" { 8 } else if args[0] == "--simulate-nine" { 9 } else if args[0] == "--simulate-ten" { 10 } else if args[0] == "--simulate-eleven" { 11 } else if args[0] == "--simulate-twelve" { 12 } else if args[0] == "--simulate-thirteen" { 13 } else if args[0] == "--simulate-fourteen" { 14 } else if args[0] == "--simulate-fifteen" { 15 } else { 1 }
+            provide { Desktop } {
+                return simulate_first(mut sector, args[0] == "--benchmark", waves)?
+            }
+        }
+        if args.len() == 6 && args[0] == "--generate-grid" {
+            let generated_seed = std.num.parse_u64(args[1])?.to_u32()
+            let grid = generate_terrain_grid(generated_seed, true, args[3], args[2], args[4])
+            std.sys.write_text(args[5], std.json.encode(grid))?
+            return 0
+        }
+        if args.len() == 2 && args[0] == "--replay" { return replay(args[1])? }
+        if args.len() == 3 && args[0] == "--terrain-check" {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
+            return terrain_check(mut sector, next)?
+        }
+        if args.len() == 3 && args[0] == "--gate-check" {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
+            return gate_check(mut sector, next)?
+        }
+        if args.len() == 3 && args[0] == "--cross-check" {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            let next = std.json.decode<Battlefield>(std.sys.Fs.read_text(args[2])?)?
+            return crossing_check(mut sector, next)?
+        }
+        if args.len() == 3 && args[0] == "--save-check" {
+            let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            provide { Desktop } {
+                return save_self_check(args[2], mut sector)?
+            }
+        }
+        if args.len() == 2 && args[0] == "--profile-check" {
+            provide { Desktop } {
+                return profile_check(args[1])?
+            }
+        }
+        if args.len() == 3 && args[0] == "--import" {
+            provide { Desktop } {
+                return import_file(args[1], args[2])?
+            }
+        }
+        if args.len() == 3 && args[0] == "--campaign-check" {
+            let fixture = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+            provide { Desktop } {
+                return campaign_check(fixture, args[2])?
+            }
+        }
+        if args.len() == 3 && args[0] == "--import-check" {
+            provide { Desktop } {
+                return import_check(args[1], args[2])?
+            }
+        }
+        if std.sys.Env.var("LASTLINE_PROBE_FILE") is .Some(path) {
+            let record = "seed=2026"
+            std.sys.write_text(path, record)?
+            if std.sys.Fs.read_text(path)? != record { return 1 }
+        }
+        provide { Desktop } {
+            defer Desktop.close()
+            if Desktop.open() == 0 { return 1 }
+            if args.len() == 3 && args[0] == "--visual-matrix" {
+                let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+                return visual_matrix(sector, args[2])?
+            }
+            if args.len() == 2 && (args[0] == "--unit-preview" || args[0] == "--weather-preview" || args[0] == "--combat-preview" || args[0] == "--building-preview") {
+                let sector = std.json.decode<Sector>(std.sys.Fs.read_text(args[1])?)?
+                if args[0] == "--combat-preview" { return combat_preview(mut sector) }
+                if args[0] == "--weather-preview" { return weather_preview(mut sector) }
+                if args[0] == "--building-preview" { return building_preview(mut sector) }
+                return unit_preview(mut sector)
+            }
+            if !smoking {
+                if std.sys.Env.var("LASTLINE_GATE_TEST").is_some() { return play("", true)? }
+                let save_path = "lastline-save.json"
+                if std.sys.Env.var("LASTLINE_SAVE") is .Some(path) {
+                    save_path = path
+                } else if std.sys.Env.var("LOCALAPPDATA") is .Some(dir) {
+                    let folder = "$dir/LastLine"
+                    let ready = try {
+                        std.sys.Fs.make_dir_all(folder)?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false
+                    }
+                    if ready {
+                        save_path = "$folder/save.json"
+                    } else {
+                        save_path = "lastline-save.json"
+                    }
+                }
+                loop {
+                    let result = play(save_path, false)?
+                    if result != 2 { return result }
+                }
+            }
+            let terrain = derive_rng(2026, 42)
+            let height = random(mut terrain).to_f32() * 50.0 + 40.0
+            loop {
+                let status = Desktop.frame()
+                if status < 0 { return 1 }
+                if status == 0 { return 0 }
+                block(480.0, 380.0, 320.0, 32.0)
+                block(480.0, 300.0, 80.0, height)
+                Desktop.present()
+            }
+        }
+        0
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+

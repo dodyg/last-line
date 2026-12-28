@@ -16,6 +16,7 @@ import { getContent } from '../src/content/validate';
 import { seasonGroundColor, seasonPalette } from '../src/render/app/season-palette';
 import { DETAILED_IMPACTS } from '../src/render/app/battle-wear';
 import { DEFAULT_PREFS } from '../src/persistence';
+import { CAMPAIGN_COUNTRIES } from '../src/content/campaigns';
 
 // Keep the real scene, models, transforms, and frame animation. Only the GPU
 // boundary is replaced so endpoint regressions can run without a WebGL context.
@@ -137,6 +138,64 @@ describe('battlefield detail', () => {
     } finally { renderer.destroy(); }
   });
 
+  it('shares the uniform atlas and switches detail without rebuilding soldiers', () => {
+    const sim = new Simulation(99);
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      const frame = () => renderer.frame(sim.state, 1, null, [], 0);
+      frame();
+      const helmet = renderer.scene.getObjectByName('helmet') as THREE.Mesh;
+      const joint = (id: string) => helmet.parent!.children.find(node => node.userData.joint === id) as THREE.Mesh;
+      const atlas = (mesh: THREE.Mesh) => (mesh.material as THREE.MeshStandardMaterial).map;
+      expect(atlas(helmet)).toBeInstanceOf(THREE.DataTexture);
+      expect(atlas(joint('head'))).toBe(atlas(helmet));
+      expect(atlas(joint('leg:1'))).toBe(atlas(helmet));
+      expect(joint('arm:1').geometry).toBe(joint('arm:-1').geometry);
+      const triangles = () => helmet.parent!.children.reduce((sum, child) =>
+        sum + (child.userData.joint ? (child as THREE.Mesh).geometry.drawRange.count / 3 : 0), 0);
+      const far = triangles();
+      expect(far).toBeLessThanOrEqual(366); // Original capsules, sphere and helmet.
+      renderer.setZoom(3);
+      frame();
+      expect(renderer.scene.getObjectByName('helmet')).toBe(helmet);
+      expect(triangles()).toBeGreaterThan(far);
+      expect(triangles()).toBeLessThanOrEqual(366);
+      renderer.setZoom(1);
+      frame();
+      expect(triangles()).toBe(far);
+    } finally { renderer.destroy(); }
+  });
+
+  it('updates pinned and headlight state without rebuilding the unit model', () => {
+    const sim = new Simulation(99);
+    const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+    try {
+      const frame = () => renderer.frame(sim.state, 1, null, [], 0);
+      const rifleman = sim.state.units.find((unit) => unit.role === 'rifleman')!;
+      frame();
+      const views = (renderer as unknown as { unitViews: Map<number, THREE.Group> }).unitViews;
+      const root = views.get(rifleman.id)!;
+      const marker = root.children.find((child) => child.userData.pinnedMarker)!;
+      expect(marker.visible).toBe(false);
+      rifleman.pinned = true;
+      frame();
+      expect(views.get(rifleman.id)).toBe(root);
+      expect(marker.visible).toBe(true);
+
+      const jeep = sim.spawnFriendly('jeep_transport', { x: 480, y: 600 });
+      jeep.headlightsOn = true;
+      frame();
+      const jeepRoot = views.get(jeep.id)!;
+      const lamps = jeepRoot.userData.headlightLamps as THREE.Mesh[];
+      const litMaterial = lamps[0]!.material;
+      jeep.headlightsOn = false;
+      frame();
+      expect(views.get(jeep.id)).toBe(jeepRoot);
+      expect(lamps[0]!.material).not.toBe(litMaterial);
+      expect((lamps[0]!.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(0);
+    } finally { renderer.destroy(); }
+  });
+
   it('keeps the helmet over the prone head and clears the model when zooming', () => {
     const canvas = document.createElement('canvas'), host = document.createElement('div');
     host.append(canvas);
@@ -250,7 +309,7 @@ describe('tracer frame animation', () => {
     };
     try {
       renderer.rebuildStatic(sim.state, sim.terrainData());
-      for (const kind of ['recruit', 'barbedWire', 'sandbag', 'trench', 'bunker', 'mortarPit', 'bridge'] as const) {
+      for (const kind of ['recruit', 'barbedWire', 'sandbag', 'shelter', 'trench', 'bunker', 'mortarPit', 'bridge'] as const) {
         renderer.frame(sim.state, 1, { kind, pos, valid: true }, [unit.id], 0);
         const name = kind === 'recruit' ? 'placement-preview' : `${kind === 'barbedWire' ? 'wire' : kind}-placement-preview`;
         check(renderer.scene.getObjectByName(name) as THREE.Mesh, .08);
@@ -467,16 +526,51 @@ describe('tracer frame animation', () => {
     } finally { renderer.destroy(); }
   });
 
+  it('rebuilds every country’s regional buildings and scenery without errors', () => {
+    for (const country of CAMPAIGN_COUNTRIES) {
+      const data = generateTerrain(2026, true, 4, country);
+      const sim = new Simulation(2026, undefined, data);
+      const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+      try {
+        renderer.rebuildStatic(sim.state, sim.terrainData());
+        renderer.frame(sim.state, 1, null, [], 0);
+        const shells = renderer.scene.getObjectsByProperty('name', 'building-shell');
+        expect(shells.length, country).toBeGreaterThan(0);
+        expect(renderer.scene.getObjectByName('village-details'), country).toBeDefined();
+      } finally { renderer.destroy(); }
+    }
+  });
+
+  it('renders windmills, caravanserais, and pigeon towers without errors', () => {
+    for (const [country, kind] of [['netherlands', 'windmill'], ['egypt', 'caravanserai'], ['morocco', 'pigeonTower']] as const) {
+      let rendered = false;
+      for (let seed = 1; seed <= 30 && !rendered; seed++) {
+        const data = generateTerrain(seed, true, 4, country);
+        if (!data.buildings.some((building) => building.kind === kind)) continue;
+        const sim = new Simulation(seed, undefined, data);
+        const renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
+        try {
+          renderer.rebuildStatic(sim.state, sim.terrainData());
+          renderer.frame(sim.state, 1, null, [], 0);
+          expect(renderer.scene.getObjectsByProperty('name', 'building-shell').length, country).toBeGreaterThan(0);
+        } finally { renderer.destroy(); }
+        rendered = true;
+      }
+      expect(rendered, `${country} ${kind}`).toBe(true);
+    }
+  });
+
   it('rebuilds rough field fortifications without consuming gameplay RNG or retaining old meshes', () => {
     const sim = new Simulation(2026);
     sim.state.sandbags = [{ id: sim.state.nextEntityId++, pos: { x: 380, y: 440 } }];
+    sim.state.shelters = [{ id: sim.state.nextEntityId++, pos: { x: 480, y: 440 } }];
     sim.state.trenches = [{ id: sim.state.nextEntityId++, pos: { x: 560, y: 440 } }];
     sim.state.bunkers = [{ id: sim.state.nextEntityId++, pos: { x: 400, y: 550 } }];
     sim.state.mortarPits = [{ id: sim.state.nextEntityId++, pos: { x: 565, y: 550 } }];
     const before = sim.snapshot(), renderer = new BattleRenderer3D(document.createElement('canvas'), 960, 720);
     try {
       renderer.rebuildStatic(sim.state, sim.terrainData());
-      const meshes = ['sandbag', 'trench', 'bunker', 'mortarPit'].map((kind) => renderer.scene.getObjectByName(`field-${kind}`) as THREE.Mesh);
+      const meshes = ['sandbag', 'shelter', 'trench', 'bunker', 'mortarPit'].map((kind) => renderer.scene.getObjectByName(`field-${kind}`) as THREE.Mesh);
       const positions = meshes.map((mesh) => Array.from(mesh.geometry.getAttribute('position').array));
       const disposed = meshes.map((mesh) => vi.spyOn(mesh.geometry, 'dispose'));
       for (const mesh of meshes) {
@@ -575,7 +669,7 @@ describe('tracer frame animation', () => {
       const torso = root.children.find((child) => child.userData.aimTarget) as THREE.Mesh;
       expect((torso.material as THREE.MeshStandardMaterial).color.getHex()).toBe(0x66655a);
       expect(root.children.find((child) => child.userData.healthIndicator)!.visible).toBe(false);
-      const head = root.children.find((child) => child instanceof THREE.Mesh && child.geometry instanceof THREE.SphereGeometry && !child.userData.unitId) as THREE.Mesh;
+      const head = root.children.find((child) => child.userData.joint === 'head') as THREE.Mesh;
       expect(Math.abs(cap.position.y - head.position.y)).toBeLessThan(.12);
     } finally { renderer.destroy(); }
   });

@@ -80,6 +80,32 @@ describe('bounded environment rendering', () => {
     for (const mesh of [weather.rain, weather.snow]) { mesh.geometry.dispose(); mesh.material.dispose(); }
   });
 
+
+  it('spreads rain and snow across the full extent of larger battlefields', () => {
+    const width = 1920 / 24, depth = 1440 / 24;
+    const weather = new Precipitation(99, width, depth);
+    weather.update(3600, 0, 1, 1);
+    const flakes = weather.snow.geometry.getAttribute('position');
+    const snowX = Array.from({ length: flakes.count }, (_, i) => flakes.getX(i));
+    const snowZ = Array.from({ length: flakes.count }, (_, i) => flakes.getZ(i));
+    expect(Math.max(...snowX) - Math.min(...snowX)).toBeGreaterThan(width * 0.7);
+    expect(Math.max(...snowZ) - Math.min(...snowZ)).toBeGreaterThan(depth * 0.7);
+    expect(snowX.every((x) => Math.abs(x) <= width / 2 + 0.5)).toBe(true);
+    expect(snowZ.every((z) => Math.abs(z) <= depth / 2 + 0.5)).toBe(true);
+
+    weather.update(7200, 1, 0, 1);
+    const rain = weather.rain.geometry.getAttribute('position');
+    const rainX: number[] = [], rainZ: number[] = [];
+    for (let i = 0; i < weather.rain.geometry.drawRange.count; i++) {
+      rainX.push(rain.getX(i)); rainZ.push(rain.getZ(i));
+    }
+    expect(Math.max(...rainX) - Math.min(...rainX)).toBeGreaterThan(width * 0.7);
+    expect(Math.max(...rainZ) - Math.min(...rainZ)).toBeGreaterThan(depth * 0.7);
+    expect(rainX.every((x) => Math.abs(x) <= width / 2 + 1)).toBe(true);
+    expect(rainZ.every((z) => Math.abs(z) <= depth / 2 + 0.5)).toBe(true);
+    for (const mesh of [weather.rain, weather.snow]) { mesh.geometry.dispose(); mesh.material.dispose(); }
+  });
+
   it('bounds overlapping blast plumes and clears them on expiry or disabled particles', () => {
     const clouds = new BlastClouds(puffGeometry());
     const buffer = clouds.mesh.instanceMatrix;

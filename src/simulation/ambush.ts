@@ -3,8 +3,8 @@ import type { AmbushOrder, Unit, Vec2 } from './types';
 
 export const AMBUSH_ARCS = [45, 90, 120] as const;
 
-export function supportsAmbush(unit: Pick<Unit, 'team' | 'role'>): boolean {
-  return unit.team === 'friendly' && !['medic', 'mortarman', 'gun_truck', 'vehicle', 'troop_transport'].includes(unit.role);
+export function supportsAmbush(unit: Pick<Unit, 'team' | 'role' | 'aboardJeepId'>): boolean {
+  return unit.team === 'friendly' && unit.aboardJeepId === undefined && !['medic', 'mortarman', 'gun_truck', 'jeep_transport', 'vehicle', 'troop_transport'].includes(unit.role);
 }
 
 /** The clicked point determines facing and range independently for each soldier. */

@@ -1,0 +1,50 @@
+namespace lastline
+
+test "tree damage changes the canopy, leaves timber and clears it on another blast" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [11], blocked: [0] }
+    init_trees(mut grid)
+    let at = center(0, grid)
+    damage_tree(mut grid, 0, 49.0)
+    assert grid.damage_revision == 0
+    damage_tree(mut grid, 0, 1.0)
+    assert grid.damage_revision == 1 && !fallen_tree(grid, 0)
+    blast_trees(mut grid, at, 68.0, 62.0)
+    assert grid.damage_revision == 2 && fallen_tree(grid, 0)
+    blast_trees(mut grid, at, 68.0, 62.0)
+    assert grid.damage_revision == 3 && !fallen_tree(grid, 0)
+}
+
+test "tracks join by vehicle and stop when either tread touches water or a bridge" {
+    let grid = Grid { cols: 3, rows: 1, cell: 24, kinds: [0, 5, 10], blocked: [0, 0, 0] }
+    let a = Point { x: 12.0, y: 2.0 }
+    let b = Point { x: 12.0, y: 8.0 }
+    let c = Point { x: 12.0, y: 14.0 }
+    record_track(mut grid, 1, a, b)
+    record_track(mut grid, 2, a, b)
+    record_track(mut grid, 1, b, c)
+    record_track(mut grid, 3, Point { x: 18.0, y: 2.0 }, Point { x: 18.0, y: 8.0 })
+    record_track(mut grid, 4, Point { x: 60.0, y: 2.0 }, Point { x: 60.0, y: 8.0 })
+    scorch(mut grid, center(1, grid))
+    scorch(mut grid, center(2, grid))
+    assert grid.tracks.len() == 2 && grid.tracks[0].end.y == 14.0
+    assert grid.scars.is_empty()
+}
+
+test "only a fresh vehicle kill leaves a wreck and histories evict oldest first" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24, kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let pos = Point { x: 120.0, y: 120.0 }
+    let team: Vec<Soldier> = [Soldier { id: 1, role: 8, pos, health: 68.0 },
+        Soldier { id: 2, role: 5, pos, health: 0.0 }, Soldier { id: 3, pos, health: 50.0 }]
+    assert blast(mut team, pos, mut grid, 1) == 2
+    assert blast(mut team, pos, mut grid, 2) == 0
+    assert grid.wrecks.len() == 1 && grid.wrecks[0].role == 8
+    for i in 1..=257 {
+        let at = Point { x: i.to_f64(), y: 12.0 }
+        record_track(mut grid, i, at, Point { x: at.x + 2.0, y: at.y })
+        if i <= 24 { record_wreck(mut grid, Soldier { id: i, role: 5, pos: at, health: 0.0 }, i + 1) }
+        else { scorch(mut grid, at) }
+    }
+    assert grid.tracks.len() == 256 && grid.tracks[0].id == 2
+    assert grid.scars.len() == 256 && grid.scars[0].x == 2.0
+    assert grid.wrecks.len() == 24 && grid.wrecks[0].tick == 2
+}

@@ -13,6 +13,14 @@ export interface DemolitionSite {
 export function demolitionSites(state: SimState): DemolitionSite[] {
   const sites: DemolitionSite[] = [];
   const cell = state.terrain.cell;
+  for (const sandbag of state.sandbags) sites.push({ target: { kind: 'sandbag', id: sandbag.id },
+    label: 'sandbag', pos: { ...sandbag.pos }, priority: 1,
+    approaches: [{ x: sandbag.pos.x, y: sandbag.pos.y - 24 }, { x: sandbag.pos.x - 24, y: sandbag.pos.y },
+      { x: sandbag.pos.x + 24, y: sandbag.pos.y }, { x: sandbag.pos.x, y: sandbag.pos.y + 24 }] });
+  for (const trench of state.trenches) sites.push({ target: { kind: 'trench', id: trench.id },
+    label: 'trench', pos: { ...trench.pos }, priority: 2,
+    approaches: [{ x: trench.pos.x, y: trench.pos.y - 28 }, { x: trench.pos.x, y: trench.pos.y + 28 },
+      { x: trench.pos.x - 48, y: trench.pos.y }, { x: trench.pos.x + 48, y: trench.pos.y }] });
   for (const bunker of state.bunkers) sites.push({ target: { kind: 'bunker', id: bunker.id },
     label: 'bunker', pos: { ...bunker.pos }, priority: 2,
     approaches: [{ x: bunker.pos.x, y: bunker.pos.y - 36 }, { x: bunker.pos.x - 36, y: bunker.pos.y },
@@ -52,5 +60,7 @@ export function sameDemolitionTarget(a: DemolitionTarget, b: DemolitionTarget): 
 export function demolitionTargetExists(state: SimState, target: DemolitionTarget): boolean {
   if (target.kind === 'building') return state.buildings.some((building) => building.id === target.id && !building.destroyed);
   if (target.kind === 'bunker') return state.bunkers.some((bunker) => bunker.id === target.id);
+  if (target.kind === 'sandbag') return state.sandbags.some((sandbag) => sandbag.id === target.id);
+  if (target.kind === 'trench') return state.trenches.some((trench) => trench.id === target.id);
   return (state.terrain.bridges ?? []).some((bridge) => bridgeKey(bridge) === target.key);
 }

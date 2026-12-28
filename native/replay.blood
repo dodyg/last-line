@@ -1,0 +1,126 @@
+namespace lastline
+
+// Check the economy against recorded combat outcomes until the full tick loop
+// can generate its own events. A missing or reordered tick must never pass.
+@derive(std.Json)
+priv struct TraceEvent {
+    type: str
+    team: str = ""
+    role: str = ""
+    reward: u64 = 0
+    phase: str = ""
+    prepTicksLeft: u64 = 0
+    killerId: Option<u64> = .None
+    value: u64 = 0
+}
+
+@derive(std.Json)
+priv struct TraceTick {
+    tick: u64
+    events: Vec<TraceEvent>
+    points: u64
+    integrity: u64
+    score: u64
+    phase: str
+    wave: u64
+}
+
+@derive(Copy, std.Json)
+priv struct Schedule {
+    prepTicksLeft: u64
+}
+
+@derive(Copy, std.Json)
+priv struct StartState {
+    points: u64
+    integrity: u64
+    scheduler: Schedule
+}
+
+@derive(std.Json)
+priv struct Scenario {
+    id: str
+    ticks: u64
+}
+
+@derive(std.Json)
+priv struct Corpus {
+    cases: Vec<Scenario>
+}
+
+priv fn check_trace(initial: StartState, trace: str, count: u64) -> str fails { std.json.Bad } {
+    let d = Defense { points: initial.points, integrity: initial.integrity, prep_ticks: initial.scheduler.prepTicksLeft }
+    let tick: u64 = 0
+    let rifles: u64 = 0
+    let losses: u64 = 0
+    for line in trace.lines() {
+        if line.is_empty() { continue }
+        let row = std.json.decode<TraceTick>(line)?
+        tick += 1
+        if row.tick != tick { return "tick $tick missing" }
+        for event in row.events {
+            if event.type == "unitSpawned" && event.team == "friendly" && event.role == "rifleman" {
+                if rifles >= 4 { d.points -= recruit_cost(4, rifles) }
+                rifles += 1
+            }
+            if event.type == "waveCalledEarly" {
+                if call_early(mut d) != event.reward { return "tick $tick early reward" }
+            }
+            if event.type == "fixtureIntegrity" { d.integrity = event.value }
+            if event.type == "breakthrough" {
+                let damage: u64 = if event.role == "vehicle" { 3 } else if event.role == "gun_truck" { 2 } else { 1 }
+                breakthrough(mut d, damage)
+            }
+            if event.type == "unitDied" && event.team == "friendly" { losses += 1 }
+            if event.type == "unitDied" && event.team == "enemy" && event.killerId.is_some() {
+                if event.role == "rifle" { d.score += 10 }
+                else if event.role == "mg_team" { d.score += 22 }
+                else { return "tick $tick unsupported enemy" }
+            }
+            if event.type == "waveCleared" {
+                let final_wave = d.cleared + 1 == 15
+                if clear_wave(mut d, losses, d.cleared + 2 == 15) != event.reward { return "tick $tick wave reward" }
+                if final_wave { d.score += d.integrity * 20 }
+                losses = 0
+            }
+            if event.type == "wavePhase" && event.phase == "prep" && event.prepTicksLeft != d.prep_ticks {
+                return "tick $tick preparation"
+            }
+        }
+        if row.points != d.points { return "tick $tick points expected ${row.points} got ${d.points}" }
+        if row.integrity != d.integrity { return "tick $tick integrity" }
+        if row.score != d.score { return "tick $tick score expected ${row.score} got ${d.score}" }
+        if row.wave != d.cleared && !(row.phase.ends_with("/advance") && row.wave + 1 == d.cleared) { return "tick $tick wave" }
+        if row.phase.starts_with("defeat/") != (d.integrity == 0) { return "tick $tick defeat" }
+    }
+    if tick != count { return "expected $count ticks, got $tick" }
+    ""
+}
+
+priv fn replay(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let corpus = std.json.decode<Corpus>(std.sys.Fs.read_text("$root/manifest.json")?)?
+    let total: u64 = 0
+    for scenario in corpus.cases {
+        let path = "$root/${scenario.id}"
+        let saves = std.json.decode<Vec<StartState>>(std.sys.Fs.read_text("$path.saves.json")?)?
+        if saves.is_empty() { return 1 }
+        let mismatch = check_trace(saves[0], std.sys.Fs.read_text("$path.jsonl")?, scenario.ticks)?
+        if !mismatch.is_empty() {
+            std.sys.Stdio.write_out("${scenario.id} $mismatch\n")?
+            return 1
+        }
+        total += scenario.ticks
+    }
+    std.sys.Stdio.write_out("Verified economy across ${corpus.cases.len()} cases and $total ticks\n")?
+    if total == 0 { 1 } else { 0 }
+}
+
+
+
+priv fn checkpoint(tick: u64, unit: Soldier) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let lane = if unit.route.is_empty() { unit.pos.x } else { unit.route[0].x }
+    std.sys.Stdio.write_out("checkpoint $tick ${unit.id} ${unit.pos.x} ${unit.pos.y} ${unit.morale} $lane\n")?
+}
+
+
+

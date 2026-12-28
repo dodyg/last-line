@@ -71,21 +71,29 @@ export class BattleLighting {
   constructor(private readonly scene: THREE.Scene) {
     this.sun.name = 'Sun'; this.moon.name = 'Moon'; this.ambient.name = 'Sky fill';
     // Every possible ground point and tall prop fits for any light direction.
-    const radius = Math.hypot(CONFIG.field.width, CONFIG.field.height) * WORLD_UNITS_PER_PIXEL / 2 + 6;
     for (const [light, size] of [[this.sun, 2048], [this.moon, 1024]] as const) {
       light.castShadow = true;
       light.shadow.mapSize.set(size, size);
-      light.shadow.camera.left = -radius; light.shadow.camera.right = radius;
-      light.shadow.camera.top = radius; light.shadow.camera.bottom = -radius;
       light.shadow.camera.near = 1; light.shadow.camera.far = 140;
-      light.shadow.camera.updateProjectionMatrix();
       light.shadow.bias = -.0002;
       light.shadow.normalBias = .025;
       light.shadow.radius = 2;
       light.target.position.set(0, 0, 0);
     }
+    this.setFieldExtent(CONFIG.field.width, CONFIG.field.height);
     scene.add(this.sun, this.sun.target, this.moon, this.moon.target, this.ambient);
     this.update(celestialAtTick(0, null), 'clear');
+  }
+
+  /** Grow the orthographic shadow volume with the current battlefield. */
+  setFieldExtent(width: number, height: number): void {
+    const radius = Math.hypot(width, height) * WORLD_UNITS_PER_PIXEL / 2 + 6;
+    for (const light of [this.sun, this.moon]) {
+      light.shadow.camera.left = -radius; light.shadow.camera.right = radius;
+      light.shadow.camera.top = radius; light.shadow.camera.bottom = -radius;
+      light.shadow.camera.updateProjectionMatrix();
+      light.shadow.needsUpdate = true;
+    }
   }
 
   update(sky: CelestialState, weather: WeatherKind, flash = 0,

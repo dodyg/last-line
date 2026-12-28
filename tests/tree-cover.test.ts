@@ -4,7 +4,7 @@ import { generateTerrain, hasLineOfSight, TERRAIN_KIND } from '../src/simulation
 import { findPath } from '../src/simulation/navigation';
 import type { Team } from '../src/simulation/types';
 
-const species = ['oak', 'beech', 'birch', 'pine', 'fruitTree', 'trees'] as const;
+const species = ['oak', 'beech', 'birch', 'pine', 'fruitTree', 'palm', 'cypress', 'olive', 'acacia', 'trees'] as const;
 
 function fixture(team: Team = 'friendly', distance = 252) {
   const data = generateTerrain(2026, false, 2);

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { SimSnapshot } from '../src/simulation/types';
 import { soldierName } from '../src/simulation/soldiers';
 import { CONFIG } from '../src/content/config';
+import { recruitRoleCost } from '../src/simulation/recruit-build';
 import { CAMPAIGN_COUNTRIES, CAMPAIGNS } from '../src/content/campaigns';
 import { buildingArchitecture, buildingSlot } from '../src/simulation/buildings';
 import { generateTerrain, isBridgeAt, riverPathPoints, TERRAIN_KIND } from '../src/simulation/terrain';
@@ -65,7 +66,7 @@ interface TestApi {
   /** Order a mine laid, without going through a HUD placement mode. */
   orderMine(kind: 'ap' | 'at', x: number, y: number): boolean;
   /** Why a placement would be refused: empty string when it is allowed. */
-  placementError(kind: 'recruit' | 'sandbag' | 'trench' | 'mine' | 'artillery', x: number, y: number, mineKind?: 'ap' | 'at'): string;
+  placementError(kind: 'recruit' | 'sandbag' | 'shelter' | 'trench' | 'mine' | 'artillery', x: number, y: number, mineKind?: 'ap' | 'at'): string;
   /** Teleport the living squad onto the northern exit band, ready to cross. */
   rallyAtNorthEdge(): void;
   /** What the ground under a soldier costs it, or null when there is no such unit. */
@@ -172,8 +173,12 @@ test.describe('Last Line smoke', () => {
     page.on('pageerror', (error) => errors.push(error.message));
     await page.addInitScript(() => localStorage.setItem('lastline/prefs/v1', JSON.stringify({ graphics: 'low', shadows: false, particles: false, muted: true, renderScale: .6 })));
     await startRun(page, 7); await call<void>(page, 'givePoints', 100);
+    const startingRiflemen = CONFIG.start.squad.filter((member) => member.role === 'rifleman').length;
+    const riflemanCost = recruitRoleCost('rifleman', startingRiflemen);
     await page.locator('#tab-army').click();
     const recruit = page.locator('.recruit-button[data-role="rifleman"]');
+    await expect(recruit.locator('.role-cost')).toHaveText(`${riflemanCost} pts`);
+    await expect(recruit).toHaveAttribute('title', /duplicate-role surcharge/);
     await recruit.click();
     const dialog = page.getByRole('dialog', { name: 'Prepare Rifleman' });
     await expect(dialog).toBeVisible(); expect(await call<boolean>(page, 'paused')).toBe(true);
@@ -182,7 +187,7 @@ test.describe('Last Line smoke', () => {
     await expect(dialog.getByText('Starting upgrades', { exact: true })).toHaveCount(0);
     await page.locator('#recruit-stance').selectOption('crouching');
     await page.locator('#recruit-fire-order').selectOption('holdGrenades');
-    await expect(page.locator('#recruit-cost-breakdown')).toContainText('6 / 100 pt');
+    await expect(page.locator('#recruit-cost-breakdown')).toContainText(`${riflemanCost + 2} / 100 pt`);
     expect((await getState(page))!.ticks).toBe(ticks);
     await page.screenshot({ path: testInfo.outputPath('recruit-build-desktop.png') });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -200,7 +205,7 @@ test.describe('Last Line smoke', () => {
     expect(await call<string>(page, 'mode')).toBe('recruit'); expect((await getState(page))!.points).toBe(100);
     const spot = await gamePoint(page, 520, 680); await page.mouse.click(spot.x, spot.y);
     const state = (await getState(page))!;
-    expect(state.points).toBe(94);
+    expect(state.points).toBe(100 - riflemanCost - 2);
     expect(state.units.filter((unit) => unit.team === 'friendly')).toHaveLength(5);
     expect(state.units.at(-1)).toMatchObject({ assignedWeaponId: 'm3', weaponUpgrades: { accuracy: 0, reload: 0, damage: 0 }, stance: 'crouching', fireOrder: 'holdGrenades' });
     expect(await call<string>(page, 'mode')).toBe('none');
@@ -218,6 +223,7 @@ test.describe('Last Line smoke', () => {
     await call<void>(page, 'givePoints', 106);
     expect(await call<boolean>(page, 'recruit', 'supply_officer', 250, 680)).toBe(true);
     await page.locator('#squad-roster button').first().click();
+    await page.locator('#weapon-issue > summary').click();
     const choice = page.locator('#weapon-choice');
     await expect(choice).toBeVisible();
     await choice.selectOption('m3');
@@ -249,6 +255,7 @@ test.describe('Last Line smoke', () => {
     await page.locator('#squad-roster button').nth(0).click();
     const panel = page.locator('#sel-attributes');
     await expect(panel).toBeVisible();
+    await panel.locator('summary').click();
     await expect(panel.locator('meter')).toHaveCount(7);
     for (const index of [0, 1]) {
       if (index > 0) await page.locator('#squad-roster button').nth(index).click();
@@ -578,6 +585,51 @@ test.describe('Last Line smoke', () => {
     await call<void>(page, 'step', 1); expect((await getState(page))!.barbedWire).toHaveLength(1);
     await expect(page.locator('#notices')).toContainText('Barbed wire breached');
     await page.screenshot({ path: testInfo.outputPath('wire-breached.png') });
+    expect(errors).toEqual([]);
+  });
+
+  test('engineer builds a shelter over sandbags and combines weather protection with cover', async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message));
+    await startRun(page, 2026); await call<void>(page, 'pause');
+    const staged = (await getState(page))!, engineer = staged.units[0]!;
+    staged.units = [engineer]; engineer.role = 'engineer'; engineer.pos = { x: 492, y: 612 };
+    engineer.prevPos = { ...engineer.pos }; engineer.path = []; engineer.moveGoal = null;
+    engineer.pinned = false; engineer.suppression = 0; engineer.reloadTimer = 100_000;
+    staged.points = 100; staged.terrainLayoutVersion = 2; staged.terrainHasBuildings = false; staged.buildings = [];
+    staged.weather = 'clear'; staged.weatherChangeTick = 100_000; staged.scheduler.prepTicksLeft = 100_000;
+    await page.evaluate((snapshot) => localStorage.setItem('lastline/save/v1', JSON.stringify(snapshot)), staged);
+    await page.reload(); await page.locator('#btn-continue').click(); await page.locator('#btn-resume').click();
+    await call<void>(page, 'step', 0); await page.locator('#tab-support').click();
+    const pos = { x: 492, y: 564 };
+    expect(await call<string>(page, 'placementError', 'sandbag', pos.x, pos.y)).toBe('');
+    await page.locator('#btn-sandbag').click();
+    const target = await gamePoint(page, pos.x, pos.y);
+    await page.mouse.move(target.x, target.y); await call<void>(page, 'step', 0);
+    await page.mouse.click(target.x, target.y);
+    await call<void>(page, 'step', Math.ceil((CONFIG.construction.sandbagSeconds + 1) * CONFIG.tickRate));
+    let state = (await getState(page))!;
+    expect(state.sandbags).toHaveLength(1);
+
+    await page.locator('#tab-support').click();
+    const button = page.locator('#btn-shelter');
+    await expect(button).toBeEnabled(); await expect(button).toContainText('4');
+    expect(await call<string>(page, 'placementError', 'shelter', pos.x, pos.y)).toBe('');
+    await button.click(); expect(await call<string>(page, 'mode')).toBe('shelter');
+    await page.mouse.move(target.x, target.y); await call<void>(page, 'step', 0);
+    await page.screenshot({ path: testInfo.outputPath('shelter-placement-preview.png') });
+    await page.mouse.click(target.x, target.y);
+    await call<void>(page, 'step', Math.ceil((CONFIG.construction.shelterSeconds + 1) * CONFIG.tickRate));
+    state = (await getState(page))!;
+    expect(state.shelters).toHaveLength(1);
+    expect(state.shelters![0]!.pos.x).toBeCloseTo(pos.x, 2);
+    expect(state.shelters![0]!.pos.y).toBeCloseTo(pos.y, 2);
+    expect(state.sandbags).toHaveLength(1);
+    expect(state.points).toBe(100 - CONFIG.costs.sandbag - CONFIG.costs.shelter);
+    await page.screenshot({ path: testInfo.outputPath('shelter-sandbag.png') });
+    await call<void>(page, 'save'); await page.reload();
+    await page.locator('#btn-continue').click(); await page.locator('#btn-resume').click();
+    expect((await getState(page))!.shelters).toHaveLength(1);
     expect(errors).toEqual([]);
   });
 
@@ -1132,7 +1184,7 @@ test.describe('Last Line smoke', () => {
       const tracked = window as unknown as { __grenadeCalls: number }; tracked.__grenadeCalls = 0;
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
-        if (this.buffer && Math.abs(this.buffer.duration - 1.605125) < 0.005) tracked.__grenadeCalls++;
+        if (this.buffer && Math.abs(this.buffer.duration - 1.975) < 0.005) tracked.__grenadeCalls++;
         return start.apply(this, args);
       };
     });
@@ -1202,7 +1254,7 @@ test.describe('Last Line smoke', () => {
       const tracked = window as unknown as { __medicCallsStarted: number[] }; tracked.__medicCallsStarted = [];
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
-        if (this.buffer && Math.abs(this.buffer.duration - 0.688345) < 0.005) tracked.__medicCallsStarted.push(this.buffer.duration);
+        if (this.buffer && Math.abs(this.buffer.duration - 1.275) < 0.005) tracked.__medicCallsStarted.push(this.buffer.duration);
         return start.apply(this, args);
       };
     });
@@ -1737,6 +1789,7 @@ test.describe('Last Line smoke', () => {
     soldier.pos = { x: 360, y: 600 }; soldier.prevPos = { ...soldier.pos };
     soldier.stance = 'standing'; soldier.crawling = false; soldier.terrainCrawling = false;
     soldier.movementPace = 'walk'; soldier.running = false; soldier.stamina = 1;
+    soldier.attributes!.endurance = 75; // 8.8 seconds at full stamina.
     soldier.path = []; soldier.moveGoal = null; soldier.reloadTimer = 100_000; soldier.grenades = 0;
     staged.scheduler.prepTicksLeft = 100_000; staged.weather = 'clear'; staged.weatherChangeTick = 100_000;
     await call<void>(page, 'pause');
@@ -1757,7 +1810,7 @@ test.describe('Last Line smoke', () => {
       .toBeGreaterThan(Math.hypot(walking.pos.x - soldier.pos.x, walking.pos.y - soldier.pos.y) / 10 * 1.5);
     await expect(page.locator('#sel-action')).toContainText('Running');
     await expect(page.locator('.roster-soldier').first()).toContainText('Running');
-    await expect(page.locator('#sel-action')).toContainText('7s stamina');
+    await expect(page.locator('#sel-action')).toContainText('8s stamina');
     await expect(page.locator('#btn-run')).toHaveAccessibleName('Switch to walking');
     await page.screenshot({ path: testInfo.outputPath('running-stamina.png') });
     await call<void>(page, 'save'); await page.reload();
@@ -1765,7 +1818,7 @@ test.describe('Last Line smoke', () => {
     await call<void>(page, 'step', 0);
     await page.locator('.roster-soldier').first().click(); await call<void>(page, 'step', 0);
     expect((await getState(page))!.units[0]!.stamina).toBe(running.stamina);
-    const remaining = Math.round(running.stamina! * CONFIG.infantryMovement.runSeconds * CONFIG.tickRate);
+    const remaining = Math.round(8.8 * CONFIG.tickRate) - 30;
     await call<void>(page, 'step', remaining);
     const exhausted = (await getState(page))!.units[0]!;
     expect(exhausted.stamina).toBe(0); expect(exhausted.running).toBe(false);
@@ -2197,11 +2250,12 @@ test.describe('Last Line smoke', () => {
     await startRun(page, 271828);
     const before = (await getState(page))!;
     await page.locator('#btn-settings').click();
+    await page.getByRole('tab', { name: 'Tools' }).click();
     await page.locator('#btn-map-review').click();
     await expect(page.locator('#overlay-map-review')).toBeVisible();
     await expect(page.locator('#overlay-title')).toBeHidden();
     await expect(page.locator('#overlay-settings')).toBeHidden();
-    await expect(page.locator('#map-review-country option')).toHaveCount(6);
+    await expect(page.locator('#map-review-country option')).toHaveCount(CAMPAIGN_COUNTRIES.length);
     expect(await call<boolean>(page, 'paused')).toBe(true);
 
     await page.locator('#map-review-country').selectOption('belgium');
@@ -2217,6 +2271,9 @@ test.describe('Last Line smoke', () => {
     await expect(page.locator('#overlay-map-review')).toBeHidden();
     await expect(page.locator('#overlay-settings')).toBeVisible();
     await expect(page.locator('#overlay-title')).toBeHidden();
+    expect(await call<boolean>(page, 'paused')).toBe(true);
+    await page.locator('#btn-settings-close').click();
+    await page.locator('#btn-resume').click();
     expect(await call<boolean>(page, 'paused')).toBe(false);
     expect((await getState(page))!.seed).toBe(before.seed);
   });
@@ -2249,7 +2306,7 @@ test.describe('Last Line smoke', () => {
       await page.waitForFunction(() => (window as unknown as { __lastlineTest?: unknown }).__lastlineTest !== undefined);
       await page.locator('#btn-new').click();
       await expect(page.locator('#overlay-campaign')).toBeVisible();
-      await expect(page.locator('.campaign-choice')).toHaveCount(6);
+      await expect(page.locator('.campaign-choice')).toHaveCount(CAMPAIGN_COUNTRIES.length);
       await page.locator(`[data-country="${country}"]`).click();
       await expect(page.locator(`[data-country="${country}"]`)).toHaveAttribute('aria-pressed', 'true');
       if (country === 'italy') await page.screenshot({ path: testInfo.outputPath('campaign-selector.png') });
@@ -2421,6 +2478,9 @@ test.describe('Last Line smoke', () => {
     await expect(page.locator('.survivor-report tbody tr').filter({ hasText: name })).toContainText('3 kills');
     await expect(page.locator('.survivor-report')).toContainText('30 HP restored');
     await expect(page.locator('.survivor-report')).toContainText('2 fortifications built');
+    await expect(page.locator('.debrief-block')).toBeVisible();
+    await expect(page.locator('.debrief-table')).toContainText('Shots fired');
+    await expect(page.locator('.debrief-block')).toContainText('Axis adaptation');
     await page.locator('#btn-results-new').click();
     await page.locator('#btn-campaign-start').click();
     await expect(page.locator('#squad-count')).toHaveText('4/14');
@@ -2445,13 +2505,51 @@ test.describe('Last Line smoke', () => {
     expect((await getState(page))!.battleRecord.casualties).toBe(1);
   });
 
+  test('soldier service shows bonds, saves promotions and remembers fallen leaders', async ({ page }, testInfo) => {
+    test.setTimeout(120000);
+    await startRun(page, 7);
+    await call<void>(page, 'pause');
+    const load = async (state: Snapshot) => {
+      await page.evaluate(snapshot => localStorage.setItem('lastline/save/v1', JSON.stringify(snapshot)), state);
+      await page.reload();
+      await page.locator('#btn-continue').click();
+      await page.locator('#btn-resume').click();
+    };
+    const state = (await getState(page))!;
+    const leader = state.units[0]!, mate = state.units[1]!;
+    leader.xp = 3;
+    leader.wavesServed = mate.wavesServed = 3;
+    state.personnel!.bonds = [{ first: leader.id, second: mate.id, waves: 3 }];
+    await load(state);
+    await page.locator(`.roster-soldier[data-unit-id="${leader.id}"]`).click();
+    await page.locator('#sel-service summary').click();
+    await expect(page.locator('#service-bonds')).toContainText(soldierName(7, mate.id));
+    await page.locator('#btn-promote').click();
+    await expect(page.locator('#sel-service summary')).toContainText('Leader');
+    await page.locator('#sel-service').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('service.png') });
+    await call<void>(page, 'pause');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('lastline/save/v1')!) as Snapshot);
+    expect(saved.units[0]!.squadLeader).toBe(true);
+    saved.strikes.push({ id: saved.nextEntityId++, pos: saved.units[0]!.pos, landTick: saved.ticks + 1,
+      radius: 15, damage: 1000, suppressionAmount: 0 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await load(saved);
+    await expect.poll(async () => (await getState(page))?.personnel?.memorial.length).toBe(1);
+    await call<void>(page, 'pause');
+    await page.locator('#pause-personnel summary').click();
+    await expect(page.locator('#pause-personnel li')).toContainText(soldierName(7, leader.id));
+    await expect(page.locator('#pause-personnel li')).toContainText('Squad leader');
+    await page.screenshot({ path: testInfo.outputPath('memorial.png') });
+  });
+
   test('new game creates four friendlies and an operational HUD', async ({ page }) => {
     await startRun(page, 7);
     const state = await getState(page);
     expect(state).not.toBeNull();
     expect(state!.units.filter((u) => u.team === 'friendly')).toHaveLength(4);
     await expect(page.locator('#hud-top')).toBeVisible();
-    await expect(page.locator('#hud-points')).toHaveText('12');
+    await expect(page.locator('#hud-points')).toHaveText(String(CONFIG.start.points));
     await expect(page.locator('#hud-map')).toHaveText(`0/${CONFIG.crossing.campaignMaps}`);
     await expect(page.locator('#hud-wave')).toHaveText('Wave 1 of 15');
     await expect(page.locator('#game canvas')).toBeVisible();
@@ -2549,7 +2647,8 @@ test.describe('Last Line smoke', () => {
     await page.mouse.click(spot.x, spot.y);
     const state = await getState(page);
     expect(state!.units.filter((u) => u.team === 'friendly')).toHaveLength(5);
-    expect(state!.points).toBe(8);
+    const startingRiflemen = CONFIG.start.squad.filter((member) => member.role === 'rifleman').length;
+    expect(state!.points).toBe(CONFIG.start.points - recruitRoleCost('rifleman', startingRiflemen));
     expect(await call<string>(page, 'mode')).toBe('none');
   });
 
@@ -2715,10 +2814,15 @@ test.describe('Last Line smoke', () => {
     await startRun(page, 2026);
     const soldierId = (await call<number | null>(page, 'selectUnit', 0))!;
 
-    // The river lies north of the defending line, so wading it means ordering
-    // this soldier north, into the water but short of the exit band. The river is
-    // passable, so the order itself must be accepted.
-    const ordered = await call<boolean>(page, 'moveUnit', 0, 480, 400);
+    // Pick an actual river destination off the bridges in this terrain layout.
+    const state = (await getState(page))!;
+    const { zones } = generateTerrain(state.seed, true, state.terrainLayoutVersion, state.campaignCountry, state.season);
+    const origin = state.units.find((unit) => unit.id === soldierId)!.pos;
+    const distance = (p: { x: number; y: number }) => Math.hypot(p.x - origin.x, p.y - origin.y);
+    const water = riverPathPoints(zones.river!, state.seed, 24)
+      .filter((p) => p.x > 40 && p.x < CONFIG.field.width - 40 && !isBridgeAt(zones, state.seed, p.x, p.y))
+      .sort((a, b) => distance(a) - distance(b))[0]!;
+    const ordered = await call<boolean>(page, 'moveUnit', 0, water.x, water.y);
     expect(ordered, 'the river must be wadeable, not an obstacle').toBe(true);
 
     let waded = false;
@@ -2942,14 +3046,14 @@ test.describe('Last Line smoke', () => {
     page.on('pageerror', (error) => errors.push(error.message));
     await startRun(page, 2026);
     const fixture = (await getState(page))!;
-    expect(fixture.terrainLayoutVersion).toBe(3);
+    expect(fixture.terrainLayoutVersion).toBe(4);
     const soldier = fixture.units.find((unit) => unit.team === 'friendly')!;
     const home = { ...soldier.pos };
     // A gentle approach leading to a steep face and higher terrace.
     const foothill = { x: 714, y: 366 }, summit = { x: 762, y: 462 };
     soldier.pos = { ...foothill }; soldier.prevPos = { ...foothill };
     soldier.path = []; soldier.moveGoal = null;
-    soldier.stance = 'crouching'; soldier.crawling = false;
+    soldier.stance = 'crouching'; soldier.stancePreference = 'crouching'; soldier.crawling = false;
     fixture.scheduler.prepTicksLeft = 100_000;
     fixture.weather = 'clear';
     fixture.weatherChangeTick = 100_000;
@@ -3003,7 +3107,10 @@ test.describe('Last Line smoke', () => {
     expect(returned.terrainCrawling).toBe(false);
     expect(returned.stance).toBe('crouching');
     expect(returned.crawling).toBe(false);
-    // Movement-order pulses use browser time, independently of simulated ticks.
+    // Keep the selected soldier in view at both samples. A posture change rebuilds
+    // its selection ring, which Three.js uploads only when it is visible.
+    await page.locator('#game canvas').focus();
+    await page.keyboard.press('0');
     await page.clock.runFor(1000);
     const warmed = (await call<ReturnType<TestApi['rendererDiagnostics']>>(page, 'rendererDiagnostics'))!;
     for (let crossing = 0; crossing < 2; crossing++) {
@@ -3022,14 +3129,20 @@ test.describe('Last Line smoke', () => {
     await startRun(page, 99);
     await page.locator('.roster-soldier').first().click();
     await page.locator('#map-toggle').click();
+    const legends: Record<string, string> = {
+      morale: 'fatigue, cohesion', cover: 'Green · potential cover', concealment: 'Gold · vegetation concealment', sight: 'Blue · estimated visible ground',
+    };
     for (const value of ['morale', 'cover', 'concealment', 'sight']) {
       await page.locator('#map-layer').selectOption(value);
-      if (value === 'concealment') await expect(page.locator('#map-key')).toContainText('Gold');
-      if (value === 'morale') {
-        await expect(page.locator('#map-key')).toContainText('fatigue, cohesion');
-        await expect(page.locator('#sel-condition')).toContainText('Cohesion');
-      }
+      await expect(page.locator('#map-key')).toContainText(legends[value]!);
+      if (value === 'morale') await expect(page.locator('#sel-condition')).toContainText('Cohesion');
       await expect(page.locator('#intel-layer')).toBeVisible();
+      await expect.poll(() => page.locator('#intel-layer').evaluate((canvas: HTMLCanvasElement) => {
+        const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+        let painted = 0;
+        for (let i = 3; i < data.length; i += 4) if ((data[i] ?? 0) > 0) painted++;
+        return painted;
+      })).toBeGreaterThan(0);
     }
     await expect(page.locator('#wave-style')).toContainText('Classic');
     await page.locator('#order-open').click();
@@ -3152,8 +3265,8 @@ test.describe('Last Line smoke', () => {
     expect(bounds).not.toBeNull();
     await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
     await page.mouse.wheel(0, -240);
+    await expect.poll(pointDistance).toBeGreaterThan(defaultDistance);
     const zoomedDistance = await pointDistance();
-    expect(zoomedDistance).toBeGreaterThan(defaultDistance);
 
     await expect(page.locator('.battlefield-zoom')).toHaveCount(0);
     const beforePan = await probePoint();
@@ -3179,6 +3292,14 @@ test.describe('Last Line smoke', () => {
     expect(await call<number[]>(page, 'selectionIds')).toEqual(selectionBeforePan);
     await expect(canvas).not.toHaveClass(/pan-active/);
 
+    // Keyboard arrows pan the view while the battlefield owns focus.
+    const beforeKeys = await probePoint();
+    await canvas.focus();
+    await page.keyboard.down('ArrowLeft');
+    await page.waitForTimeout(250);
+    await page.keyboard.up('ArrowLeft');
+    await expect.poll(async () => (await probePoint()).x).toBeGreaterThan(beforeKeys.x + 5);
+
     await canvas.focus();
     await page.keyboard.press('-');
     const zoomedOutDistance = await pointDistance();
@@ -3203,6 +3324,14 @@ test.describe('Last Line smoke', () => {
     expect(await pointDistance()).toBeCloseTo(defaultDistance, 1);
     await page.keyboard.press('-');
     expect(await pointDistance()).toBeCloseTo(defaultDistance, 1);
+
+    // Arrow navigation consumed by the command tabs must not pan the battlefield.
+    const beforeTabKey = await probePoint();
+    await page.locator('#tab-squad').focus();
+    await page.keyboard.down('ArrowRight');
+    await page.waitForTimeout(150);
+    await page.keyboard.up('ArrowRight');
+    expect((await probePoint()).x).toBeCloseTo(beforeTabKey.x, 1);
     await page.screenshot({ path: testInfo.outputPath('battlefield-without-zoom-buttons.png') });
   });
 
@@ -3416,5 +3545,83 @@ test.describe('Last Line smoke', () => {
     await call<void>(page, 'dragSelect', 60, 60, 300, 200);
     expect(await call<number[]>(page, 'selectionIds')).toEqual([]);
     await expect(page.locator('#sel-empty')).toBeVisible();
+  });
+
+  test('infantry defend a marked area, keep it through Continue, and release it', async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message));
+    await startRun(page, 2026);
+    await page.clock.install({ time: new Date('2026-10-16T10:00:00Z') });
+    await page.clock.pauseAt(new Date('2026-10-16T10:00:05Z'));
+    const staged = (await getState(page))!, unit = staged.units[0]!;
+    staged.units = [unit]; staged.terrainLayoutVersion = 2;
+    unit.pos = { x: 360, y: 600 }; unit.prevPos = { ...unit.pos };
+    unit.path = []; unit.moveGoal = null; unit.grenades = 0; unit.reloadTimer = 100_000;
+    staged.scheduler.prepTicksLeft = 100_000; staged.weather = 'clear'; staged.weatherChangeTick = 100_000;
+    await call<void>(page, 'pause');
+    await page.evaluate((snapshot) => localStorage.setItem('lastline/save/v1', JSON.stringify(snapshot)), staged);
+    await page.reload(); await page.locator('#btn-continue').click(); await page.locator('#btn-resume').click();
+    await call<void>(page, 'step', 0);
+    await page.locator('.roster-soldier').first().click(); await call<void>(page, 'step', 0);
+    const first = await gamePoint(page, 330, 564), opposite = await gamePoint(page, 552, 684);
+    await page.locator('#btn-defend').click();
+    await expect(page.locator('#mode-hint')).toContainText('first corner');
+    await page.mouse.click(first.x, first.y);
+    await expect(page.locator('#mode-hint')).toContainText('opposite corner');
+    await page.mouse.move(opposite.x, opposite.y); await call<void>(page, 'step', 0);
+    await page.screenshot({ path: testInfo.outputPath('defensive-sector-preview.png') });
+    await page.mouse.click(opposite.x, opposite.y); await call<void>(page, 'step', 0);
+    await expect(page.locator('#btn-defend')).toHaveText('Stop defense');
+    let current = (await getState(page))!.units[0]!;
+    expect(current.patrol?.mode).toBe('defend');
+    const area = current.patrol!.area;
+    await call<void>(page, 'step', 80);
+    current = (await getState(page))!.units[0]!;
+    expect(current.pos.x).toBeGreaterThanOrEqual(area.min.x); expect(current.pos.x).toBeLessThanOrEqual(area.max.x);
+    expect(current.pos.y).toBeGreaterThanOrEqual(area.min.y); expect(current.pos.y).toBeLessThanOrEqual(area.max.y);
+    await expect(page.locator('#sel-action')).toContainText(/Defend|Moving within sector/);
+    await page.screenshot({ path: testInfo.outputPath('defending-sector.png') });
+    await call<void>(page, 'save'); await page.reload();
+    await page.locator('#btn-continue').click(); await page.locator('#btn-resume').click();
+    await call<void>(page, 'step', 0);
+    await page.locator('.roster-soldier').first().click(); await call<void>(page, 'step', 0);
+    expect((await getState(page))!.units[0]!.patrol?.mode).toBe('defend');
+    await expect(page.locator('#btn-defend')).toHaveText('Stop defense');
+    await page.locator('#btn-defend').click(); await call<void>(page, 'step', 0);
+    expect((await getState(page))!.units[0]!.patrol).toBeUndefined();
+    expect(errors).toEqual([]);
+  });
+
+  test('a secured campaign sector offers three routes and starts the next map on the chosen route', async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message));
+    await startRun(page, 2026);
+    await call<void>(page, 'pause');
+    const staged = (await getState(page))!;
+    staged.campaignCountry = 'france'; staged.runMode = 'campaign';
+    staged.mapsCleared = 0; staged.mapNumber = 1;
+    staged.sectorCaptured = true; staged.routePending = true; staged.sectorSupplyPending = false;
+    await page.evaluate((snapshot) => localStorage.setItem('lastline/save/v1', JSON.stringify(snapshot)), staged);
+    await page.reload(); await page.locator('#btn-continue').click();
+    await expect(page.locator('#overlay-route')).toBeVisible();
+    const options = page.locator('#route-options button');
+    await expect(options).toHaveCount(3);
+    await expect(options.first()).toContainText('Terrain:');
+    await expect(options.first()).toContainText('Opposition:');
+    await page.screenshot({ path: testInfo.outputPath('campaign-route-choice.png') });
+    const selectedLabel = await options.nth(1).innerText();
+    await options.nth(1).click();
+    await expect(page.locator('#overlay-route')).toBeHidden();
+    const selected = (await getState(page))!;
+    expect(selectedLabel).toContain('Route 2');
+    expect(selected.routePending).toBe(false);
+    expect(typeof selected.nextRouteSeed).toBe('number');
+    await call<void>(page, 'rallyAtNorthEdge');
+    await call<void>(page, 'step', 200);
+    const after = (await getState(page))!;
+    expect(after.mapNumber).toBe(2);
+    expect(after.mapsCleared).toBe(1);
+    expect(after.seed).toBe(selected.nextRouteSeed);
+    expect(errors).toEqual([]);
   });
 });

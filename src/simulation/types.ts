@@ -1,4 +1,5 @@
 import type { VehicleTrack, Wreck } from './battle-wear';
+import type { BattlefieldSizeId } from '../content/map-sizes';
 /** Shared simulation types. Plain data only - JSON-serializable except terrain, which is regenerated from the seed. */
 
 export interface Vec2 {
@@ -13,16 +14,18 @@ export interface PatrolOrder {
   nextPoint: number;
   /** Retry a temporarily blocked leg at most once a second. */
   retryTick: number;
+  /** Absent on older patrol orders. A defensive sector repositions within the same area as threats change. */
+  mode?: 'patrol' | 'defend';
 }
 
 export type Team = 'friendly' | 'enemy';
-export type CampaignCountry = 'france' | 'belgium' | 'italy' | 'germany' | 'luxembourg' | 'netherlands';
+export type CampaignCountry = 'france' | 'belgium' | 'italy' | 'germany' | 'luxembourg' | 'netherlands' | 'morocco' | 'algeria' | 'tunisia' | 'libya' | 'egypt';
 export type SoldierStance = 'standing' | 'crouching' | 'prone';
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 /** `rain` is the steady, medium intensity retained for older saves. */
 export type WeatherKind = 'clear' | 'lightRain' | 'rain' | 'heavyRain' | 'lightFog' | 'fog' | 'heavyFog' | 'lightSnow' | 'snow' | 'heavySnow';
 
-export type FriendlyRole = 'rifleman' | 'mg' | 'medic' | 'supply_officer' | 'at' | 'sniper' | 'engineer' | 'radio_engineer' | 'officer' | 'mortarman' | 'gun_truck' | 'scout' | 'heavy_mg' | 'assault_infantry' | 'at_gun' | 'grenadier' | 'flamethrower';
+export type FriendlyRole = 'rifleman' | 'mg' | 'medic' | 'supply_officer' | 'at' | 'sniper' | 'engineer' | 'radio_engineer' | 'officer' | 'mortarman' | 'gun_truck' | 'jeep_transport' | 'scout' | 'heavy_mg' | 'assault_infantry' | 'at_gun' | 'grenadier' | 'flamethrower';
 export type EnemyArchetype = 'mortar_team' | 'rifle' | 'assault' | 'vehicle' | 'observer' | 'gun_truck' | 'troop_transport' | 'sapper' | 'mg_team' | 'sharpshooter' | 'field_officer' | 'at_infantry' | 'infiltrator';
 export type UnitRole = FriendlyRole | EnemyArchetype;
 export type WeaponUpgradeType = 'accuracy' | 'reload' | 'damage';
@@ -78,6 +81,14 @@ export interface Unit {
   tankDamage?: TankDamage;
   /** Passengers remain aboard until the whole squad dismounts together. */
   transport?: { passengers: number; dropOff: Vec2; exit: Vec2; unloadTicks: number; retryTick: number };
+  /** Friendly infantry riding in this Jeep Transport, at most CONFIG.jeepTransport.capacity. */
+  jeepPassengers?: number[];
+  /** Friendly Jeep Transport carrying this soldier; hidden and out of the order of battle while set. */
+  aboardJeepId?: number;
+  /** Automatic numbered pickup/drop-off route zones for a Jeep Transport. */
+  jeepRoute?: JeepRoute;
+  /** Selected destination: 1-based drop-off number on the Jeep's route. */
+  jeepDropoff?: number;
   /** Personal audible enemy shots, during daylight as well as at night. */
   heardGunfire?: HeardGunfire[];
   /** Last heard position being investigated, never a hidden live position. */
@@ -111,6 +122,8 @@ export interface Unit {
   pinned: boolean;
   /** Infantry posture; omitted by saves written before posture orders existed. */
   stance?: SoldierStance;
+  /** Resting posture chosen at recruitment or by a manual stance order. */
+  stancePreference?: SoldierStance;
   /** Crawl orders keep infantry low and slow while following a movement path. */
   crawling?: boolean;
   /** Automatic low posture on steep ground; the player's posture order is retained. */
@@ -119,6 +132,10 @@ export interface Unit {
   movementPace?: 'walk' | 'run';
   /** Fraction of running endurance remaining. Older saves start fully rested. */
   stamina?: number;
+  /** Wearing a poncho shelters this soldier from weather exposure permanently. */
+  poncho?: boolean;
+  /** 0–100 weather exposure built while unsheltered; absent at zero. */
+  weatherExposure?: number;
   /** True only while actually running this simulation tick. */
   running?: boolean;
   /** Combat confidence from 0 (rattled) to 100 (steady). */
@@ -169,12 +186,20 @@ export interface Unit {
   medicalTargetId?: number;
   /** Soldier awaiting ammunition from this Supply Officer. */
   supplyTargetId?: number;
+  /** Field supply crates carried by this Supply Officer on the current map. */
+  supplyStock?: number;
+  /** Comfort item requested from or being delivered by a Supply Officer. */
+  comfortItem?: ComfortItem;
+  /** Earliest tick for another automatic comfort request. */
+  comfortReadyAt?: number;
   /** Weapon and ammunition requested for delivery; charged at handover. */
   pendingWeaponId?: string;
   /** Ticks until this mortarman may fire again; omitted in older saves. */
   mortarTimer?: number;
   /** Absolute ticks keep tactical maneuvers deterministic across Continue. */
   nextTacticTick?: number;
+  /** Original queue position, stable even when earlier squad members leave play. */
+  waveSlot?: number;
   flankUntilTick?: number;
   /** Grenades left to throw; 0 for roles that carry none. */
   grenades: number;
@@ -201,6 +226,8 @@ export interface Unit {
   upgradeTimer?: number;
   kills: number;
   service: SoldierService;
+  wavesServed?: number;
+  squadLeader?: boolean;
   /** Enemy spawn lane; used to re-path toward the line. */
   laneX: number;
   /**
@@ -223,6 +250,15 @@ export interface Unit {
   headlightsOn?: boolean;
 }
 
+export interface JeepRouteZone { pos: Vec2; radius: number }
+export interface JeepRoute {
+  /** Numbered route zones; index 0 is Drop-off 1. Every zone can pick up and drop off soldiers. */
+  dropoffs: JeepRouteZone[];
+  /** Index of the next numbered zone the Jeep is driving toward. */
+  dropoffIndex: number;
+  dwellTicks: number;
+  retryTick?: number;
+}
 export interface RoleDuty { kind: 'rally' | 'observe' | 'supply' | 'repair' | 'suppress'; origin: Vec2; ticksRemaining: number; stock: number; target?: Vec2 }
 export interface SoldierAttributes {
   strength: number;
@@ -235,10 +271,17 @@ export interface SoldierAttributes {
 }
 export interface ScoutReport { unitId: number; role: UnitRole; pos: Vec2; tick: number }
 
+/** Small comforts a soldier asks a Supply Officer for during a lull. */
+export const COMFORT_ITEMS = ['cigarettes', 'coffee', 'poncho', 'food', 'chocolate'] as const;
+export type ComfortItem = typeof COMFORT_ITEMS[number];
+export function isComfortItem(value: unknown): value is ComfortItem {
+  return typeof value === 'string' && (COMFORT_ITEMS as readonly string[]).includes(value);
+}
+
 export type FireOrder = 'auto' | 'antiArmor' | 'stopBreakthrough' | 'holdGrenades' | 'seekGunfire' | 'returnFire';
 export const FIRE_ORDERS: readonly FireOrder[] = ['auto', 'antiArmor', 'stopBreakthrough', 'holdGrenades', 'seekGunfire', 'returnFire'];
 export function fireOrdersForRole(role: UnitRole): readonly FireOrder[] {
-  if (role === 'gun_truck' || role === 'vehicle' || role === 'troop_transport') return ['auto', 'antiArmor', 'stopBreakthrough', 'returnFire'];
+  if (role === 'gun_truck' || role === 'jeep_transport' || role === 'vehicle' || role === 'troop_transport') return ['auto', 'antiArmor', 'stopBreakthrough', 'returnFire'];
   return role === 'medic' || role === 'mortarman' || role === 'heavy_mg' || role === 'at_gun' ? FIRE_ORDERS.filter((order) => order !== 'seekGunfire') : FIRE_ORDERS;
 }
 export type Specialization = 'steadyAim' | 'fastReload' | 'tankHunter' | 'fieldMedic' | 'surgeon' | 'rapidBuilder' | 'heavyCharges' | 'spotter' | 'forwardObserver' | 'signalOfficer' | 'suppressor' | 'forcedMarch' | 'camouflage';
@@ -316,10 +359,113 @@ export interface SoldierService {
   grenadesThrown: number;
 }
 
+export interface Bond {
+  first: number;
+  second: number;
+  waves: number;
+}
+
+export interface MemorialEntry {
+  id: number;
+  role: FriendlyRole;
+  xp: number;
+  kills: number;
+  wavesServed: number;
+  squadLeader: boolean;
+  service: SoldierService;
+  map: number;
+  wave: number;
+}
+
+export interface Personnel {
+  bonds: Bond[];
+  recovering: Unit[];
+  memorial: MemorialEntry[];
+}
+
 export interface BattleRecord {
   enemyKills: number;
   casualties: number;
   breakthroughs: number;
+}
+
+export type EnemyFlank = 'left' | 'right';
+export type EnemyCounter = 'engineers' | 'smoke' | 'artillery';
+
+/** One adaptation the Axis applied to a wave, kept for the forecast and debrief. */
+export interface EnemyAdaptationNote {
+  /** 1-based wave number within the sector. */
+  wave: number;
+  axis?: EnemyFlank;
+  counter?: EnemyCounter;
+  reason: string;
+}
+
+export interface EnemyDefenseObservation {
+  sandbags: number;
+  trenches: number;
+  bunkers: number;
+  barbedWire: number;
+  mines: number;
+  bridges: number;
+}
+
+/** Per-sector Axis scouting memory; reset when the squad marches to a new map. */
+export interface EnemyAdaptationState {
+  killZones: { left: number; center: number; right: number };
+  defenses: EnemyDefenseObservation;
+  used: { engineers: boolean; smoke: boolean; artillery: boolean };
+  history: EnemyAdaptationNote[];
+  /** 0-based wave index whose observer was attached early for an artillery adaptation. */
+  artilleryWave?: number;
+}
+
+export interface SoldierDebriefStats {
+  shots: number;
+  hits: number;
+  damageDealt: number;
+  suppression: number;
+}
+
+/** Complete record of one sector for the after-action debrief. */
+export interface SectorDebrief {
+  mapNumber: number;
+  seed: number;
+  season?: Season;
+  campaignCountry?: CampaignCountry;
+  secured: boolean;
+  waves: number;
+  enemyKills: number;
+  casualties: number;
+  breakthroughs: number;
+  score: number;
+  integrity: number;
+  shotsFired: number;
+  shotsHit: number;
+  damageDealt: number;
+  suppressionApplied: number;
+  friendlyFireIncidents: number;
+  friendlyFireDamage: number;
+  ordersIssued: number;
+  pointsEarned: number;
+  pointsSpent: number;
+  fieldWorksBuilt: number;
+  fieldWorksLost: number;
+  minesDetonated: number;
+  buildingsDestroyed: number;
+  enemySmokeAssaults: number;
+  adaptations: EnemyAdaptationNote[];
+  soldiers: Record<number, SoldierDebriefStats>;
+}
+
+export interface DebriefState {
+  /** Run totals captured when the current sector began. */
+  startScore: number;
+  startKills: number;
+  startCasualties: number;
+  startBreakthroughs: number;
+  current: SectorDebrief;
+  history: SectorDebrief[];
 }
 
 /**
@@ -363,11 +509,21 @@ export interface Strike {
 export interface Sandbag {
   id: number;
   pos: Vec2;
+  /** Remaining integrity; absent in older saves and before first damage. */
+  health?: number;
+}
+
+/** An open-sided weather shelter; it protects from the elements, not gunfire. */
+export interface Shelter {
+  id: number;
+  pos: Vec2;
 }
 
 export interface Trench {
   id: number;
   pos: Vec2;
+  /** Remaining integrity; absent in older saves and before first damage. */
+  health?: number;
 }
 
 /** A compact, all-round defensive position built by a Combat Support Engineer. */
@@ -450,7 +606,7 @@ export interface BarbedWire {
   cutTicks: number;
 }
 
-export type DemolitionTarget = { kind: 'bunker'; id: number } | { kind: 'building'; id: number } | { kind: 'bridge'; key: string };
+export type DemolitionTarget = { kind: 'bunker'; id: number } | { kind: 'building'; id: number } | { kind: 'bridge'; key: string } | { kind: 'sandbag'; id: number } | { kind: 'trench'; id: number };
 
 export interface EnemySapperTeam {
   id: number;
@@ -473,7 +629,7 @@ export interface EnemyDemolitionCharge {
 
 export interface ConstructionSite {
   id: number;
-  kind: 'sandbag' | 'trench' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire';
+  kind: 'sandbag' | 'trench' | 'shelter' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire';
   /** Which mine type, when `kind` is 'mine'. */
   mineKind?: MineKind;
   bridgeAxis?: 'horizontal' | 'vertical';
@@ -493,7 +649,8 @@ export interface ConstructionSite {
  * Once it is reduced to zero health it becomes a ruin: the
  * ground is walkable again, sight passes over it, and nothing stops a bullet.
  */
-export type BuildingKind = 'church' | 'castle' | 'house' | 'hospital' | 'school' | 'restaurant' | 'bakery' | 'clinic' | 'generalStore' | 'bar' | 'barn';
+export type BuildingKind = 'church' | 'castle' | 'house' | 'hospital' | 'school' | 'restaurant' | 'bakery' | 'clinic' | 'generalStore' | 'bar' | 'barn'
+  | 'windmill' | 'caravanserai' | 'pigeonTower';
 
 /** Floors are zero based; the UI calls them Floor 1, Floor 2, etc. */
 export type BuildingLevel = number | 'roof' | 'balcony';
@@ -606,10 +763,14 @@ export interface WaveScheduler {
   phase: WavePhase;
   /** Ticks left in the current preparation period (prep phase only). */
   prepTicksLeft: number;
+  /** Original duration for the preparation progress bar, absent in legacy saves. */
+  prepTotalTicks?: number;
   /** Suggested destination during untimed first-run deployment. */
   deploymentCell?: number;
   /** Archetypes still to spawn this wave, in order. */
   spawnQueue: EnemyArchetype[];
+  plan?: import('./wave-plan').WavePlan;
+  planSize?: number;
   /** Ticks until the next scheduled spawn (spawning phase only). */
   spawnTimer: number;
   /** True once the wave's clear reward has been granted. */
@@ -630,13 +791,15 @@ export type RunPhase = 'running' | 'victory' | 'defeat';
  * sprites, and audio never appear here.
  */
 export interface Animal {
-  species: 'cow' | 'sheep' | 'deer';
+  species: 'cow' | 'sheep' | 'deer' | 'camel' | 'horse' | 'goat';
   pos: Vec2;
   heading: number;
   frightenedUntil: number;
 }
 
 export interface SimSnapshot {
+  /** Per-sector battlefield footprint; older saves were always small. */
+  battlefieldSize?: BattlefieldSizeId;
   runMode?: import('../content/operations').RunMode;
   /** Fixed for this map; missing on saves written before seasons were introduced. */
   season?: Season;
@@ -645,6 +808,10 @@ export interface SimSnapshot {
   /** Missing on older saves, which retain the original terrain generator. */
   terrainLayoutVersion?: 1 | 2 | 3 | 4;
   battleRecord: BattleRecord;
+  /** Optional on saves written before scouting memory and the debrief existed. */
+  enemyAdaptation?: EnemyAdaptationState;
+  debrief?: DebriefState;
+  personnel?: Personnel;
   schemaVersion: number;
   seed: number;
   rng: { s: number };
@@ -664,6 +831,8 @@ export interface SimSnapshot {
   medicalQueue?: number[];
   /** Ammunition requests, oldest first, including active deliveries. Legacy key shared by grenades, rockets, and mortar bombs. */
   grenadeSupplyQueue?: number[];
+  /** Comfort-item requests, oldest first, including active deliveries. */
+  comfortSupplyQueue?: number[];
   projectiles: Projectile[];
   smokes?: SmokeCloud[];
   enemySmokeAssaults?: EnemySmokeAssault[];
@@ -678,6 +847,7 @@ export interface SimSnapshot {
   demolishedFenceCells?: number[];
   sandbags: Sandbag[];
   trenches: Trench[];
+  shelters?: Shelter[];
   bunkers?: Bunker[];
   mortarPits?: MortarPit[];
   barbedWire?: BarbedWire[];
@@ -708,6 +878,8 @@ export interface SimSnapshot {
    * else happens and gates the next barrage.
    */
   enemyArtilleryCooldown: number;
+  /** Ticks until the player's last indirect-fire exposure stops inviting counter-battery fire. */
+  enemyArtilleryExposedUntil?: number;
   foodSupplyCooldown: number;
   endless: boolean;
   phase: RunPhase;
@@ -721,6 +893,10 @@ export interface SimSnapshot {
   sectorCaptured?: boolean;
   /** A captured-sector reward waiting to be chosen on the next map. */
   sectorSupplyPending?: boolean;
+  /** A campaign sector was secured and its next route still needs a choice. */
+  routePending?: boolean;
+  /** Chosen route seed for the next campaign map; cleared when that map starts. */
+  nextRouteSeed?: number;
   /** Original run seed; map N's terrain seed is derived from it, so it survives save/restore. */
   baseTerrainSeed: number;
   /** Soldiers who have reached the north edge and are off this map's order of battle. */
@@ -734,10 +910,13 @@ export interface SimSnapshot {
 }
 
 export interface SimState {
+  /** Per-sector battlefield footprint that produced `terrain`. */
+  battlefieldSize: BattlefieldSizeId;
   runMode?: import('../content/operations').RunMode;
   season?: Season;
   campaignCountry?: CampaignCountry;
   battleRecord: BattleRecord;
+  personnel?: Personnel;
   schemaVersion: number;
   seed: number;
   rng: { s: number };
@@ -751,6 +930,8 @@ export interface SimState {
   medicalQueue?: number[];
   /** Ammunition requests, oldest first, including active deliveries. Legacy key shared by grenades, rockets, and mortar bombs. */
   grenadeSupplyQueue?: number[];
+  /** Comfort-item requests, oldest first, including active deliveries. */
+  comfortSupplyQueue?: number[];
   projectiles: Projectile[];
   smokes: SmokeCloud[];
   enemySmokeAssaults?: EnemySmokeAssault[];
@@ -765,6 +946,7 @@ export interface SimState {
   demolishedFenceCells?: number[];
   sandbags: Sandbag[];
   trenches: Trench[];
+  shelters: Shelter[];
   bunkers: Bunker[];
   mortarPits: MortarPit[];
   barbedWire: BarbedWire[];
@@ -777,6 +959,8 @@ export interface SimState {
   buildings: Building[];
   /** Present at runtime; stripped from snapshots and regenerated from seed on restore. */
   terrain: Terrain;
+  enemyAdaptation?: EnemyAdaptationState;
+  debrief?: DebriefState;
   points: number;
   integrity: number;
   score: number;
@@ -794,6 +978,8 @@ export interface SimState {
   dayNightStartTick: number | null;
   /** Ticks until the Axis battery may shell the line again. */
   enemyArtilleryCooldown: number;
+  /** Ticks until the player's last indirect-fire exposure stops inviting counter-battery fire. */
+  enemyArtilleryExposedUntil?: number;
   /** Ticks until another radioed food supply delivery can be requested. */
   foodSupplyCooldown: number;
   /** True when the run continues past the authored wave list. */
@@ -807,6 +993,10 @@ export interface SimState {
   sectorCaptured: boolean;
   /** A captured-sector reward waiting to be chosen on the next map. */
   sectorSupplyPending?: boolean;
+  /** A campaign sector was secured and its next route still needs a choice. */
+  routePending?: boolean;
+  /** Chosen route seed for the next campaign map; cleared when that map starts. */
+  nextRouteSeed?: number;
   /** Original run seed; map N's terrain seed is derived from it. */
   baseTerrainSeed: number;
   /**
@@ -847,6 +1037,7 @@ export type SimEvent =
   | { type: 'mortarFired'; unitId: number; from: Vec2; pos: Vec2; landTick: number; radius: number }
   | { type: 'flareOrdered'; pos: Vec2; landTick: number }
   | { type: 'weatherChanged'; weather: WeatherKind }
+  | { type: 'wavePlanAdapted'; from: import('./wave-plan').WavePlan; to: import('./wave-plan').WavePlan; weather: WeatherKind }
   | { type: 'dayNightStarted' }
   | { type: 'dayNightChanged'; night: boolean; phase: 'day' | 'dusk' | 'night' | 'dawn' }
   | { type: 'artilleryImpact'; pos: Vec2; radius: number; delivery?: 'artillery' | 'airSupport' }
@@ -861,6 +1052,8 @@ export type SimEvent =
   | { type: 'grenadeThrown'; unitId: number; team: Team; from: Vec2; to: Vec2; remaining: number }
   | { type: 'smokeDeployed'; unitId: number; pos: Vec2; ticks: number }
   | { type: 'automaticSupportRequested'; unitId: number; kind: 'medic' | 'grenades' | 'rockets' | 'mortarBombs' | 'specialistAmmo' }
+  | { type: 'comfortRequested'; unitId: number; item: ComfortItem }
+  | { type: 'comfortSupplied'; officerId: number; targetId: number; item: ComfortItem; morale: number; stamina: number }
   | { type: 'enemySmokeAssaultWarned'; unitId: number; pos: Vec2; deployTick: number }
   | { type: 'enemySmokeAssaultDeployed'; unitId: number; pos: Vec2; ticks: number }
   | { type: 'enemySmokeAssaultCancelled'; unitId: number }
@@ -893,7 +1086,7 @@ export type SimEvent =
   | { type: 'sapperTargeted'; teamId: number; label: string; pos: Vec2 }
   | { type: 'enemyChargePlanted'; unitId: number; pos: Vec2 }
   | { type: 'enemyChargeDetonated'; pos: Vec2; radius: number; victims: number }
-  | { type: 'structureDemolished'; kind: 'bunker' | 'bridge'; pos: Vec2 }
+  | { type: 'structureDemolished'; kind: 'bunker' | 'bridge' | 'sandbag' | 'trench'; pos: Vec2 }
   | { type: 'wireCutStarted'; unitId: number; wireId: number; pos: Vec2 }
   | { type: 'wireConstructionStarted'; pos: Vec2 }
   | { type: 'wireBreached'; unitId: number; wireId: number; pos: Vec2 }
@@ -901,15 +1094,16 @@ export type SimEvent =
   | { type: 'trenchBuilt'; pos: Vec2 }
   | { type: 'mineLaid'; kind: MineKind; pos: Vec2 }
   | { type: 'mineTriggered'; kind: MineKind; pos: Vec2; radius: number; victims: number; animalTriggered?: boolean }
-  | { type: 'constructionCompleted'; kind: 'sandbag' | 'trench' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2 }
+  | { type: 'constructionCompleted'; kind: 'sandbag' | 'trench' | 'shelter' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2 }
   /**
    * A work site nobody can finish, because the squad has no engineer left. Emitted
    * so the field and the HUD drop the half-built marker instead of showing one
    * that will never move again.
    */
-  | { type: 'constructionAbandoned'; kind: 'sandbag' | 'trench' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2; refund: number }
+  | { type: 'constructionAbandoned'; kind: 'sandbag' | 'trench' | 'shelter' | 'mine' | 'bunker' | 'mortarPit' | 'bridge' | 'barbedWire'; pos: Vec2; refund: number }
   | { type: 'buildingHit'; buildingId: number; pos: Vec2; damage: number; healthAfter: number }
   | { type: 'buildingDestroyed'; buildingId: number; name: string; kind: BuildingKind; pos: Vec2 }
+  | { type: 'jeepRouteUnreachable'; unitId: number; zoneIndex: number; pos: Vec2 }
   | { type: 'moveOrdered'; unitId: number; pos: Vec2 };
 
 export interface RecruitBuild {
@@ -920,6 +1114,7 @@ export interface RecruitBuild {
 }
 
 export type Command =
+  | { type: 'promote'; unitId: number }
   | { type: 'callWave' }
   | { type: 'withdraw'; unitId: number }
   | { type: 'equipWeapon'; unitId: number; weaponId: string }
@@ -932,6 +1127,7 @@ export type Command =
   | { type: 'leaveBuilding'; unitIds: number[] }
   | { type: 'move'; unitId: number; pos: Vec2 }
   | { type: 'patrol'; unitIds: number[]; from: Vec2; to: Vec2 }
+  | { type: 'defend'; unitIds: number[]; from: Vec2; to: Vec2 }
   | { type: 'stopPatrol'; unitIds: number[] }
   /**
    * A whole selection moved at once. The order carries the group rather than one
@@ -943,6 +1139,7 @@ export type Command =
   | { type: 'barbedWire'; pos: Vec2 }
   | { type: 'sandbag'; pos: Vec2 }
   | { type: 'trench'; pos: Vec2 }
+  | { type: 'shelter'; pos: Vec2 }
   | { type: 'bunker'; pos: Vec2 }
   | { type: 'mortarPit'; pos: Vec2 }
   | { type: 'bridge'; pos: Vec2 }
@@ -961,6 +1158,11 @@ export type Command =
   | { type: 'cancelAmbush'; unitIds: readonly number[] }
   | { type: 'fireOrder'; unitIds: number[]; order: FireOrder }
   | { type: 'headlights'; unitIds: number[]; on: boolean }
+  | { type: 'boardTransport'; transportId: number; unitIds: number[] }
+  | { type: 'unloadTransport'; transportId: number }
+  | { type: 'setJeepDropoff'; unitIds: number[]; dropoff: number | null }
+  | { type: 'setJeepRouteZone'; transportId: number; pos: Vec2; reset?: boolean }
+  | { type: 'clearJeepRoute'; transportId: number }
   | { type: 'posture'; unitIds: number[]; stance: SoldierStance; crawling: boolean }
   | { type: 'pace'; unitIds: number[]; pace: 'walk' | 'run' }
   | { type: 'specialization'; unitId: number; specialization: Specialization };
@@ -1024,9 +1226,14 @@ export interface GameConfig {
   gunfireOrder: { memorySeconds: number; retrySeconds: number };
   field: { width: number; height: number };
   tickRate: number;
+  vehicleSpeedMult: number;
   infantryMovement: {
     walkSpeedMult: number;
     runSpeedMult: number;
+    crawlSpeedMult: number;
+    fatigueThreshold: number;
+    fatiguePenalty: number;
+    exhaustionPenalty: number;
     runSeconds: number;
     walkingRecoverySeconds: number;
     restingRecoverySeconds: number;
@@ -1099,13 +1306,28 @@ export interface GameConfig {
     squad: Array<{ role: FriendlyRole; pos: Vec2 }>;
     prepSeconds: number;
     breakSeconds: number;
+    heavyLosses: number;
+    recoverySeconds: number;
+    majorWaveInterval: number;
+    majorBreakSeconds: number;
+    finalPrepSeconds: number;
   };
   caps: { friendly: number; liveEnemies: number };
   costs: {
     recruit: Record<FriendlyRole, number>;
+    /** Escalating prices for fielding several soldiers in the same role. */
+    duplicateRole: {
+      /** Living soldiers in a role that still cost its base price. */
+      includedCopies: number;
+      /** Added to the cost multiplier per living copy beyond the included count. */
+      perDuplicate: number;
+      /** Ceiling on the multiplier, so repeat recruits stay affordable. */
+      maxMultiplier: number;
+    };
     sandbag: number;
     barbedWire: number;
     trench: number;
+    shelter: number;
     bunker: number;
     mortarPit: number;
     bridge: number;
@@ -1150,6 +1372,22 @@ export interface GameConfig {
     movingAccuracyMult: number;
     /** Road travel speed relative to open ground for either army's trucks. */
     roadSpeedMult: number;
+  };
+  jeepTransport: {
+    /** Friendly infantry that can ride in one Jeep Transport. */
+    capacity: number;
+    /** How close a passenger must be to board. */
+    boardRange: number;
+    /** Road travel speed relative to open ground for the Jeep. */
+    roadSpeedMult: number;
+    /** Maximum numbered drop-off zones on one Jeep route. */
+    maxDropoffs: number;
+    /** Radius of a numbered route zone. */
+    routeZoneRadius: number;
+    /** Legacy route dwell bound retained for save validation; the Jeep now loops without stopping. */
+    routeStopSeconds: number;
+    /** Delay before retrying an unreachable route zone. */
+    routeRetrySeconds: number;
   };
   armoredVehicle: {
     /** Moving tanks fire with reduced accuracy. */
@@ -1208,6 +1446,12 @@ export interface GameConfig {
     /** A shell is never walked north of this, where the Axis are advancing. */
     minLandY: number;
     observationRange: number;
+    counterBattery: {
+      windowSeconds: number;
+      chanceMult: number;
+      maxChancePerSecond: number;
+      scatterMult: number;
+    };
   };
   foodSupply: { points: number; cooldownSeconds: number };
   weaponUpgrades: {
@@ -1264,7 +1508,15 @@ export interface GameConfig {
     lineVisibilityMult: number;
   };
   bunker: { occupyRadius: number; minSpacing: number; accuracyMult: number; health: number };
+  fortification: {
+    sandbagHealth: number;
+    trenchHealth: number;
+    vehicleCrushPerSecond: number;
+    blastDamageMult: number;
+  };
   mortarPit: { occupyRadius: number; minSpacing: number; accuracyMult: number; artilleryDamageMult: number; artillerySuppressionMult: number; reloadTimeMult: number };
+  /** Weather-only shelter footprint. It combines with sandbags and trenches. */
+  shelter: { halfLength: number; halfDepth: number; minSpacing: number };
   /**
    * Enemy movement policy. The Axis advance as a body of troops rather than a
    * crowd: each archetype has a preferred engagement distance, a share of the
@@ -1344,6 +1596,7 @@ export interface GameConfig {
     sandbagSeconds: number;
     barbedWireSeconds: number;
     trenchSeconds: number;
+    shelterSeconds: number;
     mineSeconds: number;
     bunkerSeconds: number;
     mortarPitSeconds: number;
@@ -1372,6 +1625,27 @@ export interface GameConfig {
     throwAtCoveredTargets: boolean;
   };
   grenadeSupplies: { range: number };
+  comfortSupplies: {
+    range: number;
+    cooldownSeconds: number;
+    moraleThreshold: number;
+    staminaThreshold: number;
+    items: Record<ComfortItem, { morale: number; stamina: number }>;
+  };
+  supplyStock: {
+    starting: number;
+    max: number;
+    waveClearCrates: number;
+    rationCrates: number;
+  };
+  weatherExposure: {
+    rates: Partial<Record<WeatherKind, number>>;
+    ponchoWeather: WeatherKind[];
+    threshold: number;
+    recoveryPerSecond: number;
+    moraleDrainPerSecond: number;
+    staminaDrainPerSecond: number;
+  };
   smoke: { radius: number; durationSeconds: number; throwRange: number; startingGrenades: number };
   automaticSupport: { unlockXp: number; retrySeconds: number };
   specialization: {

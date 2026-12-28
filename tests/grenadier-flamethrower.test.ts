@@ -46,6 +46,34 @@ describe('grenadiers and flamethrower operators', () => {
     expect(restored.weaponOf(restored.state.units.at(-1)!)).toEqual(sim.weaponOf(unit));
   });
 
+  it('prefers clustered rifle-grenade targets and holds automatic fire near friendlies', () => {
+    const clustered = fixture();
+    const grenadier = clustered.sim.spawnFriendly('grenadier', { x: 492, y: 612 }); grenadier.reloadTimer = 0;
+    const lone = clustered.enemy(492, 350);
+    const group = [clustered.enemy(300, 450), clustered.enemy(300, 470)];
+    const shot = clustered.sim.step().find((event) => event.type === 'shot' && event.shooterId === grenadier.id);
+    expect(shot).toMatchObject({ weapon: 'Rifle grenade launcher' });
+    expect(group.map((unit) => unit.id)).toContain(shot?.type === 'shot' ? shot.targetId : null);
+    expect(shot?.type === 'shot' ? shot.targetId : null).not.toBe(lone.id);
+
+    const guarded = fixture();
+    const guardedShooter = guarded.sim.spawnFriendly('grenadier', { x: 492, y: 612 }); guardedShooter.reloadTimer = 0;
+    const ally = guarded.sim.spawnFriendly('rifleman', { x: 492, y: 400 }); ally.reloadTimer = 100_000; ally.grenades = 0;
+    guarded.enemy(492, 390);
+    expect(guarded.sim.step().some((event) => event.type === 'shot' && event.shooterId === guardedShooter.id && event.weapon === 'Rifle grenade launcher')).toBe(false);
+    ally.pos = { x: 700, y: 612 }; ally.prevPos = { ...ally.pos };
+    expect(guarded.sim.step()).toContainEqual(expect.objectContaining({ type: 'shot', shooterId: guardedShooter.id, weapon: 'Rifle grenade launcher' }));
+  });
+
+  it('prefers infantry over a closer vehicle with the flamethrower', () => {
+    const { sim, enemy } = fixture();
+    const shooter = sim.spawnFriendly('flamethrower', { x: 492, y: 612 }); shooter.reloadTimer = 0;
+    const tank = enemy(492, 520, 'vehicle');
+    const infantry = enemy(492, 530);
+    expect(sim.step()).toContainEqual(expect.objectContaining({ type: 'shot', shooterId: shooter.id, weapon: 'Flamethrower', targetId: infantry.id }));
+    expect(tank.health).toBeLessThan(280);
+  });
+
   it('launches a delayed grenade over solid cover, with splash damage and friendly fire', () => {
     const { sim, enemy, tick } = fixture();
     const shooter = sim.spawnFriendly('grenadier', { x: 492, y: 612 });

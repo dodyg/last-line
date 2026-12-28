@@ -62,7 +62,7 @@ describe('snapshot validation', () => {
     expect(migrated).toHaveProperty('snap');
     if ('error' in migrated) throw new Error(migrated.error);
     expect(migrated.snap.mines).toEqual([]);
-    expect(migrated.snap.schemaVersion).toBe(30);
+    expect(migrated.snap.schemaVersion).toBe(38);
     // v1 also predates the northern march: it restores on map 1 with nobody across.
     expect(migrated.snap.mapNumber).toBe(1);
     expect(migrated.snap.mapsCleared).toBe(0);
@@ -342,6 +342,30 @@ describe('storage wrapper', () => {
     expect(storage.status).toBe('memory');
     // Snapshot round-trips through the in-memory fallback.
     expect(loadSnapshot(storage)).toHaveProperty('snap');
+  });
+
+  it('keeps other keys writable when one key fails to persist', () => {
+    const base = new BrowserStorage();
+    const localStorage = {
+      getItem: (key: string) => base.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (key === KEYS.save && value.length > 100) throw new Error('quota exceeded');
+        base.setItem(key, value);
+      },
+      removeItem: (key: string) => base.removeItem(key),
+    };
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: localStorage });
+
+    const storage = new Storage();
+    const sim = new Simulation(9);
+    expect(saveSnapshot(storage, sim.snapshot())).toBe(false);
+    expect(storage.status).toBe('memory');
+    // The rejected save stays readable from memory instead of disappearing.
+    expect(loadSnapshot(storage)).toHaveProperty('snap');
+    // A quota error on the save key must not disable smaller preference writes.
+    savePrefs(storage, { ...DEFAULT_PREFS, muted: true });
+    expect(loadPrefs(storage).muted).toBe(true);
+    expect(base.getItem(KEYS.prefs)).not.toBeNull();
   });
 });
 

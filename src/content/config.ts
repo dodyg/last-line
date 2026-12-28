@@ -1,4 +1,5 @@
 import type { GameConfig } from '../simulation/types';
+import { BATTLEFIELD_CELL, BATTLEFIELD_PROFILES } from './map-sizes';
 
 /**
  * Central gameplay configuration. All values here are first-playable tuning
@@ -10,10 +11,16 @@ export const CONFIG: GameConfig = {
   barbedWire: { halfLength: 36, halfDepth: 8, speedMult: .3, routeCost: 6, cutSeconds: 6, cutReach: 12, seekRange: 100 },
   satchel: { fuseSeconds: 10, placementRange: 36, cost: 5, radius: 64, damage: 260, armorMult: 2, suppression: 100 },
   gunfireOrder: { memorySeconds: 12, retrySeconds: 1 },
-  field: { width: 960, height: 720 },
+  // Legacy/default dimensions for callers without a generated map. Runtime maps
+  // use the per-sector profile from map-sizes.ts.
+  field: { width: BATTLEFIELD_PROFILES.small.width, height: BATTLEFIELD_PROFILES.small.height },
   tickRate: 30,
+  vehicleSpeedMult: .9,
   infantryMovement: {
-    walkSpeedMult: .75, runSpeedMult: 1.8, runSeconds: 8, walkingRecoverySeconds: 16,
+    // Independent fractions of the role speed, including the crawl posture.
+    walkSpeedMult: .6375, runSpeedMult: 1.2825, crawlSpeedMult: .285,
+    fatigueThreshold: 70, fatiguePenalty: .15, exhaustionPenalty: .10,
+    runSeconds: 8, walkingRecoverySeconds: 16,
     restingRecoverySeconds: 10, minimumRunStamina: .25, enemyRunStamina: .75,
   },
   incomingFire: { artilleryWarningSeconds: 1, mortarWarningSeconds: .6, airSupportWarningSeconds: 4 },
@@ -44,7 +51,7 @@ export const CONFIG: GameConfig = {
     rowSpacing: 22,
     campaignMaps: 100,
     /** A full preparation period on arrival, so the new line can be sited. */
-    arrivalSeconds: 12,
+    arrivalSeconds: 30,
     /** The campaign map is secured after this many waves; then march north. */
     captureAfterWaves: 15,
     captureSeconds: 8,
@@ -60,7 +67,8 @@ export const CONFIG: GameConfig = {
     spacing: 46,
   },
   start: {
-    points: 12,
+    // The opening budget covers a medic, a Supply Officer and a mortarman.
+    points: 22,
     integrity: 20,
     squad: [
       { role: 'rifleman', pos: { x: 330, y: 600 } },
@@ -68,19 +76,32 @@ export const CONFIG: GameConfig = {
       { role: 'rifleman', pos: { x: 530, y: 620 } },
       { role: 'rifleman', pos: { x: 630, y: 600 } },
     ],
-    prepSeconds: 10,
+    prepSeconds: 30,
     // Give medics, Supply Officers, and repositioning orders time between attacks.
-    breakSeconds: 30,
+    breakSeconds: 45,
+    heavyLosses: 2, recoverySeconds: 60,
+    majorWaveInterval: 5, majorBreakSeconds: 75,
+    finalPrepSeconds: 90,
   },
   caps: {
-    friendly: 14,
+    // Legacy/default small-map cap; runtime recruitment uses the active profile's maxSquad.
+    friendly: BATTLEFIELD_PROFILES.small.maxSquad,
     liveEnemies: 26,
   },
   costs: {
-    recruit: { rifleman: 4, mg: 7, medic: 6, supply_officer: 6, at: 8, sniper: 10, engineer: 6, radio_engineer: 6, officer: 10, mortarman: 10, gun_truck: 25, scout: 6, heavy_mg: 12, assault_infantry: 8, at_gun: 18, grenadier: 9, flamethrower: 12 },
+    recruit: { rifleman: 4, mg: 7, medic: 6, supply_officer: 6, at: 8, sniper: 10, engineer: 6, radio_engineer: 6, officer: 10, mortarman: 10, gun_truck: 25, jeep_transport: 16, scout: 6, heavy_mg: 12, assault_infantry: 8, at_gun: 18, grenadier: 9, flamethrower: 12 },
+    duplicateRole: {
+      /** The first three living soldiers in a role cost the base price. */
+      includedCopies: 3,
+      /** Each further living copy adds 10% of the base cost. */
+      perDuplicate: 0.1,
+      /** No role becomes more than 1.5 times its base recruit cost. */
+      maxMultiplier: 1.5,
+    },
     sandbag: 3,
     barbedWire: 4,
     trench: 6,
+    shelter: 4,
     bunker: 10,
     mortarPit: 8,
     bridge: 7,
@@ -122,6 +143,7 @@ export const CONFIG: GameConfig = {
     movingAccuracyMult: 0.6,
     roadSpeedMult: 2,
   },
+  jeepTransport: { capacity: 4, boardRange: 80, roadSpeedMult: 1.5, maxDropoffs: 4, routeZoneRadius: 48, routeStopSeconds: 1.5, routeRetrySeconds: 1 },
   troopTransport: { capacity: 6, unloadSeconds: 1, dropMinY: 160, dropMaxY: 520, standOff: 120, roadSpeedMult: 1.5 },
   armoredVehicle: {
     movingAccuracyMult: 0.68,
@@ -207,6 +229,16 @@ export const CONFIG: GameConfig = {
      */
     minLandY: 280,
     observationRange: 520,
+    /**
+     * Player artillery and mortar fire gives the Axis battery a firing point to
+     * answer. This is a temporary response window, not a permanent escalation.
+     */
+    counterBattery: {
+      windowSeconds: 12,
+      chanceMult: 2,
+      maxChancePerSecond: 0.5,
+      scatterMult: 0.8,
+    },
   },
   foodSupply: {
     points: 5,
@@ -340,12 +372,14 @@ export const CONFIG: GameConfig = {
     sandbagSeconds: 2.5,
     barbedWireSeconds: 4,
     trenchSeconds: 6,
+    shelterSeconds: 4,
     mineSeconds: 3,
     bunkerSeconds: 12,
     mortarPitSeconds: 9,
     bridgeSeconds: 8,
   },
   bunker: { occupyRadius: 24, minSpacing: 64, accuracyMult: 0.3, health: 260 },
+  fortification: { sandbagHealth: 90, trenchHealth: 180, vehicleCrushPerSecond: 60, blastDamageMult: 1 },
   mortarPit: {
     occupyRadius: 18,
     minSpacing: 58,
@@ -354,6 +388,12 @@ export const CONFIG: GameConfig = {
     artillerySuppressionMult: 0.5,
     /** Reduces the normal 16-second interval to 11.2 seconds while occupied. */
     reloadTimeMult: 0.7,
+  },
+  shelter: {
+    halfLength: 44,
+    halfDepth: 28,
+    /** Larger than the 88-by-56 footprint diagonal, so shelters cannot overlap. */
+    minSpacing: 108,
   },
   /**
    * Hand grenades, carried by riflemen and combat engineers. They are the only
@@ -385,6 +425,28 @@ export const CONFIG: GameConfig = {
     throwAtCoveredTargets: true,
   },
   grenadeSupplies: { range: 36 },
+  comfortSupplies: {
+    range: 36,
+    cooldownSeconds: 45,
+    moraleThreshold: 80,
+    staminaThreshold: 0.8,
+    items: {
+      cigarettes: { morale: 9, stamina: 0.04 },
+      coffee: { morale: 3, stamina: 0.22 },
+      poncho: { morale: 5, stamina: 0.12 },
+      food: { morale: 4, stamina: 0.25 },
+      chocolate: { morale: 6, stamina: 0.1 },
+    },
+  },
+  supplyStock: { starting: 20, max: 30, waveClearCrates: 5, rationCrates: 5 },
+  weatherExposure: {
+    rates: { lightRain: .15, rain: .35, heavyRain: .7, lightFog: .08, fog: .15, heavyFog: .3, lightSnow: .2, snow: .45, heavySnow: .9 },
+    ponchoWeather: ['lightRain', 'rain', 'heavyRain', 'lightSnow', 'snow', 'heavySnow'],
+    threshold: 55,
+    recoveryPerSecond: 4,
+    moraleDrainPerSecond: 4,
+    staminaDrainPerSecond: .2,
+  },
   smoke: {
     radius: 72,
     durationSeconds: 8,
@@ -485,6 +547,9 @@ export const CONFIG: GameConfig = {
       generalStore: { cols: 3, rows: 2 },
       bar: { cols: 3, rows: 2 },
       barn: { cols: 4, rows: 2 },
+      windmill: { cols: 3, rows: 2 },
+      caravanserai: { cols: 5, rows: 3 },
+      pigeonTower: { cols: 2, rows: 2 },
     },
     health: {
       church: 1400,
@@ -498,6 +563,9 @@ export const CONFIG: GameConfig = {
       generalStore: 650,
       bar: 600,
       barn: 750,
+      windmill: 700,
+      caravanserai: 1300,
+      pigeonTower: 550,
     },
     counts: {
       church: { min: 1, max: 1 },
@@ -511,6 +579,9 @@ export const CONFIG: GameConfig = {
       generalStore: { min: 0, max: 1 },
       bar: { min: 0, max: 1 },
       barn: { min: 0, max: 0 },
+      windmill: { min: 0, max: 0 },
+      caravanserai: { min: 0, max: 0 },
+      pigeonTower: { min: 0, max: 0 },
     },
     minGapCells: 1,
     deploymentClearanceCells: 5,
@@ -549,7 +620,7 @@ export const CONFIG: GameConfig = {
   autosaveSeconds: 10,
   sandbagMinSpacing: 20,
   terrain: {
-    cell: 24,
+    cell: BATTLEFIELD_CELL,
     featureMin: 5,
     featureMax: 8,
     protectedTopRows: 3,

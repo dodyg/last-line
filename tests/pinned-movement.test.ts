@@ -38,7 +38,13 @@ describe('support traffic through a settled line', () => {
       sim.state.units.push(parked);
     }
     expect(sim.command({ type: 'move', unitId: friendly.id, pos: { x: 600, y: 600 } }).ok).toBe(true);
-    for (let tick = 0; tick < 360; tick++) sim.step();
+    const ticks = Math.ceil(12 * CONFIG.tickRate * .75 / CONFIG.infantryMovement.walkSpeedMult);
+    let furthest = friendly.pos.x;
+    for (let tick = 0; tick < ticks; tick++) {
+      sim.step();
+      expect(friendly.pos.x).toBeGreaterThanOrEqual(furthest);
+      furthest = friendly.pos.x;
+    }
     expect(friendly.pos.x).toBeGreaterThan(450);
   });
 });

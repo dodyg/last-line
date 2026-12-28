@@ -38,6 +38,18 @@ describe('specialist roles', () => {
     expect(Simulation.fromSnapshot(sim.snapshot()).weaponOf(unit)).toEqual(sim.weaponOf(unit));
   });
 
+  it('equips assault infantry with smoke grenades', () => {
+    const { sim } = fixture();
+    const assault = sim.spawnFriendly('assault_infantry', { x: 492, y: 612 });
+    expect(assault.smokeGrenades).toBe(CONFIG.smoke.startingGrenades);
+    expect(sim.command({ type: 'smoke', unitId: assault.id, pos: { x: 492, y: 500 } }).ok).toBe(true);
+    expect(assault.smokeGrenades).toBe(CONFIG.smoke.startingGrenades - 1);
+    const legacy = sim.snapshot(); delete legacy.units.at(-1)!.smokeGrenades;
+    const checked = validateSnapshot(JSON.parse(JSON.stringify(legacy)));
+    if ('error' in checked) throw new Error(checked.error);
+    expect(checked.snap.units.at(-1)!.smokeGrenades).toBe(CONFIG.smoke.startingGrenades);
+  });
+
   it.each(['heavy_mg','at_gun'] as FriendlyRole[])('%s deploys before firing and packs before moving', (role) => {
     const { sim, enemy, tick } = fixture();
     const crew = sim.spawnFriendly(role, { x: 492, y: 612 });

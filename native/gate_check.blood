@@ -1,0 +1,202 @@
+namespace lastline
+
+// The milestone gate plays one generated sector through the final wave and the
+// north exit with a planned squad action, a building collapse and a casualty.
+// The same scripted player drives the windowed loop (LASTLINE_GATE_TEST) and
+// this headless check, so both runs must report identical results.
+//
+// The script selects the four starting riflemen, enters planning, stages a
+// route to the northern edge of the village, commits the order, and calls each
+// wave as soon as preparation begins. The reference fixture's integrity boosts
+// apply before waves five and twelve. After the last wave the script recruits a
+// replacement in the deployment zone and marches every survivor across the
+// northern exit.
+
+@derive(Copy)
+priv struct GateInput {
+    key: i32 = 0
+    pointer: Point = Point { x: 0.0, y: 0.0 }
+    shift: bool = false
+    finished: bool = false
+}
+
+priv fn gate_policy(phase: u64, raised: bool, b: Battle, d: Defense, sector: Sector,
+    selected: [u64], planning: bool) -> GateInput {
+    if phase < 4 {
+        let unit = sector.initial.units[phase]
+        return GateInput { key: 1, pointer: projected(sector.grid, unit.pos, raised), shift: phase > 0 }
+    }
+    if phase == 4 { return GateInput { key: 112 } }
+    if phase == 5 { return GateInput { key: 2, pointer: Point { x: 432.0, y: 324.0 } } }
+    if phase == 6 { return GateInput { key: 112 } }
+    if phase == 7 { return GateInput { key: 99 } }
+    if b.map_number >= 2 { return GateInput { finished: true } }
+    if b.active { return GateInput {} }
+    if captured(d, sector) {
+        let living = false
+        for unit in sector.initial.units { if unit.health > 0.0 { living = true } }
+        if !living {
+            return GateInput { key: 114, pointer: Point { x: width(sector.grid) * 0.5,
+                y: height(sector.grid) - 120.0 } }
+        }
+        for unit in sector.initial.units {
+            if unit.health > 0.0 && !selected_id(selected, unit.id) {
+                return GateInput { key: 1, pointer: projected(sector.grid, unit.pos, raised),
+                    shift: !selected.is_empty() }
+            }
+        }
+        let north = Point { x: width(sector.grid) * 0.5, y: 36.0 }
+        for unit in sector.initial.units {
+            if unit.health > 0.0 && selected_id(selected, unit.id) && !unit.pinned && unit.route.is_empty() {
+                return GateInput { key: 2, pointer: north }
+            }
+        }
+        return GateInput {}
+    }
+    GateInput { key: 99 }
+}
+
+priv fn gate_inside(pointer: Point) -> bool {
+    pointer.x >= 0.0 && pointer.x < 960.0 && pointer.y >= 0.0 && pointer.y < 720.0
+}
+
+priv fn gate_select(sector: Sector, selected: Vec<u64>, pointer: Point, raised: bool, shift: bool) -> Vec<u64> {
+    let pos = pick_ground(sector.grid, pointer, raised)
+    let clicked: Option<u64> = .None
+    for unit in sector.initial.units {
+        if unit.health > 0.0 && distance2(unit.pos, pos) < 400.0 { clicked = .Some(unit.id) }
+    }
+    choose_selection(selected.view_of(), clicked, shift)
+}
+
+priv fn gate_order(mut sector: Sector, selected: [u64], pointer: Point, raised: bool, running: bool) {
+    let pos = pick_ground(sector.grid, pointer, raised)
+    if snap(sector.grid, pos, 2) is .Some(goal) {
+        for unit in mut sector.initial.units {
+            if selected_id(selected, unit.id) && unit.health > 0.0 && !unit.pinned {
+                unit.route = route(sector.grid, unit.pos, goal)
+                unit.running = running && !unit.crawling && unit.stamina > 0.0
+            }
+        }
+    }
+}
+
+priv fn gate_report(tick: u64, d: Defense, collapsed: u64, losses: u64, boosts: u64, frames: u64,
+    survivors: u64) -> str {
+    "Gate: tick=$tick cleared=${d.cleared} points=${d.points} integrity=${d.integrity} score=${d.score} collapsed=$collapsed losses=$losses boosts=$boosts frames=$frames survivors=$survivors"
+}
+
+priv fn gate_verify(b: Battle, d: Defense, sector: Sector, collapsed: u64, losses: u64,
+    staged: bool, frozen: bool, moved: bool) -> u8 {
+    if b.map_number != 2 || d.points == 0 || d.score == 0 { return 2 }
+    if !staged || !frozen || !moved { return 3 }
+    if collapsed == 0 || losses == 0 { return 4 }
+    if sector.initial.units.is_empty() { return 5 }
+    if sector.grid.cols != 60 || sector.grid.rows != 40 || sector.grid.cell != 24 { return 6 }
+    for unit in sector.initial.units {
+        if unit.pos.x < 0.0 || unit.pos.x >= width(sector.grid) || unit.pos.y < 0.0 ||
+            unit.pos.y >= height(sector.grid) ||
+            sector.grid.blocked[index_at(unit.pos, sector.grid)] != 0 { return 7 }
+    }
+    0
+}
+
+priv fn gate_check(mut sector: Sector, next: Battlefield) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let next_seed = map_terrain_seed(sector.initial.seed, 2)
+    if next_seed != next.seed { return 1 }
+    let first_size = if sector.grid.cols == 80 { "large" }
+        else if sector.grid.cols == 60 { "medium" } else { "small" }
+    sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    prepare(mut sector)
+    let b = Battle { rng: sector.initial.seed }
+    let selected: Vec<u64> = []
+    let planning = false
+    let phase: u64 = 0
+    let frame: u64 = 0
+    let last_right = -10000.0
+    let right_x: f64 = 0.0
+    let right_y: f64 = 0.0
+    let boosts: u64 = 0
+    let collapsed: u64 = 0
+    let losses: u64 = 0
+    let plan_tick: u64 = 0
+    let plan_origin = sector.initial.units[0].pos
+    let route_staged = false
+    let staged_frozen = false
+    let moved_after_plan = false
+    while b.map_number < 2 && frame < 30000 {
+        frame += 1
+        let now = (frame + 1).to_f64() * 250.0
+        if !b.active && d.integrity > 0 && !captured(d, sector) &&
+            (d.cleared == 4 || d.cleared == 11) && d.integrity < 100 {
+            d.integrity = 100
+            boosts += 1
+        }
+        let input = gate_policy(phase, true, b, d, sector, selected.view_of(), planning)
+        if phase == 6 && planning {
+            route_staged = !sector.initial.units[0].route.is_empty()
+            staged_frozen = b.tick == plan_tick
+        }
+        if input.key == 1 && gate_inside(input.pointer) && d.integrity > 0 {
+            selected = gate_select(sector, selected, input.pointer, true, input.shift)
+        }
+        if input.key == 2 && gate_inside(input.pointer) && d.integrity > 0 {
+            let pos = pick_ground(sector.grid, input.pointer, true)
+            let double = is_double_right(now, last_right, pos.x, pos.y, right_x, right_y)
+            gate_order(mut sector, selected.view_of(), input.pointer, true, double)
+            last_right = now
+            right_x = pos.x
+            right_y = pos.y
+        }
+        if input.key == 112 && d.integrity > 0 {
+            if planning {
+                planning = false
+            } else {
+                planning = true
+                plan_tick = b.tick
+            }
+        }
+        if input.key == 114 && d.integrity > 0 && !planning && gate_inside(input.pointer) {
+            let pos = pick_ground(sector.grid, input.pointer, true)
+            if sector.initial.units.len() + b.crossed.len() + b.recovering.len() < roster_limit(sector.grid) &&
+                deploy(mut sector, mut d, pos) is .Some(id) {
+                selected.clear()
+                selected.push(id)
+            }
+        }
+        if input.key == 99 && d.integrity > 0 && !planning && !b.active && !captured(d, sector) {
+            let _ = begin(mut b, mut d, sector)
+        }
+        let crossed = b.crossed.len()
+        let before_map = b.map_number
+        if !planning && d.integrity > 0 {
+            for _ in 0..5 {
+                step(mut b, mut d, mut sector)
+                cross_north(mut b, mut sector, mut d)
+            }
+        }
+        if phase >= 6 && !planning && d.integrity > 0 && b.map_number == 1 {
+            let unit = sector.initial.units[0]
+            if unit.health > 0.0 && distance2(unit.pos, plan_origin) > 1.0 { moved_after_plan = true }
+        }
+        if before_map != b.map_number || crossed != b.crossed.len() { selected.clear() }
+        if b.map_number == 1 {
+            let dead: u64 = 0
+            for unit in sector.initial.units { if unit.health <= 0.0 { dead += 1 } }
+            if dead > losses { losses = dead }
+            let ruined: u64 = 0
+            for site in sector.grid.buildings { if site.destroyed { ruined += 1 } }
+            if ruined > collapsed { collapsed = ruined }
+        }
+        if phase < 8 { phase += 1 }
+    }
+    let survivors: u64 = sector.initial.units.len()
+    let report = gate_report(b.tick, d, collapsed, losses, boosts, frame, survivors)
+    std.sys.Stdio.write_out("$report\n")?
+    if sector.initial.seed != next_seed { return 8 }
+    let problem = gate_verify(b, d, sector, collapsed, losses, route_staged, staged_frozen, moved_after_plan)
+    if problem != 0 { return problem }
+    std.sys.Stdio.write_out("Verified generated sector gate through wave 15 and north exit\n")?
+    0
+}

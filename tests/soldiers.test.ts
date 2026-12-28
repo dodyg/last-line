@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/content/config';
+import { getContent } from '../src/content/validate';
 import { validateSnapshot } from '../src/persistence';
 import { Simulation, sec } from '../src/simulation/simulation';
 import { soldierName, soldierRank } from '../src/simulation/soldiers';
@@ -16,6 +17,31 @@ describe('soldier identity and service records', () => {
     expect(soldierRank(0).name).toBe('Private');
     expect(soldierRank(3).name).toBe('Sergeant');
     expect(soldierRank(100).level).toBe(CONFIG.xp.maxLevel);
+  });
+
+  it('rolls starting accuracy from a private seed/id hash without spending combat RNG', () => {
+    const sim = new Simulation(42), twin = new Simulation(42);
+    expect(twin.state.units.map((u) => u.accuracySkill)).toEqual(sim.state.units.map((u) => u.accuracySkill));
+    const rifleBaseline = getContent().friendly.rifleman.initialAccuracySkill;
+    for (const unit of sim.state.units) {
+      expect(Math.abs(unit.accuracySkill - rifleBaseline)).toBeLessThanOrEqual(CONFIG.xp.startingSkillVariation + 1e-9);
+    }
+
+    sim.state.points = 100;
+    const beforeRecruit = sim.state.rng.s;
+    expect(sim.command({ type: 'recruit', role: 'medic', pos: { x: 400, y: 660 } }).ok).toBe(true);
+    expect(sim.state.rng.s).toBe(beforeRecruit);
+    const medic = sim.state.units.at(-1)!;
+    const medicBaseline = getContent().friendly.medic.initialAccuracySkill;
+    expect(Math.abs(medic.accuracySkill - medicBaseline)).toBeLessThanOrEqual(CONFIG.xp.startingSkillVariation + 1e-9);
+
+    const twin2 = new Simulation(42); twin2.state.points = 100;
+    expect(twin2.command({ type: 'recruit', role: 'medic', pos: { x: 400, y: 660 } }).ok).toBe(true);
+    expect(twin2.state.units.at(-1)!.accuracySkill).toBe(medic.accuracySkill);
+
+    const beforeEnemy = sim.state.rng.s;
+    sim.spawnEnemy('rifle', { x: 480, y: 200 });
+    expect(sim.state.rng.s).toBe(beforeEnemy);
   });
 
   it('counts deaths and breakthroughs once, keeps them separate, and restores the totals', () => {

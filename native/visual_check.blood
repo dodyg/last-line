@@ -1,0 +1,199 @@
+namespace lastline
+
+// Visual audit captures: all 11 regions across the four seasons, then unit
+// markers, obstruction cutaways, damage and motion at 1x, 2x and 4x zoom.
+priv fn visual_sector(fixture: Sector, country: u8, season: str, seed: u32) -> Sector {
+    let code = campaign_country_code(country)
+    let grid = generate_terrain_grid(seed, true, code, "medium", season)
+    let units: Vec<Soldier> = []
+    for i in 0..fixture.initial.units.len() {
+        let pos = arrival_point(grid, i)
+        units.push(Soldier { id: 100 + i, pos, lane: pos.x, health: 100.0, specialty: 0, role: 0,
+            identity_seed: seed, training: training(seed, 100 + i, 0.92), grenades: 4 })
+    }
+    let sector = Sector { grid, initial: Deployment { units, points: 22, integrity: 20, nextEntityId: 110, seed },
+        waves: fixture.waves.clone() }
+    prepare(mut sector)
+    sector
+}
+
+priv fn visual_camera(grid: Grid, target: Point, zoom: f64) -> Camera {
+    let view_w = 1120.0 / zoom
+    let view_h = 720.0 / zoom
+    let right = width(grid) - view_w
+    let bottom = height(grid) - view_h
+    let x = if right <= 0.0 { right / 2.0 } else { std.num.clamp(target.x - view_w / 2.0, 0.0, right) }
+    let y = if bottom <= 0.0 { bottom / 2.0 } else { std.num.clamp(target.y - view_h / 2.0, 0.0, bottom) }
+    Camera { x, y, zoom, map_width: width(grid), map_height: height(grid) }
+}
+
+priv fn visual_capture(mut scene: Scene, sector: Sector, d: Defense, b: Battle, camera: Camera,
+    selected: [u64], show_range: bool, fade: bool, path: str) -> bool needs { Desktop } {
+    if Desktop.frame() != 1 { return false }
+    scene.show_range = show_range
+    scene.fade = fade
+    Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+    if !fade || selected.is_empty() { Desktop.focus(-9999.0, -9999.0, -9999.0) }
+    draw(mut scene, sector, b, d, camera.zoom.to_f32(), selected, false, true, false, "")
+    sidebar(ConsoleState {}, sector, d, selected)
+    let bytes = std.bytes.of_str(path)
+    let ok = Desktop.capture_named(bytes.view_of())
+    Desktop.present()
+    ok
+}
+
+priv fn visual_matrix(fixture: Sector, dir: str) -> u8 needs { Desktop, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let ready = try {
+        std.sys.Fs.make_dir_all(dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !ready { return 1 }
+    if !Desktop.gpu_ready() { return 2 }
+    let countries: Vec<str> = ["france", "belgium", "italy", "germany", "luxembourg", "netherlands",
+        "morocco", "algeria", "tunisia", "libya", "egypt"]
+    let seasons: Vec<str> = ["spring", "summer", "autumn", "winter"]
+    let seed: u32 = 2026
+    let written: u64 = 0
+    for ci in 0..countries.len() {
+        let code = countries[ci]
+        let country = ci.to_u8()
+        for si in 0..seasons.len() {
+            let season = seasons[si]
+            let sector = visual_sector(fixture, country, season, seed)
+            apply_weather(mut sector.grid, "clear")
+            let d = Defense { points: 22, integrity: 20,
+                campaign: Campaign { country, run_mode: 0, base_seed: seed, maps_cleared: 0 } }
+            let b = Battle { rng: seed, tick: 600 }
+            let scene = Scene {}
+            scene.preview_season = season.clone()
+            scene.weather_motion = true
+            scene.ambient = true
+            let camera = sector_camera(sector.grid)
+            let selected: Vec<u64> = []
+            let path = "$dir/native-$code-$season.png"
+            if !visual_capture(mut scene, sector, d, b, camera, selected.view_of(), false, false, path) { return 3 }
+            written += 1
+        }
+    }
+
+    let sector = visual_sector(fixture, 2, "summer", seed)
+    apply_weather(mut sector.grid, "clear")
+    let centre = snap(sector.grid, Point { x: width(sector.grid) * 0.5, y: height(sector.grid) * 0.58 }, 6)
+        .unwrap_or(Point { x: width(sector.grid) * 0.5, y: height(sector.grid) * 0.58 })
+    let offsets: Vec<Point> = [Point { x: 0.0, y: 0.0 }, Point { x: 38.0, y: -22.0 },
+        Point { x: -58.0, y: 18.0 }, Point { x: -58.0, y: -20.0 }]
+    for i in 0..sector.initial.units.len() {
+        let at = snap(sector.grid, Point { x: centre.x + offsets[i].x, y: centre.y + offsets[i].y }, 3).unwrap_or(centre)
+        sector.initial.units[i].pos = at
+        sector.initial.units[i].lane = at.x
+        sector.initial.units[i].route.clear()
+        sector.initial.units[i].running = false
+        sector.initial.units[i].order = .None
+    }
+    if sector.initial.units.len() >= 4 {
+        sector.initial.units[2].specialty = 10
+        sector.initial.units[2].role = 6
+        sector.initial.units[2].health = 155.0
+        sector.initial.units[3].specialty = 11
+        sector.initial.units[3].role = 5
+        sector.initial.units[3].health = 135.0
+    }
+    sector.grid.works.push(FieldWork { id: 500, kind: 1, pos: Point { x: centre.x, y: centre.y - 58.0 },
+        remaining: 0, health: 90.0 })
+    let enemy = Soldier { id: 300, role: 0, pos: Point { x: centre.x, y: centre.y - 148.0 }, health: 70.0, lane: centre.x }
+    let tank = Soldier { id: 301, role: 8, pos: Point { x: centre.x + 172.0, y: centre.y - 118.0 }, health: 280.0,
+        lane: centre.x + 172.0 }
+    let b = Battle { rng: seed, tick: 600, attackers: [enemy, tank] }
+    let d = Defense { points: 22, integrity: 20,
+        campaign: Campaign { country: 2, run_mode: 0, base_seed: seed, maps_cleared: 0 } }
+    let scene = Scene {}
+    scene.preview_season = "summer"
+    scene.weather_motion = true
+    scene.ambient = true
+    let selected_unit: Vec<u64> = [sector.initial.units[0].id]
+    let zooms: Vec<f64> = [1.0, 2.0, 4.0]
+    let labels: Vec<str> = ["1x", "2x", "4x"]
+
+    // Markers: range ring, enemy contact marker, cover bar, health bar and selection.
+    for zi in 0..zooms.len() {
+        let camera = visual_camera(sector.grid, sector.initial.units[0].pos, zooms[zi])
+        let path = "$dir/native-markers-${labels[zi]}.png"
+        if !visual_capture(mut scene, sector, d, b, camera, selected_unit.view_of(), true, false, path) { return 4 }
+        written += 1
+    }
+
+    // Cutaway: the selected soldier stands behind the first building so the
+    // obstruction fade opens a stippled sight window at each zoom.
+    if !sector.grid.buildings.is_empty() {
+        let site = sector.grid.buildings[0]
+        let raw = Point { x: site.pos.x + site.cols.to_f64() * 12.0, y: site.pos.y - 12.0 }
+        if snap(sector.grid, raw, 3) is .Some(at) {
+            sector.initial.units[1].pos = at
+            sector.initial.units[1].lane = at.x
+        }
+        let cutout: Vec<u64> = [sector.initial.units[1].id]
+        for zi in 0..zooms.len() {
+            let camera = visual_camera(sector.grid, sector.initial.units[1].pos, zooms[zi])
+            let path = "$dir/native-cutaway-${labels[zi]}.png"
+            if !visual_capture(mut scene, sector, d, b, camera, cutout.view_of(), false, true, path) { return 5 }
+            written += 1
+        }
+    }
+
+    // Damage: heavily damaged building, scorch and a wreck at multiple zooms.
+    if !sector.grid.buildings.is_empty() {
+        let index = if sector.grid.buildings.len() > 1 { 1 } else { 0 }
+        let site = sector.grid.buildings[index]
+        let max_hp = building_max_health(site)
+        let _hurt = damage_building(mut sector.grid, index, max_hp * 0.72)
+        let target = building_centre(sector.grid, sector.grid.buildings[index])
+        scorch(mut sector.grid, target)
+        record_wreck(mut sector.grid, Soldier { id: 900, role: 8, pos: Point { x: target.x + 46.0, y: target.y + 24.0 },
+            health: 0.0, lane: target.x + 46.0 }, b.tick)
+        let none: Vec<u64> = []
+        for zi in 0..zooms.len() {
+            let camera = visual_camera(sector.grid, target, zooms[zi])
+            let path = "$dir/native-damage-${labels[zi]}.png"
+            if !visual_capture(mut scene, sector, d, b, camera, none.view_of(), false, false, path) { return 6 }
+            written += 1
+        }
+    }
+
+    // Motion: let the squad and vehicles walk north for fifteen ticks so stride
+    // and tread state are established, then capture the same pose at each zoom.
+    for i in 0..sector.initial.units.len() {
+        let pos = sector.initial.units[i].pos
+        if snap(sector.grid, Point { x: pos.x, y: pos.y - 130.0 }, 4) is .Some(dest) {
+            let path = route(sector.grid, pos, dest)
+            if !path.is_empty() { sector.initial.units[i].route = path }
+        }
+    }
+    let seed_camera = visual_camera(sector.grid, centre, 1.0)
+    Desktop.view(seed_camera.x.to_f32(), seed_camera.y.to_f32(), seed_camera.zoom.to_f32())
+    Desktop.focus(-9999.0, -9999.0, -9999.0)
+    let _frame = Desktop.frame()
+    let none: Vec<u64> = []
+    draw(mut scene, sector, b, d, 1.0, none.view_of(), false, false, false, "")
+    for _ in 0..15 {
+        for i in 0..sector.initial.units.len() {
+            if !sector.initial.units[i].route.is_empty() {
+                let _moved = advance_unit(mut sector.initial.units[i], sector.grid, 34.0, b.tick)
+            } else {
+                // Vehicles keep their manual lane: roll them a few pixels north
+                // so the tread and hull motion pose is captured too.
+                sector.initial.units[i].pos.y -= 1.0
+            }
+        }
+        b.tick += 1
+    }
+    for zi in 0..zooms.len() {
+        let camera = visual_camera(sector.grid, centre, zooms[zi])
+        let path = "$dir/native-motion-${labels[zi]}.png"
+        if !visual_capture(mut scene, sector, d, b, camera, none.view_of(), false, false, path) { return 7 }
+        written += 1
+    }
+    std.sys.Stdio.write_out("Wrote $written visual captures to $dir\n")?
+    0
+}

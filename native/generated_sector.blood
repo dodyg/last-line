@@ -1,0 +1,389 @@
+namespace lastline
+
+// Validation for generated battlefields. These checks exercise the same grid,
+// path, sight and building helpers used by the game, so every campaign region
+// and footprint is proven playable rather than only shape-valid.
+
+priv fn generated_start_positions(grid: Grid, count: u64) -> Vec<Point> {
+    let spread = width(grid) / 960.0
+    let line_y = height(grid) - 80.0
+    let positions: Vec<Point> = []
+    for index in 0..count {
+        let offset = index.to_f64() - (count - 1).to_f64() * 0.5
+        let x = width(grid) * 0.5 + offset * 100.0 * spread
+        let y = line_y - if index == 0 || index == count - 1 { 40.0 } else { 20.0 }
+        positions.push(Point { x, y })
+    }
+    positions
+}
+
+priv fn generated_road_touches(a: Road, b: Road) -> bool {
+    if a.points.len() < 2 || b.points.len() < 2 { return false }
+    for i in 1..a.points.len() {
+        let start = a.points[i - 1]
+        let end = a.points[i]
+        let length = std.f64.sqrt(distance2(start, end))
+        let steps = std.num.max(1, std.f64.ceil(length / 8.0).to_u64())
+        for step in 0..=steps {
+            let f = step.to_f64() / steps.to_f64()
+            let point = Point { x: start.x + (end.x - start.x) * f,
+                y: start.y + (end.y - start.y) * f }
+            if distance_to_road(b, point) <= 6.0 { return true }
+        }
+    }
+    false
+}
+
+priv fn generated_roads_connected(roads: Vec<Road>) -> bool {
+    if roads.is_empty() { return false }
+    let connected = Vec.filled<bool>(roads.len(), false)
+    connected[0] = true
+    let total: u64 = 1
+    let changed = true
+    while changed && total < roads.len() {
+        changed = false
+        for i in 0..roads.len() {
+            if connected[i] { continue }
+            for j in 0..roads.len() {
+                if !connected[j] { continue }
+                if generated_road_touches(roads[i], roads[j]) {
+                    connected[i] = true
+                    total += 1
+                    changed = true
+                    break
+                }
+            }
+        }
+    }
+    total == roads.len()
+}
+
+priv fn generated_validate_roads(grid: Grid) -> u8 {
+    if grid.roads.len() < 2 { return 1 }
+    let north = false
+    let south = false
+    for road in grid.roads {
+        if road.points.len() < 2 || road.halfWidth <= 0.0 { return 2 }
+        for point in road.points {
+            if point.y == 0.0 { north = true }
+            if point.y == height(grid) { south = true }
+        }
+    }
+    if !generated_roads_connected(grid.roads) { return 3 }
+    if !north { return 4 }
+    if !south { return 5 }
+    let total_width = width(grid)
+    let total_height = height(grid)
+    for road in grid.roads {
+        for i in 1..road.points.len() {
+            let start = road.points[i - 1]
+            let end = road.points[i]
+            let length = std.f64.sqrt(distance2(start, end))
+            let steps = std.num.max(1, std.f64.ceil(length / 8.0).to_u64())
+            for step in 0..=steps {
+                let f = step.to_f64() / steps.to_f64()
+                let point = Point { x: start.x + (end.x - start.x) * f,
+                    y: start.y + (end.y - start.y) * f }
+                if point.x < 0.0 || point.y < 0.0 || point.x >= total_width || point.y >= total_height { continue }
+                let index = index_at(point, grid)
+                if grid.blocked[index] != 0 { return 6 }
+            }
+        }
+    }
+    0
+}
+
+priv fn generated_building_kind(kind: str) -> bool {
+    kind == "church" || kind == "castle" || kind == "hospital" || kind == "house" ||
+        kind == "school" || kind == "restaurant" || kind == "bakery" || kind == "clinic" ||
+        kind == "generalStore" || kind == "bar" || kind == "barn" || kind == "windmill" ||
+        kind == "caravanserai" || kind == "pigeonTower"
+}
+
+priv fn generated_validate_buildings(grid: Grid) -> u8 {
+    if grid.buildings.is_empty() { return 1 }
+    let cell = grid.cell.to_f64()
+    for i in 0..grid.buildings.len() {
+        let site = grid.buildings[i]
+        if !generated_building_kind(site.kind) || site.name == "" || site.cols == 0 || site.rows == 0 ||
+            site.floors == 0 || (site.roofStyle != "flat" && site.roofStyle != "pitched") { return 2 }
+        if site.cols != gen_building_cols(site.kind) || site.rows != gen_building_rows(site.kind) { return 3 }
+        if site.maxHealth <= 0.0 || site.health != site.maxHealth ||
+            site.health != gen_building_health(site.kind) || site.destroyed { return 4 }
+        let col0 = (site.pos.x / cell).to_i64()
+        let row0 = (site.pos.y / cell).to_i64()
+        if col0 < 0 || row0 < 0 || site.pos.x != col0.to_f64() * cell ||
+            site.pos.y != row0.to_f64() * cell { return 5 }
+        if col0.to_u64() + site.cols > grid.cols || row0.to_u64() + site.rows > grid.rows { return 6 }
+        if site.pos.y + site.rows.to_f64() * cell >= height(grid) - 160.0 { return 7 }
+        for r in 0..site.rows {
+            for c in 0..site.cols {
+                let index = (row0.to_u64() + r) * grid.cols + col0.to_u64() + c
+                if grid.blocked[index] != 1 || grid.kinds[index] != 7 { return 8 }
+            }
+        }
+        for j in (i + 1)..grid.buildings.len() {
+            let other = grid.buildings[j]
+            let overlap = site.pos.x < other.pos.x + other.cols.to_f64() * cell &&
+                site.pos.x + site.cols.to_f64() * cell > other.pos.x &&
+                site.pos.y < other.pos.y + other.rows.to_f64() * cell &&
+                site.pos.y + site.rows.to_f64() * cell > other.pos.y
+            if overlap { return 9 }
+        }
+    }
+    0
+}
+
+priv fn generated_validate_inventory(grid: Grid, seed: u32, country: str, size: str, season: str) -> u8 {
+    let profile = gen_profile(size)
+    if grid.cols != profile.cols || grid.rows != profile.rows || grid.cell != profile.cell { return 1 }
+    if !valid_grid(grid, 1) { return 2 }
+    let weather = gen_weather(seed, country, season)
+    if grid.rainIntensity != gen_weather_rain(weather) || grid.movementMult != gen_weather_movement(weather) ||
+        grid.visibilityMult != gen_weather_visibility(weather) { return 3 }
+    if grid.mud.is_empty() { return 4 }
+    for row in 0..3u64 {
+        for col in 0..grid.cols {
+            if grid.blocked[row * grid.cols + col] != 0 { return 5 }
+        }
+    }
+    for row in (grid.rows - 4)..grid.rows {
+        for col in 0..grid.cols {
+            if grid.blocked[row * grid.cols + col] != 0 { return 5 }
+        }
+    }
+    for row in 0..grid.rows {
+        if grid.blocked[row * grid.cols + 1] != 0 ||
+            grid.blocked[row * grid.cols + grid.cols - 2] != 0 { return 6 }
+    }
+    if grid.elevation.heights.is_empty() || grid.elevation.cols != grid.cols * 2 + 1 ||
+        grid.elevation.rows != grid.rows * 2 + 1 || grid.elevation.cell != 12 ||
+        grid.elevation.heights.len() != grid.elevation.cols * grid.elevation.rows { return 7 }
+    let peak: f64 = 0.0
+    for height_value in grid.elevation.heights {
+        if height_value > peak { peak = height_value }
+    }
+    if peak <= 0.0 { return 8 }
+    let seen = Vec.filled<bool>(28, false)
+    let distinct: u64 = 0
+    for kind in grid.kinds {
+        if kind >= 28 { return 9 }
+        if !seen[kind] {
+            seen[kind] = true
+            distinct += 1
+        }
+    }
+    if distinct < 8 { return 10 }
+    let roads = generated_validate_roads(grid)
+    if roads != 0 { return 10 + roads }
+    let buildings = generated_validate_buildings(grid)
+    if buildings != 0 { return 20 + buildings }
+    0
+}
+
+priv fn generated_validate_spawns(grid: Grid) -> u8 {
+    let y_min = height(grid) - 160.0
+    let y_max = height(grid) - 12.0
+    for point in generated_start_positions(grid, 4) {
+        if point.x <= 0.0 || point.x >= width(grid) || point.y < y_min || point.y > y_max { return 1 }
+        let .Some(dest) = snap(grid, point, 2) else { return 2 }
+        if dest.x <= 0.0 || dest.x >= width(grid) || dest.y < y_min || dest.y > y_max { return 3 }
+    }
+    for i in 0..(grid.cols / 2 - 1) {
+        let x = 36.0 + i.to_f64() * 48.0
+        let entry = Point { x, y: 0.0 }
+        if !open_cell(grid, (entry.x / grid.cell.to_f64()).to_i64(), 0) { return 4 }
+    }
+    0
+}
+
+priv fn generated_validate_reachability(grid: Grid) -> u8 {
+    let north = Point { x: 36.0, y: 36.0 }
+    for point in generated_start_positions(grid, 4) {
+        if route(grid, point, north).is_empty() { return 1 }
+    }
+    let .Some(defense) = snap(grid, Point { x: width(grid) * 0.5, y: height(grid) - 120.0 }, 3) else { return 2 }
+    if route(grid, north, defense).is_empty() { return 3 }
+    0
+}
+
+priv fn generated_collapse_flanks(grid: Grid, site: Building, direction: u64) -> Option<Vec<Point>> {
+    let cell = grid.cell.to_f64()
+    let x = site.pos.x
+    let y = site.pos.y
+    let w = site.cols.to_f64() * cell
+    let h = site.rows.to_f64() * cell
+    if direction == 0 {
+        let a = Point { x: x - 50.0, y: y + h * 0.5 }
+        let b = Point { x: x + w + 50.0, y: y + h * 0.5 }
+        if a.x < 24.0 || a.y < 24.0 || a.x > width(grid) - 24.0 || a.y > height(grid) - 24.0 ||
+            b.x < 24.0 || b.y < 24.0 || b.x > width(grid) - 24.0 || b.y > height(grid) - 24.0 { return .None }
+        return .Some([a, b])
+    }
+    let a = Point { x: x + w * 0.5, y: y - 50.0 }
+    let b = Point { x: x + w * 0.5, y: y + h + 50.0 }
+    if a.x < 24.0 || a.y < 24.0 || a.x > width(grid) - 24.0 || a.y > height(grid) - 24.0 ||
+        b.x < 24.0 || b.y < 24.0 || b.x > width(grid) - 24.0 || b.y > height(grid) - 24.0 { return .None }
+    .Some([a, b])
+}
+
+// Temporarily clear one building's footprint so line_of_sight can test
+// whether its collapse opens the sightline between the two flank points.
+priv fn generated_los_without_site(mut grid: Grid, a: Point, b: Point, site: Building) -> bool {
+    let cell = grid.cell.to_f64()
+    let col0 = (site.pos.x / cell).to_u64()
+    let row0 = (site.pos.y / cell).to_u64()
+    let saved: Vec<u64> = []
+    for r in 0..site.rows {
+        for c in 0..site.cols {
+            let index = (row0 + r) * grid.cols + col0 + c
+            saved.push(grid.blocked[index])
+            grid.blocked[index] = 0
+        }
+    }
+    let clear = line_of_sight(grid, a, b, 12.0, 12.0)
+    let at: u64 = 0
+    for r in 0..site.rows {
+        for c in 0..site.cols {
+            grid.blocked[(row0 + r) * grid.cols + col0 + c] = saved[at]
+            at += 1
+        }
+    }
+    clear
+}
+
+priv fn generated_collapse_candidate(mut grid: Grid) -> u64 {
+    for i in 0..grid.buildings.len() {
+        let site = grid.buildings[i]
+        for direction in 0..2u64 {
+            let .Some(points) = generated_collapse_flanks(grid, site, direction) else { continue }
+            let a = points[0]
+            let b = points[1]
+            if line_of_sight(grid, a, b, 12.0, 12.0) { continue }
+            if !generated_los_without_site(mut grid, a, b, site) { continue }
+            if grid.blocked[index_at(a, grid)] != 0 || grid.blocked[index_at(b, grid)] != 0 { continue }
+            return i * 2 + direction + 1
+        }
+    }
+    0
+}
+
+priv fn generated_blocked_count(grid: Grid) -> u64 {
+    let count: u64 = 0
+    for value in grid.blocked { if value != 0 { count += 1 } }
+    count
+}
+
+priv fn generated_validate_destruction(mut grid: Grid) -> u8 {
+    let candidate = generated_collapse_candidate(mut grid)
+    if candidate == 0 { return 1 }
+    let index = (candidate - 1) / 2
+    let direction = (candidate - 1) % 2
+    let site = grid.buildings[index].clone()
+    let .Some(points) = generated_collapse_flanks(grid, site, direction) else { return 2 }
+    let flank_a = points[0]
+    let flank_b = points[1]
+    let cell = grid.cell.to_f64()
+    let col0 = (site.pos.x / cell).to_u64()
+    let row0 = (site.pos.y / cell).to_u64()
+    let inside_a = center(row0 * grid.cols + col0, grid)
+    let inside_b = center((row0 + site.rows - 1) * grid.cols + col0 + site.cols - 1, grid)
+    if !route(grid, inside_a, inside_b).is_empty() { return 3 }
+    let before = generated_blocked_count(grid)
+    if !damage_building(mut grid, index, building_max_health(site)) { return 4 }
+    if !grid.buildings[index].destroyed || grid.buildings[index].health > 0.0 { return 5 }
+    if generated_blocked_count(grid) != before - site.cols * site.rows { return 6 }
+    for r in 0..site.rows {
+        for c in 0..site.cols {
+            let cell_index = (row0 + r) * grid.cols + col0 + c
+            if grid.blocked[cell_index] != 0 { return 7 }
+        }
+    }
+    if !line_of_sight(grid, flank_a, flank_b, 12.0, 12.0) { return 8 }
+    if route(grid, flank_a, flank_b).is_empty() { return 9 }
+    let inside = route(grid, inside_a, inside_b)
+    if inside.is_empty() { return 10 }
+    for point in inside {
+        let cell_index = index_at(point, grid)
+        let col = cell_index % grid.cols
+        let row = cell_index / grid.cols
+        if col < col0 || col >= col0 + site.cols || row < row0 || row >= row0 + site.rows { return 11 }
+    }
+    0
+}
+
+priv fn validate_generated_map(mut grid: Grid, seed: u32, country: str, size: str, season: str) -> u8 {
+    let inventory = generated_validate_inventory(grid, seed, country, size, season)
+    if inventory != 0 { return inventory }
+    let spawns = generated_validate_spawns(grid)
+    if spawns != 0 { return 20 + spawns }
+    let reachability = generated_validate_reachability(grid)
+    if reachability != 0 { return 40 + reachability }
+    let destruction = generated_validate_destruction(mut grid)
+    if destruction != 0 { return 60 + destruction }
+    0
+}
+
+// Run the full generated first sector through every wave and the north exit
+// onto a generated second sector. The opening squad action and the reference
+// fixture's integrity boosts stay identical to --simulate-fifteen.
+priv fn validate_generated_campaign(mut sector: Sector, next: Battlefield) -> u8 {
+    let next_seed = map_terrain_seed(sector.initial.seed, 2)
+    if next_seed != next.seed { return 1 }
+    let first_size = if sector.grid.cols == 80 { "large" }
+        else if sector.grid.cols == 60 { "medium" } else { "small" }
+    sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    prepare(mut sector)
+    let b = Battle { rng: sector.initial.seed }
+    if !opening_orders(mut sector, mut b, mut d) { return 2 }
+    let ticks: u64 = 0
+    while ticks < 60000 && d.integrity > 0 && d.cleared < 15 {
+        if !b.active {
+            if d.cleared == 4 && d.integrity < 100 { d.integrity = 100 }
+            if d.cleared == 11 && d.integrity < 100 { d.integrity = 100 }
+            if !begin(mut b, mut d, sector) { return 3 }
+        }
+        step(mut b, mut d, mut sector)
+        ticks += 1
+    }
+    if d.cleared != 15 || ticks != 47840 || d.points != 286 || d.integrity != 6 || d.score != 505 { return 4 }
+    if b.active || !captured(d, sector) { return 5 }
+    let has_survivor = false
+    for unit in sector.initial.units { if unit.health > 0.0 { has_survivor = true } }
+    if !has_survivor {
+        if deploy(mut sector, mut d, Point { x: width(sector.grid) * 0.5,
+            y: height(sector.grid) - 120.0 }).is_none() { return 6 }
+    }
+    for unit in mut sector.initial.units {
+        if unit.health <= 0.0 { continue }
+        let x = std.num.clamp(unit.pos.x, 36.0, width(sector.grid) - 36.0)
+        unit.route = route(sector.grid, unit.pos, Point { x, y: 36.0 })
+        unit.running = false
+        if unit.route.is_empty() { return 7 }
+    }
+    let exit_ticks: u64 = 0
+    while b.map_number == 1 && exit_ticks < 6000 {
+        for unit in mut sector.initial.units {
+            if unit.health > 0.0 && unit.pos.y > 56.0 && !unit.pinned && unit.route.is_empty() {
+                let x = std.num.clamp(unit.pos.x, 36.0, width(sector.grid) - 36.0)
+                unit.route = route(sector.grid, unit.pos, Point { x, y: 36.0 })
+            }
+        }
+        step(mut b, mut d, mut sector)
+        cross_north(mut b, mut sector, mut d)
+        exit_ticks += 1
+    }
+    if b.map_number != 2 { return 8 }
+    if sector.grid.cols != 60 || sector.grid.rows != 40 || sector.grid.cell != 24 { return 9 }
+    if sector.initial.seed != next_seed { return 12 }
+    if d.campaign.maps_cleared != 1 || d.campaign.victory { return 13 }
+    if sector.initial.units.is_empty() { return 10 }
+    for unit in sector.initial.units {
+        if unit.pos.x < 0.0 || unit.pos.x >= width(sector.grid) || unit.pos.y < 0.0 ||
+            unit.pos.y >= height(sector.grid) || sector.grid.blocked[index_at(unit.pos, sector.grid)] != 0 { return 11 }
+    }
+    0
+}
+
+// END

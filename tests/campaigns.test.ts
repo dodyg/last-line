@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CAMPAIGN_COUNTRIES, CAMPAIGNS, LOCAL_BUILDING_NAMES } from '../src/content/campaigns';
-import { CONFIG } from '../src/content/config';
+import { battlefieldMetrics } from '../src/content/map-sizes';
 import { validateSnapshot } from '../src/persistence';
 import { Simulation } from '../src/simulation/simulation';
 import { generateTerrain, isBridgeAt, isRiverAt } from '../src/simulation/terrain';
@@ -23,7 +23,7 @@ describe('country campaigns', { timeout: 120_000 }, () => {
             const length = Math.hypot(b.x - a.x, b.y - a.y);
             for (let offset = 0; offset < length; offset += 12) {
               const point = { x: a.x + (b.x - a.x) * offset / length, y: a.y + (b.y - a.y) * offset / length };
-              if (point.x >= CONFIG.field.width || point.y >= CONFIG.field.height) continue;
+              if (point.x >= data.terrain.cols * data.terrain.cell || point.y >= data.terrain.rows * data.terrain.cell) continue;
               const index = Math.floor(point.y / data.terrain.cell) * data.terrain.cols + Math.floor(point.x / data.terrain.cell);
               expect(data.terrain.blocked[index], `${country} seed ${seed}: blocked road`).toBe(0);
               if (isRiverAt(data.zones, seed, point.x, point.y)) expect(isBridgeAt(data.zones, seed, point.x, point.y)).toBe(true);
@@ -45,7 +45,7 @@ describe('country campaigns', { timeout: 120_000 }, () => {
     expect(restored.terrainData()).toEqual(sim.terrainData());
     restored.state.sectorCaptured = true;
     for (const unit of restored.state.units) {
-      unit.pos.y = CONFIG.crossing.thresholdY;
+      unit.pos.y = battlefieldMetrics(restored.state.terrain).thresholdY;
       unit.prevPos = { ...unit.pos };
       unit.path = [];
     }

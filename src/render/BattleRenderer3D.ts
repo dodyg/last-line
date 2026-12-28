@@ -1,6 +1,7 @@
 import { Wreckage } from './app/wreckage';
 import { AmbientLife, WeatherBlend } from './app/ambient-life';
 import { villageDetails } from './app/village-details';
+import { infantryAtlas, infantryGeometry, type Part as InfantryPart } from './app/infantry';
 import { UnitMotion } from './app/unit-motion';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingAtlas, finishBuildingPart } from './app/building-surface';
@@ -19,11 +20,14 @@ import { UnitBatches } from './app/unit-batches';
 import { AdaptiveResolution } from './app/adaptive-resolution';
 import { operationSector, operationTarget, OPERATION_RADIUS } from '../content/operations';
 import { CONFIG } from '../content/config';
+import { isNorthAfricanCountry } from '../content/campaigns';
+import { COUNTRY_VARIATIONS } from '../content/country-variations';
+import { battlefieldMetrics, MAX_SQUAD_CAP } from '../content/map-sizes';
 import { getContent, unitDef } from '../content/validate';
 import { equippedWeaponId, usesBackupRifle } from '../simulation/loadout';
 import { isFoliageKind, isRiverAt, TERRAIN_KIND, type TerrainData } from '../simulation/terrain';
 import { deriveRng, rngRange } from '../simulation/rng';
-import type { AmbushOrder, Building, GroundImpact, PatrolArea, Season, SimEvent, SimState, Terrain, Unit, Vec2, WeatherKind } from '../simulation/types';
+import type { AmbushOrder, Animal, Building, GroundImpact, PatrolArea, Season, SimEvent, SimState, Terrain, Unit, Vec2, WeatherKind } from '../simulation/types';
 import { elevationAt } from '../simulation/elevation';
 import { buildingArchitecture, FLOOR_HEIGHT, positionFacing, unitBuildingHeight } from '../simulation/buildings';
 import { buildingDamage, buildingDamageStage, damagedBuildingColor } from './app/building-damage';
@@ -65,7 +69,7 @@ export class BattleRenderer3D implements RendererPort {
   private region = REGIONAL_STYLE.france;
   private country: keyof typeof REGIONAL_STYLE = 'france';
   private wetRoads: THREE.InstancedMesh | null = null;
-  private readonly tacticalPoints = Array.from({ length: 14 }, () => new THREE.Vector3());
+  private readonly tacticalPoints = Array.from({ length: MAX_SQUAD_CAP }, () => new THREE.Vector3());
   private readonly tacticalCount = { value: 0 };
   private readonly foliageWind = new FoliageWind();
   private readonly puddleRain = new THREE.Vector2();
@@ -114,9 +118,11 @@ export class BattleRenderer3D implements RendererPort {
   private readonly markerLayer = document.createElement('div');
   private readonly deploymentMarker = document.createElement('i');
   private readonly friendlyMarkers = new Map<number, HTMLElement>();
+  private readonly routeMarkers = new Map<string, HTMLElement>();
   private readonly markerPoint = new THREE.Vector3();
   private readonly unitViews = new Map<number, THREE.Group>();
   private readonly buildingViews = new Map<number, THREE.Group>();
+  private readonly buildingFade = new WeakMap<THREE.Group, boolean>();
   private readonly unitHitTargets: THREE.Object3D[] = [];
   private readonly sharedGeometries: THREE.BufferGeometry[] = [];
   private readonly geometryCache = new Map<string, THREE.BufferGeometry>();
@@ -154,6 +160,8 @@ export class BattleRenderer3D implements RendererPort {
   private groundMesh: THREE.Mesh | null = null;
   private headlightBeamMaterial: THREE.MeshBasicMaterial | null = null;
   private viewportHeight: number;
+  private viewportWidth: number;
+  private readonly fieldBounds = { width: CONFIG.field.width, height: CONFIG.field.height };
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
@@ -170,8 +178,9 @@ export class BattleRenderer3D implements RendererPort {
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(width, height, false);
     this.renderer.setClearColor(0x20251b, 1);
-    this.camera = createBattleCamera(width, height);
+    this.camera = createBattleCamera(width, height, this.fieldBounds);
     this.viewportHeight = height;
+    this.viewportWidth = width;
     this.positionCamera();
     this.sizeFieldMarkers();
     this.scene.background = new THREE.Color(0x20251b);
@@ -185,6 +194,31 @@ export class BattleRenderer3D implements RendererPort {
     this.sharedMaterials.push(this.fortificationMaterial, this.soilMaterial);
 
     this.buildGround();
+  }
+
+  private readonly infantryDetailSetters = new Set<(close: boolean) => void>();
+  private infantryDetail = false;
+
+  private infantryPart(part: InfantryPart, bent = false): THREE.BufferGeometry {
+    return this.cachedGeometry('infantry:' + part + (bent ? '-bent' : ''), () => {
+      const { geometry, setDetail } = infantryGeometry(part, bent);
+      setDetail(this.infantryDetail);
+      this.infantryDetailSetters.add(setDetail);
+      return geometry;
+    });
+  }
+
+  private uniformMaterial(color: number): THREE.MeshStandardMaterial {
+    const key = 'uniform:' + color;
+    let material = this.materialCache.get(key);
+    if (!material) {
+      // The neutral material owns the atlas for the lifetime of this cache.
+      const map = color === 0xffffff ? infantryAtlas() : this.uniformMaterial(0xffffff).map;
+      material = new THREE.MeshStandardMaterial({ color, map, roughness: .94 });
+      this.materialCache.set(key, material);
+      this.sharedMaterials.push(material);
+    }
+    return material;
   }
 
   private material(color: number, roughness = 0.9, transparent = false): THREE.MeshStandardMaterial {
@@ -229,7 +263,7 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   centerOn(pos: Vec2, amount: number): void {
-    const [x, , z] = simulationToWorld(pos.x, pos.y);
+    const [x, , z] = simulationToWorld(pos.x, pos.y, 0, this.fieldBounds);
     this.cameraPanX = THREE.MathUtils.lerp(this.cameraPanX, x, amount);
     this.cameraPanZ = THREE.MathUtils.lerp(this.cameraPanZ, z, amount);
     this.clampCameraPan();
@@ -276,6 +310,16 @@ export class BattleRenderer3D implements RendererPort {
     return material;
   }
 
+  private headlightLamp(on: boolean): THREE.MeshStandardMaterial {
+    const key = `headlight-lamp:${on}`;
+    const cached = this.materialCache.get(key);
+    if (cached) return cached;
+    const material = new THREE.MeshStandardMaterial({ color: 0xffe1a1, emissive: on ? 0xffc962 : 0x000000, emissiveIntensity: on ? 1.6 : 0 });
+    this.sharedMaterials.push(material);
+    this.materialCache.set(key, material);
+    return material;
+  }
+
   private buildGround(data?: TerrainData): void {
     if (data) {
       const canvas = terrainSurfaceCanvas(data);
@@ -288,6 +332,7 @@ export class BattleRenderer3D implements RendererPort {
         this.fieldMaterial.needsUpdate = true;
       }
     }
+    const field = data?.terrain ? { width: data.terrain.cols * data.terrain.cell, height: data.terrain.rows * data.terrain.cell } : this.fieldBounds;
     const mesh = new THREE.Mesh(this.geometry(heightfieldGeometry(data?.terrain)), this.fieldMaterial);
     mesh.name = 'battlefield-ground';
     this.fieldMaterial.vertexColors = true;
@@ -296,7 +341,7 @@ export class BattleRenderer3D implements RendererPort {
     mesh.receiveShadow = true;
     this.groundMesh = mesh;
     this.terrainGroup.add(mesh);
-    const border = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[0, 0], [CONFIG.field.width, 0], [CONFIG.field.width, CONFIG.field.height], [0, CONFIG.field.height]].map(([x, y]) => new THREE.Vector3(...this.groundWorld(x!, y!, .008)))), new THREE.LineBasicMaterial({ color: 0xb4a57a }));
+    const border = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[0, 0], [field.width, 0], [field.width, field.height], [0, field.height]].map(([x, y]) => new THREE.Vector3(...this.groundWorld(x!, y!, .008)))), new THREE.LineBasicMaterial({ color: 0xb4a57a }));
     this.terrainGroup.add(border);
   }
 
@@ -305,11 +350,11 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   private groundWorld(x: number, y: number, offset = 0): [number, number, number] {
-    return simulationToWorld(x, y, this.groundHeight(x, y) + offset);
+    return simulationToWorld(x, y, this.groundHeight(x, y) + offset, this.fieldBounds);
   }
 
   private placeOnGround(object: THREE.Object3D, x: number, offset: number, z: number): void {
-    object.position.set(x, this.groundHeight(x / WORLD_UNITS_PER_PIXEL + CONFIG.field.width / 2, z / WORLD_UNITS_PER_PIXEL + CONFIG.field.height / 2) + offset, z);
+    object.position.set(x, this.groundHeight(x / WORLD_UNITS_PER_PIXEL + this.fieldBounds.width / 2, z / WORLD_UNITS_PER_PIXEL + this.fieldBounds.height / 2) + offset, z);
   }
 
   get canvas(): HTMLCanvasElement { return this.renderer.domElement; }
@@ -319,10 +364,11 @@ export class BattleRenderer3D implements RendererPort {
     const zoom = this.camera.zoom;
     this.applyResolution();
     this.renderer.setSize(width, height, false);
-    this.camera = createBattleCamera(width, height);
+    this.camera = createBattleCamera(width, height, this.fieldBounds);
     this.camera.zoom = zoom;
     this.camera.updateProjectionMatrix();
     this.viewportHeight = height;
+    this.viewportWidth = width;
     this.sizeFieldMarkers();
   }
 
@@ -372,8 +418,8 @@ export class BattleRenderer3D implements RendererPort {
     // Leave a small pan allowance at full-field zoom, too; Ctrl-drag should
     // never silently turn into selection just because the camera is zoomed out.
     const allowance = Math.max(.25, 1 - 1 / zoom);
-    const maxX = CONFIG.field.width * WORLD_UNITS_PER_PIXEL * allowance / 2;
-    const maxZ = CONFIG.field.height * WORLD_UNITS_PER_PIXEL * allowance / 2;
+    const maxX = this.fieldBounds.width * WORLD_UNITS_PER_PIXEL * allowance / 2;
+    const maxZ = this.fieldBounds.height * WORLD_UNITS_PER_PIXEL * allowance / 2;
     this.cameraPanX = THREE.MathUtils.clamp(this.cameraPanX, -maxX, maxX);
     this.cameraPanZ = THREE.MathUtils.clamp(this.cameraPanZ, -maxZ, maxZ);
   }
@@ -381,7 +427,7 @@ export class BattleRenderer3D implements RendererPort {
   /** Simulation pixels to viewport CSS pixels, including the camera's visible shake. */
   simulationToClient(pos: Vec2, height = 0): { x: number; y: number } | null {
     const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0 || !insideField(pos.x, pos.y)) return null;
+    if (rect.width <= 0 || rect.height <= 0 || !insideField(pos.x, pos.y, this.fieldBounds)) return null;
     const [x, y, z] = this.groundWorld(pos.x, pos.y, height);
     const point = new THREE.Vector3(x, y, z).project(this.camera);
     return { x: rect.left + (point.x + 1) * rect.width / 2, y: rect.top + (1 - point.y) * rect.height / 2 };
@@ -396,9 +442,9 @@ export class BattleRenderer3D implements RendererPort {
     const surfaceHit = this.groundMesh ? this.hitRaycaster.intersectObject(this.groundMesh, false)[0]?.point : undefined;
     const hit = surfaceHit ?? this.hitRaycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     if (hit === null) return null;
-    const sim = { x: hit.x / WORLD_UNITS_PER_PIXEL + CONFIG.field.width / 2, y: hit.z / WORLD_UNITS_PER_PIXEL + CONFIG.field.height / 2 };
-    if (insideField(sim.x, sim.y)) return sim;
-    return clampToField ? { x: Math.max(0, Math.min(CONFIG.field.width - .001, sim.x)), y: Math.max(0, Math.min(CONFIG.field.height - .001, sim.y)) } : null;
+    const sim = { x: hit.x / WORLD_UNITS_PER_PIXEL + this.fieldBounds.width / 2, y: hit.z / WORLD_UNITS_PER_PIXEL + this.fieldBounds.height / 2 };
+    if (insideField(sim.x, sim.y, this.fieldBounds)) return sim;
+    return clampToField ? { x: Math.max(0, Math.min(this.fieldBounds.width - .001, sim.x)), y: Math.max(0, Math.min(this.fieldBounds.height - .001, sim.y)) } : null;
   }
 
   /** Returns a renderer-only friendly-unit proxy hit; it never changes eligibility. */
@@ -445,6 +491,18 @@ export class BattleRenderer3D implements RendererPort {
     this.wetRoads = null;
     this.fadedMaterials.clear(); this.wearIds = null; this.oldScars = null;
     this.season = state.season ?? data.season ?? 'summer';
+    const terrainWidth = state.terrain.cols * state.terrain.cell, terrainHeight = state.terrain.rows * state.terrain.cell;
+    if (this.fieldBounds.width !== terrainWidth || this.fieldBounds.height !== terrainHeight) {
+      this.fieldBounds.width = terrainWidth;
+      this.fieldBounds.height = terrainHeight;
+      this.camera = createBattleCamera(this.viewportWidth, this.viewportHeight, this.fieldBounds);
+      this.camera.zoom = 1;
+      this.camera.updateProjectionMatrix();
+      this.cameraPanX = 0; this.cameraPanZ = 0;
+      this.positionCamera();
+      this.sizeFieldMarkers();
+      this.lighting.setFieldExtent(terrainWidth, terrainHeight);
+    }
     this.firingAims.clear();
     this.pendingTracers.length = 0;
     this.terrain = state.terrain;
@@ -469,6 +527,7 @@ export class BattleRenderer3D implements RendererPort {
     for (const material of this.sharedMaterials) { (material as THREE.MeshStandardMaterial).map?.dispose(); material.dispose(); }
     this.sharedGeometries.length = 0;
     this.geometryCache.clear();
+    this.infantryDetailSetters.clear();
     this.sharedMaterials.length = 0;
     this.materialCache.clear();
     this.basicMaterialCache.clear();
@@ -480,7 +539,7 @@ export class BattleRenderer3D implements RendererPort {
     this.unitHitTargets.length = 0;
 
     // Recreate only the ground and terrain-owned geometry. Shared primitives/materials remain cached.
-    this.fieldMaterial = this.material(seasonGroundColor(this.season), .98);
+    this.fieldMaterial = this.material(seasonGroundColor(this.season, this.country), .98);
     this.sharedMaterials.push(this.fortificationMaterial, this.soilMaterial);
     this.wreckage = new Wreckage();
     this.groundImpactGroup.add(this.wreckage.mesh);
@@ -491,7 +550,11 @@ export class BattleRenderer3D implements RendererPort {
     this.propsGroup.add(riverDressing(data, (x, y) => this.groundWorld(x, y)));
     this.propsGroup.add(battlefieldDetails(data, (x, y) => this.groundWorld(x, y)));
     this.buildWetRoads(data);
-    this.precipitation = new Precipitation(data.seed);
+    this.precipitation = new Precipitation(
+      data.seed,
+      this.fieldBounds.width * WORLD_UNITS_PER_PIXEL,
+      this.fieldBounds.height * WORLD_UNITS_PER_PIXEL,
+    );
     this.blastClouds = new BlastClouds(this.cachedGeometry('soft-puff', puffGeometry));
     this.weatherGroup.add(this.precipitation.rain, this.precipitation.snow, this.blastClouds.mesh);
     for (const building of state.buildings) this.building(building, state.seed);
@@ -622,7 +685,7 @@ export class BattleRenderer3D implements RendererPort {
     const cell = terrain.cell;
     const rockGeo = this.geometry(new THREE.DodecahedronGeometry(0.2, 0));
     const flowerGeo = this.geometry(new THREE.SphereGeometry(0.035, 5, 4));
-    const kindsToProps: number[] = [TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch, TERRAIN_KIND.pine, TERRAIN_KIND.fruitTree, TERRAIN_KIND.shrub, TERRAIN_KIND.tallGrass, TERRAIN_KIND.rocks, TERRAIN_KIND.obstacle, TERRAIN_KIND.stoneFence, TERRAIN_KIND.woodFence, TERRAIN_KIND.wildflower, TERRAIN_KIND.ruins];
+    const kindsToProps: number[] = [TERRAIN_KIND.trees, TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch, TERRAIN_KIND.pine, TERRAIN_KIND.fruitTree, TERRAIN_KIND.palm, TERRAIN_KIND.cypress, TERRAIN_KIND.olive, TERRAIN_KIND.acacia, TERRAIN_KIND.shrub, TERRAIN_KIND.tallGrass, TERRAIN_KIND.rocks, TERRAIN_KIND.obstacle, TERRAIN_KIND.stoneFence, TERRAIN_KIND.woodFence, TERRAIN_KIND.wildflower, TERRAIN_KIND.ruins];
     const groups = new Map<number, Array<{ x: number; y: number }>>();
     const windDepth = foliageDepthMaterial(this.foliageWind);
     const bark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 });
@@ -723,6 +786,8 @@ export class BattleRenderer3D implements RendererPort {
     const damageStage = buildingDamageStage(building);
     root.userData.damageStage = damageStage; this.buildingViews.set(building.id, root);
     const architecture = buildingArchitecture(building);
+    const northAfrica = isNorthAfricanCountry(this.country);
+    const styleId = COUNTRY_VARIATIONS[this.country].architecture;
     const floorHeight = FLOOR_HEIGHT * WORLD_UNITS_PER_PIXEL;
     const height = architecture.floors * floorHeight;
     const box = (w: number, h: number, d: number, px: number, py: number, pz: number, color: number): THREE.Mesh => {
@@ -740,7 +805,8 @@ export class BattleRenderer3D implements RendererPort {
     const style = deriveRng(seed ^ Math.floor(building.pos.x * 13 + building.pos.y * 37), 0x484f5553);
     const variant = Math.floor(rngRange(style, 0, 4));
     const tint = (color: number, amount: number) => new THREE.Color(color).multiplyScalar(amount).getHex();
-    const masonry = damagedBuildingColor(building.kind === 'hospital' ? 0xb5ac91 : building.kind === 'barn' ? 0x947b5e : this.region.wall, damageStage);
+    const masonry = damagedBuildingColor(northAfrica ? this.region.wall
+      : building.kind === 'hospital' ? 0xb5ac91 : building.kind === 'barn' ? 0x947b5e : this.region.wall, damageStage);
     const exposed = damageStage >= 3 && building.kind !== 'church' && building.kind !== 'castle';
     const shellHeight = exposed ? height - floorHeight * .56 : height;
     box(width * .94, shellHeight, depth * .94, 0, shellHeight / 2, 0, tint(masonry, rngRange(style, .9, 1.1))).userData.surface = 'plaster';
@@ -760,8 +826,10 @@ export class BattleRenderer3D implements RendererPort {
       box(.23, .4, .035, 0, .2, side * depth * .48, 0x494232);
       box(.035, .4, .23, side * width * .48, .2, 0, 0x494232);
     }
-    const snowRoof = (color: number): number => new THREE.Color(color).lerp(new THREE.Color(seasonPalette(this.season).snow), seasonPalette(this.season).snowCover).getHex();
-    const roofColor = snowRoof(damagedBuildingColor(building.kind === 'church' ? 0x62666c : tint(this.region.roof, rngRange(style, .82, 1.16)), damageStage));
+    const seasonal = seasonPalette(this.season, this.country);
+    const snowRoof = (color: number): number => new THREE.Color(color).lerp(new THREE.Color(seasonal.snow), seasonal.snowCover).getHex();
+    const roofColor = snowRoof(damagedBuildingColor(northAfrica ? tint(this.region.roof, rngRange(style, .82, 1.16))
+      : building.kind === 'church' ? 0x62666c : tint(this.region.roof, rngRange(style, .82, 1.16)), damageStage));
     let chimneyBase = height;
     if (exposed) {
       // A recessed, soot-darkened upper room and broken beams share the shell draw.
@@ -792,7 +860,7 @@ export class BattleRenderer3D implements RendererPort {
         }
       }
     } else if (architecture.roofStyle === 'pitched') {
-      const rise = Math.min(this.country === 'germany' ? 1 : .85, Math.min(width, depth) * (this.country === 'italy' ? .22 : .3 + variant * .035));
+      const rise = Math.min(styleId === 'german' ? 1 : .85, Math.min(width, depth) * (styleId === 'italian' ? .22 : .3 + variant * .035));
       chimneyBase += rise * .64;
       if (variant === 2 && building.kind !== 'church' && building.kind !== 'barn') {
         const roof = new THREE.Mesh(this.geometry(hippedRoofGeometry(width * 1.04, depth * 1.04, rise)), this.material(roofColor));
@@ -809,7 +877,7 @@ export class BattleRenderer3D implements RendererPort {
         if (variant === 1 && building.kind === 'house') box(.3, .22, .25, 0, height + rise * .46, depth * .22, masonry);
       }
     } else {
-      box(width, .1, depth, 0, height, 0, snowRoof(damagedBuildingColor(0x8d8878, damageStage))).userData.surface = 'deck';
+      box(width, .1, depth, 0, height, 0, snowRoof(damagedBuildingColor(northAfrica ? tint(this.region.wall, .76) : 0x8d8878, damageStage))).userData.surface = 'deck';
       for (const side of [-1, 1]) {
         box(width, .17, .07, 0, height + .13, side * depth * .47, masonry);
         box(.07, .17, depth, side * width * .47, height + .13, 0, masonry);
@@ -827,24 +895,100 @@ export class BattleRenderer3D implements RendererPort {
       box(.34, .055, .18, 0, .04, side * depth * .49, 0x8c826a);
     }
     // Small regional construction details reinforce the generated local names.
-    if (this.country === 'germany') {
-      for (const side of [-1, 1]) {
-        box(width * .95, .055, .035, 0, floorHeight * .9, side * depth * .48, 0x5a4b3e);
-        for (const fraction of [-.4, 0, .4]) box(.045, height, .035, width * fraction, height / 2, side * depth * .48, 0x5a4b3e);
+    if (northAfrica) {
+      // Shared North African street front: shaded windows, awnings, parapet and
+      // flat roof. Each country below adds its own architectural signature.
+      for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
+        box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
+        box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
+        box(width * .3, .035, .17, width * fraction, .68, side * depth * .56, tint(this.region.shutter, .9));
       }
-    } else if (!exposed && this.country === 'netherlands' && architecture.roofStyle === 'pitched') {
+      box(width * .94, .035, .055, 0, height + .025, depth * .46, tint(masonry, .8));
+      if (building.kind === 'house' && variant % 2 === 0) {
+        // Rooftop shade pergola: four short posts and a reed mat.
+        for (const side of [-1, 1]) for (const zSide of [-1, 1])
+          box(.04, .34, .04, side * width * .28, height + .17, zSide * depth * .28, 0x6f5b40);
+        box(width * .58, .035, depth * .58, 0, height + .35, 0, 0x8c7b58);
+      }
+      if (styleId === 'moroccan') {
+        // Painted zellige band and warm ochre base trim.
+        for (const side of [-1, 1]) {
+          for (let band = 0; band < 4; band++) {
+            box(width * .21, .06, .045, -width * .33 + band * width * .22, height * .7, side * depth * .487,
+              band % 2 ? this.region.trim : 0xc78b52);
+          }
+          box(width * .94, .045, .04, 0, .94, side * depth * .487, tint(this.region.trim, .88));
+        }
+      } else if (styleId === 'algerian') {
+        // French-colonial white cornice and blue-painted floor band.
+        for (const side of [-1, 1]) {
+          box(width * .98, .07, .06, 0, height - .04, side * depth * .48, tint(this.region.trim, .95));
+          box(width * .98, .035, .05, 0, floorHeight * .92, side * depth * .48, this.region.trim);
+        }
+      } else if (styleId === 'tunisian') {
+        // Sidi Bou Saïd blue doors and whitewashed roof edge.
+        for (const side of [-1, 1]) {
+          box(width * .18, .48, .045, 0, .25, side * depth * .49, this.region.trim);
+          box(width * .9, .055, .05, 0, height + .07, side * depth * .46, this.region.trim);
+        }
+      } else if (styleId === 'libyan') {
+        // Italianate ground-floor arcade on some street elevations.
+        if (variant % 2 === 0 && building.kind !== 'castle') {
+          const front = depth * .56;
+          for (const fraction of [-.34, 0, .34]) box(.07, .74, .07, width * fraction, .37, front, tint(masonry, .94));
+          box(width * .9, .09, .12, 0, .78, front, tint(masonry, .9));
+        }
+      } else if (styleId === 'egyptian') {
+        // Painted geometric cornice and a storeroom roof vent.
+        for (const side of [-1, 1]) {
+          box(width * .94, .08, .04, 0, height * .72, side * depth * .487, this.region.trim);
+          box(width * .94, .045, .04, 0, height * .78, side * depth * .487, 0xb98442);
+        }
+        if (building.kind === 'barn') {
+          box(.3, .55, .3, width * .22, height + .275, depth * .18, masonry);
+          box(.38, .045, .38, width * .22, height + .56, depth * .18, tint(this.region.trim, .9));
+        }
+      }
+    } else if (styleId === 'german') {
+      for (const side of [-1, 1]) {
+        box(width * .95, .055, .035, 0, floorHeight * .9, side * depth * .48, this.region.trim);
+        for (const fraction of [-.4, 0, .4]) box(.045, height, .035, width * fraction, height / 2, side * depth * .48, this.region.trim);
+      }
+    } else if (!exposed && styleId === 'dutch' && architecture.roofStyle === 'pitched') {
       for (let step = 0; step < 3; step++) box(width * (.65 - step * .17), .13, .09, 0, height + .1 + step * .13, depth * .49, masonry);
-    } else if (!exposed && this.country === 'italy' && architecture.roofStyle === 'pitched') {
+      box(width * .92, .045, .06, 0, height + .05, depth * .49, this.region.trim);
+    } else if (!exposed && styleId === 'italian' && architecture.roofStyle === 'pitched') {
       box(width > depth ? width : .06, .055, width > depth ? .06 : depth, 0, height + Math.min(.75, Math.min(width, depth) * 1.04 * .35), 0, snowRoof(0xc08152));
-    } else if (this.country === 'belgium') {
-      for (const side of [-1, 1]) for (const level of [.3, .65]) box(width * .95, .035, .025, 0, height * level, side * depth * .48, 0xb7a98c);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        box(.1, height * .86, .1, sx * width * .465, height * .43, sz * depth * .465, tint(masonry, 1.05));
+    } else if (styleId === 'flemish') {
+      for (const side of [-1, 1]) for (const level of [.3, .65]) box(width * .95, .035, .025, 0, height * level, side * depth * .48, this.region.trim);
+      for (let step = 0; step < 3; step++) for (const side of [-1, 1])
+        box(width * (.34 - step * .11), .11, .07, 0, height + .04 + step * .11, side * depth * .49, this.region.trim);
+    } else if (styleId === 'norman') {
+      for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
+        box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
+        box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
+      }
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        box(.1, height, .1, sx * width * .465, height / 2, sz * depth * .465, this.region.trim);
+    } else if (styleId === 'luxembourg') {
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        box(.11, height, .11, sx * width * .465, height / 2, sz * depth * .465, this.region.trim);
+      if (!exposed && architecture.roofStyle === 'pitched') {
+        box(.28, .18, .32, width * .16, height + .28, depth * .2, this.region.trim);
+      }
+      for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
+        box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
+        box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
+      }
     } else {
       for (const side of [-1, 1]) for (const fraction of [-.22, .22]) {
         box(.075, .4, .045, width * fraction - .2, .35, side * depth * .49, this.region.shutter);
         box(.075, .4, .045, width * fraction + .2, .35, side * depth * .49, this.region.shutter);
       }
     }
-    if (!exposed && building.kind !== 'church' && building.kind !== 'castle') {
+    if (!exposed && !northAfrica && building.kind !== 'church' && building.kind !== 'castle') {
       const top = chimneyBase + .38, x = width * .22, z = depth * .18;
       box(.18, top - height, .2, x, (height + top) / 2, z, damagedBuildingColor(0x895a44, damageStage));
       box(.24, .055, .26, x, top, z, snowRoof(0xa69379));
@@ -860,6 +1004,36 @@ export class BattleRenderer3D implements RendererPort {
         }
       }
     }
+    if (building.kind === 'windmill' && !exposed) {
+      const towerH = height * 1.25;
+      const tower = new THREE.Mesh(this.geometry(new THREE.CylinderGeometry(.3, .42, towerH, 8)), this.material(tint(masonry, .94)));
+      tower.position.set(0, towerH / 2, 0); tower.castShadow = true; root.add(tower);
+      const cap = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.44, .32, 8)), this.material(snowRoof(0x6b5c4a)));
+      cap.position.set(0, towerH + .16, 0); cap.castShadow = true; root.add(cap);
+      for (const angle of [0, Math.PI / 2]) {
+        const blade = box(.08, 1.15, .05, 0, towerH + .08, depth * .56, 0x5d5040);
+        blade.rotation.z = angle;
+      }
+      box(.18, .18, .12, 0, towerH + .08, depth * .58, 0x473d31);
+    }
+    if (building.kind === 'caravanserai' && !exposed) {
+      // A fortified trading inn: central gate, arcaded frontage and corner turrets.
+      box(width * .2, .64, .06, 0, .32, depth * .49, 0x2c2821);
+      box(width * .27, .1, .07, 0, .68, depth * .5, this.region.trim);
+      for (const fraction of [-.38, -.25, .25, .38]) box(.07, .6, .07, width * fraction, .3, depth * .52, tint(masonry, .9));
+      box(width * .82, .08, .12, 0, .64, depth * .52, tint(masonry, .88));
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        box(.3, .55, .3, sx * width * .44, height + .27, sz * depth * .4, tint(masonry, .94));
+      if (northAfrica) for (const side of [-1, 1]) box(width * .9, .05, .05, 0, height + .05, side * depth * .46, this.region.trim);
+    }
+    if (building.kind === 'pigeonTower' && !exposed) {
+      const towerH = height * .8;
+      box(width * .58, towerH, depth * .58, 0, height + towerH / 2, 0, tint(masonry, .97));
+      for (let row = 0; row < 3; row++) for (const fraction of [-.2, .2])
+        box(.075, .075, .025, width * .58 * fraction, height + towerH * (.2 + row * .22), depth * .58 * .5 + .014, 0x2f2b25);
+      const cap = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.38, .3, 4)), this.material(tint(this.region.roof, .9)));
+      cap.position.set(0, height + towerH + .15, 0); cap.rotation.y = Math.PI / 4; cap.castShadow = true; root.add(cap);
+    }
     if (architecture.balcony) {
       const balconyZ = depth / 2 + .22, balconyWidth = width * .76;
       box(balconyWidth, .08, .6, 0, floorHeight, balconyZ, 0x8e8872);
@@ -868,11 +1042,48 @@ export class BattleRenderer3D implements RendererPort {
       for (const side of [-1, 1]) box(.035, .25, .55, side * balconyWidth / 2, floorHeight + .13, balconyZ, 0x4d544c);
     }
     if (building.kind === 'church' || building.kind === 'castle') {
-      const tower = new THREE.Mesh(this.geometry(new THREE.CylinderGeometry(.22, .3, .65, 6)), this.material(0x777467));
-      tower.position.set(width * .28, height + .4, depth * .28); tower.castShadow = true; root.add(tower);
-      if (building.kind === 'church') {
-        const spire = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.34, .8, 4)), this.material(snowRoof(0x555e5c)));
-        spire.position.set(width * .28, height + 1.08, depth * .28); spire.rotation.y = Math.PI / 4; spire.castShadow = true; root.add(spire);
+      if (northAfrica) {
+        if (building.kind === 'church') {
+          // Mosque: a low dome and a corner minaret replace the European steeple.
+          const span = Math.min(width, depth);
+          const dome = new THREE.Mesh(this.geometry(new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2)),
+            this.material(tint(this.region.wall, 1.05)));
+          dome.scale.set(span * .28, span * .22, span * .28);
+          dome.position.set(0, height + .02, 0); dome.castShadow = true; root.add(dome);
+          box(span * .56, .06, span * .56, 0, height + .02, 0, tint(masonry, .9));
+          const minaretX = width * .3, minaretZ = depth * .3;
+          const minaretHeight = styleId === 'egyptian' ? 1.55 : styleId === 'moroccan' ? 1.16 : styleId === 'tunisian' ? 1.32 : 1.24;
+          box(.23, minaretHeight, .23, minaretX, height + minaretHeight / 2, minaretZ, tint(this.region.wall, .98));
+          if (styleId === 'moroccan' || styleId === 'tunisian') {
+            box(.28, .055, .28, minaretX, height + minaretHeight * .78, minaretZ, this.region.trim);
+          }
+          box(.31, .08, .31, minaretX, height + minaretHeight + .03, minaretZ, tint(masonry, .88));
+          const cap = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(styleId === 'egyptian' ? .16 : .2, styleId === 'egyptian' ? .42 : .32, 4)),
+            this.material(tint(this.region.roof, .9)));
+          cap.position.set(minaretX, height + minaretHeight + .22, minaretZ); cap.rotation.y = Math.PI / 4; cap.castShadow = true; root.add(cap);
+        } else {
+          // Kasbah: corner towers and a crenellated parapet.
+          const towerHeight = styleId === 'moroccan' ? .52 : styleId === 'libyan' ? .36 : .42;
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+            const tx = sx * width * .42, tz = sz * depth * .4;
+            box(.36, towerHeight, .36, tx, height + towerHeight * .45, tz, tint(masonry, .94));
+            for (const dx of [-.11, 0, .11]) box(.075, .12, .36, tx + dx, height + towerHeight * .78, tz, tint(masonry, .88));
+          }
+          if (styleId === 'algerian' || styleId === 'tunisian') {
+            for (const side of [-1, 1]) box(width * .86, .045, .05, 0, height + .2, side * depth * .45, this.region.trim);
+          }
+          for (const side of [-1, 1]) {
+            box(width * .9, .12, .08, 0, height + .11, side * depth * .45, tint(masonry, .9));
+            box(.08, .12, depth * .86, side * width * .45, height + .11, 0, tint(masonry, .9));
+          }
+        }
+      } else {
+        const tower = new THREE.Mesh(this.geometry(new THREE.CylinderGeometry(.22, .3, .65, 6)), this.material(0x777467));
+        tower.position.set(width * .28, height + .4, depth * .28); tower.castShadow = true; root.add(tower);
+        if (building.kind === 'church') {
+          const spire = new THREE.Mesh(this.geometry(new THREE.ConeGeometry(.34, .8, 4)), this.material(snowRoof(0x555e5c)));
+          spire.position.set(width * .28, height + 1.08, depth * .28); spire.rotation.y = Math.PI / 4; spire.castShadow = true; root.add(spire);
+        }
       }
     }
     if (damageStage > 0) root.add(buildingDamage(building, width, depth, height, architecture.roofStyle === 'pitched', (color) => this.material(color), exposed));
@@ -964,6 +1175,7 @@ export class BattleRenderer3D implements RendererPort {
       mesh.castShadow = true; mesh.receiveShadow = true; this.structureGroup.add(mesh);
     };
     for (const b of state.sandbags) build('sandbag', b.id, b.pos);
+    for (const shelter of state.shelters) build('shelter', shelter.id, shelter.pos);
     for (const t of state.trenches) build('trench', t.id, t.pos);
     for (const b of state.bunkers) build('bunker', b.id, b.pos);
     for (const pit of state.mortarPits) build('mortarPit', pit.id, pit.pos);
@@ -989,12 +1201,12 @@ export class BattleRenderer3D implements RendererPort {
     root.userData.stance = unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing'; root.userData.pinned = unit.pinned; root.userData.headlightsOn = unit.headlightsOn !== false;
     root.userData.backupRifle = usesBackupRifle(unit, getContent());
     root.userData.weaponId = equippedWeaponId(unit, getContent());
-    const isVehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
+    const isVehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport';
     const color = unit.tankCrew ? 0x66655a : new THREE.Color(unit.team === 'friendly' ? this.prefs.friendlyColor : this.prefs.enemyColor).getHex();
-    const bodyMat = this.material(isVehicle ? 0x626953 : color);
+    const bodyMat = isVehicle ? this.material(0x626953) : this.uniformMaterial(color);
     if (isVehicle) {
       // Models face local -Z, the same axis used by infantry and path headings.
-      const hull = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.55, .36, unit.role === 'vehicle' ? .9 : unit.role === 'troop_transport' ? 1.45 : 1.05)), bodyMat); hull.userData.joint = 'chassis'; hull.position.y = .23; hull.castShadow = true; hull.userData.aimTarget = true; root.add(hull);
+      const hull = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.55, .36, unit.role === 'vehicle' ? .9 : unit.role === 'jeep_transport' ? .92 : unit.role === 'troop_transport' ? 1.45 : 1.05)), bodyMat); hull.userData.joint = 'chassis'; hull.position.y = .23; hull.castShadow = true; hull.userData.aimTarget = true; root.add(hull);
       if (unit.role === 'vehicle') {
         const turretRoot = new THREE.Group(); turretRoot.name = 'vehicle-turret'; turretRoot.position.y = .48; root.add(turretRoot);
         const turret = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.2, .27, .18, 8)), this.material(0x4b5144)); turret.name = 'tank-turret'; turretRoot.add(turret);
@@ -1007,6 +1219,28 @@ export class BattleRenderer3D implements RendererPort {
           const marker = new THREE.Mesh(this.modelGeometry(new THREE.RingGeometry(.63, .69, 8, 1, index * Math.PI * 2 / 3, Math.PI * .5)), this.basicMaterial(0xe4a052, .85));
           marker.name = `tank-damage-${component}`; marker.rotation.x = -Math.PI / 2; marker.position.y = .035; marker.visible = false; root.add(marker);
         });
+      } else if (unit.role === 'jeep_transport') {
+        const hood = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.5, .16, .28)), this.material(0x5c624d));
+        hood.position.set(0, .39, -.32); root.add(hood);
+        const windshield = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.46, .17, .025)), this.material(0x879d9d));
+        windshield.position.set(0, .5, -.15); windshield.rotation.x = -.18; root.add(windshield);
+        const bench = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.46, .05, .34)), this.material(0x3e4137));
+        bench.position.set(0, .39, .1); root.add(bench);
+        const spare = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.11, .11, .07, 8)), this.material(0x252a24));
+        spare.rotation.x = Math.PI / 2; spare.position.set(0, .3, .49); root.add(spare);
+        const passengers = new THREE.Group(); passengers.name = 'jeep-passengers';
+        const seats = [[-.13, -.02], [.13, -.02], [-.13, .2], [.13, .2]];
+        seats.forEach(([seatX, seatZ], index) => {
+          const soldier = new THREE.Group(); soldier.name = `jeep-passenger-${index + 1}`;
+          const torso = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.13, .17, .12)), this.material(0x696c58));
+          torso.position.y = .47; soldier.add(torso);
+          const helmet = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.075, 6, 4)), this.material(0x414c3c));
+          helmet.position.y = .61; soldier.add(helmet);
+          soldier.position.set(seatX!, 0, seatZ!);
+          soldier.visible = index < (unit.jeepPassengers?.length ?? 0);
+          passengers.add(soldier);
+        });
+        root.add(passengers);
       } else if (unit.role === 'troop_transport') {
         const cab = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.54, .28, .4)), this.material(0x777c68));
         cab.name = 'transport-cab'; cab.position.set(0, .5, -.45); root.add(cab);
@@ -1035,10 +1269,10 @@ export class BattleRenderer3D implements RendererPort {
         const gun = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.07, .07, .4)), this.material(0x292c28)); gun.position.z = -.2; gun.name = 'vehicle-weapon'; gun.userData.weapon = true; gun.userData.weaponLength = .4; gunPivot.add(gun);
       }
       for (const side of [-1, 1]) {
-        if (unit.role === 'troop_transport') {
-          for (const axle of [-.48, .12, .52]) {
+        if (unit.role === 'troop_transport' || unit.role === 'jeep_transport') {
+          for (const axle of unit.role === 'jeep_transport' ? [-.32, .34] : [-.48, .12, .52]) {
             const wheel = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.13, .13, .1, 8)), this.material(0x252a24));
-            wheel.userData.joint = 'wheel:' + side + ':' + axle; wheel.name = 'transport-wheel'; wheel.rotation.z = Math.PI / 2; wheel.position.set(side * .32, .13, axle); root.add(wheel);
+            wheel.userData.joint = 'wheel:' + side + ':' + axle; wheel.name = unit.role === 'jeep_transport' ? 'jeep-wheel' : 'transport-wheel'; wheel.rotation.z = Math.PI / 2; wheel.position.set(side * .32, .13, axle); root.add(wheel);
           }
         } else {
           const track = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.12, .23, 1.04)), this.material(0x30352f)); track.position.set(side * .31, .12, 0); track.userData.vehicleTrack = true; root.add(track);
@@ -1055,11 +1289,16 @@ export class BattleRenderer3D implements RendererPort {
           root.add(tread);
         }
       }
-      const lampZ = unit.role === 'vehicle' ? -.47 : unit.role === 'troop_transport' ? -.75 : -.55;
+      const lampZ = unit.role === 'vehicle' ? -.47 : unit.role === 'jeep_transport' ? -.46 : unit.role === 'troop_transport' ? -.75 : -.55;
+      const lamps: THREE.Mesh[] = [];
       for (const side of [-1, 1]) {
-        const light = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.045, 6, 4)), new THREE.MeshStandardMaterial({ color: 0xffe1a1, emissive: unit.headlightsOn === false ? 0x000000 : 0xffc962, emissiveIntensity: unit.headlightsOn === false ? 0 : 1.6 }));
-        light.position.set(side * .26, .29, lampZ); root.add(light);
+        const light = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.045, 6, 4)), this.headlightLamp(unit.headlightsOn !== false));
+        light.position.set(side * .26, .29, lampZ);
+        light.userData.headlightLamp = true;
+        lamps.push(light);
+        root.add(light);
       }
+      root.userData.headlightLamps = lamps;
       if (!this.headlightBeamMaterial) {
         this.headlightBeamMaterial = headlightMaterial();
         this.sharedMaterials.push(this.headlightBeamMaterial);
@@ -1082,28 +1321,59 @@ export class BattleRenderer3D implements RendererPort {
     const stance = unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing';
     const prone = stance === 'prone';
     const crouch = stance === 'crouching' ? .75 : stance === 'prone' ? .42 : 1;
-    const torso = new THREE.Mesh(this.modelGeometry(new THREE.CapsuleGeometry(.105, .24 * crouch, 3, 5)), bodyMat); torso.position.y = .39 * crouch; torso.castShadow = true; torso.userData.aimTarget = true; root.add(torso);
-    torso.scale.x = 1.3; torso.userData.joint = 'torso';
-    const head = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.095, 7, 5)), this.material(unit.team === 'friendly' ? 0xb79c73 : 0xb28f70)); head.userData.joint = 'head'; head.position.set(0, .63 * crouch, -.025); root.add(head);
-    if (prone) { torso.rotation.x = Math.PI / 2; torso.scale.y = 1.5; torso.position.set(0, .13, .02); head.position.set(0, .14, -.22); }
+    const torso = new THREE.Mesh(this.infantryPart('jacket'), bodyMat);
+    torso.position.set(0, .39 * crouch, 0);
+    torso.castShadow = true;
+    torso.userData.aimTarget = true;
+    torso.userData.joint = 'torso';
+    if (prone) {
+      torso.rotation.x = -Math.PI / 2;
+      torso.scale.y = 1.25;
+      torso.position.set(0, .13, .02);
+    } else if (stance === 'crouching') {
+      torso.rotation.x = -.28;
+      torso.position.z = -.02;
+    }
+    const head = new THREE.Mesh(this.infantryPart('face'),
+      this.uniformMaterial(unit.team === 'friendly' ? 0xcbab84 : 0xbc977b));
+    head.userData.joint = 'head';
+    head.position.set(0, .63 * crouch, stance === 'crouching' ? -.078 : -.025);
+    if (prone) head.position.set(0, .14, -.22);
+    root.add(torso, head);
     const officer = unit.role === 'officer' || unit.role === 'field_officer' || unit.role === 'supply_officer';
     if (!unit.tankCrew && !officer && unit.role !== 'infiltrator') {
       // A broad rim keeps the team tint visible from the overhead camera.
-      const helmet = new THREE.Mesh(this.cachedGeometry('helmet', () => new THREE.LatheGeometry([
-        new THREE.Vector2(0, 0), new THREE.Vector2(.145, 0), new THREE.Vector2(.14, .02),
-        new THREE.Vector2(.115, .025), new THREE.Vector2(.089, .09), new THREE.Vector2(0, .105),
-      ], 8)), unit.role === 'medic' ? this.material(0xe5e1c9) : bodyMat);
+      const helmet = new THREE.Mesh(this.infantryPart('helmet'),
+        unit.role === 'medic' ? this.uniformMaterial(0xe5e1c9) : bodyMat);
       helmet.name = 'helmet'; helmet.userData.joint = 'helmet';
       helmet.position.copy(head.position); helmet.position.y += .018;
       if (unit.role === 'sniper' || unit.role === 'sharpshooter') helmet.scale.set(1.18, .72, 1.18);
       root.add(helmet);
     }
-    const limb = this.modelGeometry(new THREE.CapsuleGeometry(.035, .16 * crouch, 2, 4));
+    const bent = stance === 'crouching';
+    const trousers = this.infantryPart('trousers', bent);
+    const sleeve = this.infantryPart('sleeve');
     for (const side of [-1, 1]) {
-      const leg = new THREE.Mesh(limb, this.material(0x3d4338)); leg.position.set(side * .065, .16 * crouch, .02); leg.userData.strideSide = side; leg.userData.joint = 'leg:' + side; root.add(leg);
-      const arm = new THREE.Mesh(limb, bodyMat); arm.userData.armSide = side; arm.userData.joint = 'arm:' + side; arm.scale.set(1.48, 1, 1.35);
-      arm.position.set(side * .145, .42 * crouch, -.105); arm.rotation.x = .65; root.add(arm);
-      if (prone) { leg.rotation.x = Math.PI / 2; leg.position.set(side * .065, .07, .29); arm.rotation.x = Math.PI / 2; arm.position.set(side * .145, .12, -.2); }
+      const leg = new THREE.Mesh(trousers, this.uniformMaterial(0xffffff));
+      leg.position.set(side * .058, .16 * crouch, bent ? .038 : .012);
+      leg.scale.y = crouch;
+      leg.userData.strideSide = side;
+      leg.userData.joint = 'leg:' + side;
+      const arm = new THREE.Mesh(sleeve, bodyMat);
+      arm.userData.armSide = side;
+      arm.userData.joint = 'arm:' + side;
+      arm.position.set(side * .094, .42 * crouch, bent ? -.137 : -.088);
+      arm.rotation.set(1.09, side * .36, 0, 'YXZ');
+      if (prone) {
+        leg.rotation.x = -Math.PI / 2;
+        leg.scale.y = 1;
+        leg.position.set(side * .065, .082, .29);
+        arm.rotation.x = Math.PI / 2;
+        arm.position.set(side * .14, .071, -.214);
+        arm.scale.y = 1.15;
+        arm.rotation.y = side * .25;
+      }
+      root.add(leg, arm);
     }
     const bazooka = (unit.team === 'friendly' && unit.role === 'at' && !root.userData.backupRifle) || unit.role === 'at_infantry';
     const weaponId = equippedWeaponId(unit, getContent());
@@ -1156,7 +1426,7 @@ export class BattleRenderer3D implements RendererPort {
     if (unit.tankCrew) {
       weapon.userData.weaponId = 'crew_pistol';
       const cap = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.105, .115, .045, 7)), this.material(0x242c29));
-      cap.name = 'tank-crew-cap'; cap.position.set(0, prone ? .22 : .72 * crouch, prone ? -.22 : 0); root.add(cap);
+      cap.name = 'tank-crew-cap'; cap.userData.joint = 'helmet'; cap.position.copy(head.position); cap.position.y += .075; root.add(cap);
     }
     if (bazooka) {
       weapon.userData.weaponId = 'at';
@@ -1189,7 +1459,7 @@ export class BattleRenderer3D implements RendererPort {
     }
     if (officer) {
       const cap = new THREE.Mesh(this.modelGeometry(new THREE.CylinderGeometry(.145, .12, .065, 8)), this.material(0x423d30));
-      cap.name = 'officer-cap'; cap.scale.z = 1.2;
+      cap.name = 'officer-cap'; cap.userData.joint = 'helmet'; cap.scale.z = 1.2;
       cap.position.copy(head.position); cap.position.y += .078; cap.position.z -= .03; root.add(cap);
     }
     if (unit.role === 'supply_officer') {
@@ -1208,7 +1478,7 @@ export class BattleRenderer3D implements RendererPort {
     }
     if (unit.role === 'infiltrator') {
       const hood = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.12,7,5)), this.material(0x555b36));
-      hood.name = 'infiltrator-camouflage'; hood.scale.set(1,.7,1); hood.position.copy(head.position); hood.position.y += .05; root.add(hood);
+      hood.name = 'infiltrator-camouflage'; hood.userData.joint = 'helmet'; hood.scale.set(1,.7,1); hood.position.copy(head.position); hood.position.y += .05; root.add(hood);
     }
     if (crewTuning(unit)) {
       const mount = new THREE.Group(); mount.name = 'crew-mount';
@@ -1228,7 +1498,11 @@ export class BattleRenderer3D implements RendererPort {
       }
       root.add(mount);
     }
-    if (unit.pinned) { const marker = new THREE.Mesh(this.modelGeometry(new THREE.ConeGeometry(.08, .13, 4)), this.material(0xe5c852)); marker.position.set(0, .88 * crouch, 0); root.add(marker); }
+    const pinnedMarker = new THREE.Mesh(this.modelGeometry(new THREE.ConeGeometry(.08, .13, 4)), this.material(0xe5c852));
+    pinnedMarker.position.set(0, .88 * crouch, 0);
+    pinnedMarker.visible = unit.pinned;
+    pinnedMarker.userData.pinnedMarker = true;
+    root.add(pinnedMarker);
     const proxy = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.33, 6, 5)), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
     proxy.visible = false; // Raycaster still intersects hidden input proxies.
     proxy.position.y = isVehicle ? .26 : .38; proxy.userData.unitId = unit.id; proxy.userData.team = unit.team; root.add(proxy);
@@ -1238,23 +1512,25 @@ export class BattleRenderer3D implements RendererPort {
   private unitMarker(unit: Unit, root: THREE.Group): void {
     // A quiet ground crescent marks wounds without hovering over the soldier.
     // Its size stays fixed; healthy units have no health marker at all.
-    const radius = unit.role === 'troop_transport' ? .7 : unit.role === 'vehicle' || unit.role === 'gun_truck' ? .6 : .26;
+    const radius = unit.role === 'troop_transport' ? .7 : unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' ? .55 : .26;
     const health = new THREE.Mesh(this.modelGeometry(new THREE.RingGeometry(radius, radius + .035, 20, 1, Math.PI, Math.PI * .8)), this.basicMaterial(0xb99864, .5));
     health.rotation.x = -Math.PI / 2;
     health.position.y = .035;
     health.visible = false;
     health.userData.healthIndicator = true;
     root.add(health);
-    if (unit.suppression > 20 || unit.morale < 40) {
-      const warn = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.055, 6, 4)), this.material(unit.pinned ? 0xe4c343 : 0xd58e45)); warn.position.set(.18, .99, 0); root.add(warn);
-    }
   }
 
   private updateUnits(state: SimState, alpha: number, selection: readonly number[], dt: number): void {
+    const detail = this.camera.zoom > 1.15 && this.prefs.graphics !== 'low';
+    if (this.infantryDetail !== detail) {
+      this.infantryDetail = detail;
+      for (const setDetail of this.infantryDetailSetters) setDetail(detail);
+    }
     const unitsById = new Map(state.units.map((unit) => [unit.id, unit]));
     const night = dayNightAtTick(state.ticks, state.dayNightStartTick).night;
     const infantry = state.bunkers.length > 0 || state.mortarPits.length > 0
-      ? state.units.filter((unit) => unit.team === 'friendly' && unit.health > 0 && unit.role !== 'vehicle' && unit.role !== 'gun_truck').sort((a, b) => a.id - b.id)
+      ? state.units.filter((unit) => unit.team === 'friendly' && unit.health > 0 && unit.role !== 'vehicle' && unit.role !== 'gun_truck' && unit.role !== 'jeep_transport' && unit.aboardJeepId === undefined).sort((a, b) => a.id - b.id)
       : [];
     const below = new Set(state.units.filter((unit) => unit.health > 0 && !unit.dead && unit.bridgePosition?.level === 'under').map((unit) => unit.bridgePosition!.key));
     for (const group of this.structureGroup.children) if (group.userData.bridgeKey) {
@@ -1272,19 +1548,50 @@ export class BattleRenderer3D implements RendererPort {
     this.unitHitTargets.length = 0;
     for (const unit of state.units) {
       if (unit.dead || unit.health <= 0 || unit.crossed) continue;
+      if (unit.aboardJeepId !== undefined) {
+        const hidden = this.unitViews.get(unit.id);
+        if (hidden) hidden.visible = false;
+        live.add(unit.id);
+        continue;
+      }
       const concealed = unit.team === 'enemy' && ['infiltrator','sharpshooter'].includes(unit.role)
         && (unit.detectedUntil ?? 0) <= state.ticks && (unit.revealedUntil ?? 0) <= state.ticks;
       if (concealed) { const hidden = this.unitViews.get(unit.id); if (hidden) hidden.visible = false; live.add(unit.id); continue; }
       live.add(unit.id);
       let root = this.unitViews.get(unit.id);
       if (!root) { root = this.makeUnit(unit); this.unitViews.set(unit.id, root); this.unitMarker(unit, root); this.unitGroup.add(root); }
-      if (root.userData.weaponId !== equippedWeaponId(unit, getContent()) || root.userData.stance !== (unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing') || root.userData.pinned !== unit.pinned || root.userData.headlightsOn !== (unit.headlightsOn !== false) || root.userData.backupRifle !== usesBackupRifle(unit, getContent())) {
+      if (root.userData.weaponId !== equippedWeaponId(unit, getContent()) || root.userData.stance !== (unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing') || root.userData.backupRifle !== usesBackupRifle(unit, getContent())) {
         const facing = root.userData.facing;
         const previousMotion = this.motion.get(root);
         this.unitGroup.remove(root); this.clearGroup(root, true, false);
         root = this.makeUnit(unit); this.unitViews.set(unit.id, root); this.unitMarker(unit, root); this.unitGroup.add(root);
         this.motion.set(root, new UnitMotion(root, previousMotion));
         root.userData.facing = facing;
+      }
+      if (root.userData.pinned !== unit.pinned) {
+        root.userData.pinned = unit.pinned;
+        const marker = root.children.find((child) => child.userData.pinnedMarker);
+        if (marker) marker.visible = unit.pinned;
+      }
+      const headlightsOn = unit.headlightsOn !== false;
+      if (root.userData.headlightsOn !== headlightsOn) {
+        root.userData.headlightsOn = headlightsOn;
+        const lamps = root.userData.headlightLamps as THREE.Mesh[] | undefined;
+        if (lamps) for (const lamp of lamps) lamp.material = this.headlightLamp(headlightsOn);
+      }
+      const warning = unit.suppression > 20 || unit.morale < 40;
+      let warn = root.userData.warningMarker as THREE.Mesh | undefined;
+      if (warning && warn === undefined) {
+        warn = new THREE.Mesh(this.modelGeometry(new THREE.SphereGeometry(.055, 6, 4)), this.material(unit.pinned ? 0xe4c343 : 0xd58e45));
+        warn.position.set(.18, .99, 0);
+        warn.userData.warningMarker = true;
+        root.add(warn);
+        root.userData.warningMarker = warn;
+      }
+      if (warn !== undefined) {
+        warn.visible = warning;
+        const warnMaterial = this.material(unit.pinned ? 0xe4c343 : 0xd58e45);
+        if (warn.material !== warnMaterial) warn.material = warnMaterial;
       }
       const visual = this.visualPosition(unit, state, alpha, infantry);
       const interpX = unit.prevPos.x + (unit.pos.x - unit.prevPos.x) * alpha;
@@ -1295,7 +1602,11 @@ export class BattleRenderer3D implements RendererPort {
       if (unit.buildingPosition) facing = { north: -Math.PI / 2, east: 0, south: Math.PI / 2, west: Math.PI }[positionFacing(unit.buildingPosition)];
       const target = unit.targetId !== null ? unitsById.get(unit.targetId) : undefined;
       const contact = night && unit.path.length === 0 ? latestNightContact(unit, state.ticks) : undefined;
-      const vehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport';
+      const vehicle = unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport';
+      if (unit.role === 'jeep_transport') {
+        const seated = root.getObjectByName('jeep-passengers');
+        if (seated) seated.children.forEach((child, index) => { child.visible = index < (unit.jeepPassengers?.length ?? 0); });
+      }
       const passengers = root.getObjectByName('transport-passengers');
       if (passengers) passengers.visible = (unit.transport?.passengers ?? 0) > 0;
       if (unit.role === 'vehicle') this.updateTankDamage(root, unit);
@@ -1340,7 +1651,7 @@ export class BattleRenderer3D implements RendererPort {
       let pose = this.motion.get(root);
       if (!pose) { pose = new UnitMotion(root); this.motion.set(root, pose); }
       pose.update(root, unit, vehicle, Math.hypot(movedX, movedY) > .001, this.effectTime, dt,
-        this.camera.zoom > 1.15 && this.prefs.graphics !== 'low', this.prefs.reducedMotion);
+        this.infantryDetail, this.prefs.reducedMotion);
       const weapon = root.getObjectByName('vehicle-weapon') ?? root.getObjectByName('infantry-weapon');
       // Slide recoil along the barrel so it never replaces the aiming pitch.
       if (weapon) weapon.position.z = -(weapon.userData.weaponLength as number) / 2 + (unit.burstRemaining > 0 ? (1 + Math.sin(this.effectTime * 60)) * .008 : 0);
@@ -1373,7 +1684,7 @@ export class BattleRenderer3D implements RendererPort {
         this.aimWeaponAt(root, targetPoint, true);
       } else {
         const contact = night && unit.path.length === 0 ? latestNightContact(unit, state.ticks) : undefined;
-        if (contact) this.aimWeaponAt(root, new THREE.Vector3(...simulationToWorld(contact.pos.x, contact.pos.y, contact.height * WORLD_UNITS_PER_PIXEL)));
+        if (contact) this.aimWeaponAt(root, new THREE.Vector3(...simulationToWorld(contact.pos.x, contact.pos.y, contact.height * WORLD_UNITS_PER_PIXEL, this.fieldBounds)));
         else {
           if (!root.userData.turretDisabled) { turret?.rotation.set(0, 0, 0); weaponPivot?.rotation.set(0, 0, 0); }
           if (!root.userData.machineGunDisabled) root.getObjectByName('machine-gun-aim')?.rotation.set(0, 0, 0);
@@ -1405,8 +1716,8 @@ export class BattleRenderer3D implements RendererPort {
           const dx = flat[i * 3]!, dz = flat[i * 3 + 2]!;
           if (raised) positions.setXYZ(i, dx, .03, dz);
           else {
-            const sx = (center.x + dx) / WORLD_UNITS_PER_PIXEL + CONFIG.field.width / 2;
-            const sy = (center.z + dz) / WORLD_UNITS_PER_PIXEL + CONFIG.field.height / 2;
+            const sx = (center.x + dx) / WORLD_UNITS_PER_PIXEL + this.fieldBounds.width / 2;
+            const sy = (center.z + dz) / WORLD_UNITS_PER_PIXEL + this.fieldBounds.height / 2;
             const local = new THREE.Vector3(center.x + dx, this.groundHeight(sx, sy) + .055, center.z + dz).applyMatrix4(inverse);
             positions.setXYZ(i, local.x, local.y, local.z);
           }
@@ -1471,7 +1782,7 @@ export class BattleRenderer3D implements RendererPort {
   private visualPosition(unit: Unit, state: SimState, alpha: number, infantry: readonly Unit[]): Vec2 {
     const pos = { x: unit.prevPos.x + (unit.pos.x - unit.prevPos.x) * alpha, y: unit.prevPos.y + (unit.pos.y - unit.prevPos.y) * alpha };
     if (unit.buildingPosition) return pos;
-    if (unit.team !== 'friendly' || unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'troop_transport') return pos;
+    if (unit.team !== 'friendly' || unit.role === 'vehicle' || unit.role === 'gun_truck' || unit.role === 'jeep_transport' || unit.role === 'troop_transport' || unit.aboardJeepId !== undefined) return pos;
     const bunkerSlots: readonly Vec2[] = [{ x: 0, y: 0 }, { x: -5, y: -3 }, { x: 5, y: -3 }, { x: -5, y: 4 }, { x: 5, y: 4 }, { x: 0, y: 7 }];
     for (const bunker of state.bunkers) {
       const occupants = infantry.filter((candidate) => Math.hypot(candidate.pos.x - bunker.pos.x, candidate.pos.y - bunker.pos.y) <= CONFIG.bunker.occupyRadius);
@@ -1495,8 +1806,9 @@ export class BattleRenderer3D implements RendererPort {
       ring.name = 'operation-capture-zone';
       this.zoneGroup.add(ring);
     }
+    const metrics = battlefieldMetrics(state.terrain);
     const zones: Array<{ x: number; y: number; w: number; h: number; c: number }> = [
-      { x: CONFIG.field.width / 2, y: CONFIG.deploymentZone.yMax, w: CONFIG.field.width, h: CONFIG.deploymentZone.yMax - CONFIG.deploymentZone.yMin, c: 0x566948 },
+      { x: metrics.width / 2, y: metrics.deploymentZone.yMax, w: metrics.width, h: metrics.deploymentZone.yMax - metrics.deploymentZone.yMin, c: 0x566948 },
     ];
     for (const zone of zones) {
       const [x, , z] = this.groundWorld(zone.x, zone.y);
@@ -1507,8 +1819,8 @@ export class BattleRenderer3D implements RendererPort {
       line.position.x += x; line.position.z += z;
       this.zoneGroup.add(line);
     }
-    const lineY = this.groundWorld(CONFIG.lineY, 0, .022);
-    const band = new THREE.Mesh(new THREE.PlaneGeometry(CONFIG.field.width * WORLD_UNITS_PER_PIXEL, .03), this.material(0xd0a75b, .8, true)); band.rotation.x = -Math.PI / 2; band.position.set(0, .022, lineY[2]); this.zoneGroup.add(band);
+    const lineY = this.groundWorld(metrics.lineY, 0, .022);
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(metrics.width * WORLD_UNITS_PER_PIXEL, .03), this.material(0xd0a75b, .8, true)); band.rotation.x = -Math.PI / 2; band.position.set(0, .022, lineY[2]); this.zoneGroup.add(band);
     if (state.scheduler.phase === 'crossing' || state.scheduler.phase === 'advance') {
       const north = new THREE.Mesh(new THREE.PlaneGeometry(40, .08), this.material(0xd9d4ab, .7, true)); north.rotation.x = -Math.PI / 2; north.position.set(0, .024, -14.1); this.zoneGroup.add(north);
     }
@@ -1523,10 +1835,10 @@ export class BattleRenderer3D implements RendererPort {
     const weatherDef = this.weatherBlend;
     weatherDef.update(weather, dt, this.effectTime, weatherMotion);
     this.lighting.update(time, weather, flash * weatherDef.rainIntensity, weatherDef);
-    const palette = seasonPalette(this.season);
+    const palette = seasonPalette(this.season, this.country);
     (this.scene.background as THREE.Color).set(0x151b24).lerp(this.weatherColor.set(palette.sky), time.daylight);
     // Continuous tint avoids a visible color jump as either body crosses the horizon.
-    this.fieldMaterial.color.set(this.fieldMaterial.map ? 0xffffff : seasonGroundColor(this.season));
+    this.fieldMaterial.color.set(this.fieldMaterial.map ? 0xffffff : seasonGroundColor(this.season, this.country));
     this.fieldMaterial.color.lerp(this.weatherColor.set(this.fieldMaterial.map ? 0xd2ddeb : 0x404b47), darkness);
 
     this.weatherFog.color.set(0x242932).lerp(this.weatherColor.set(0x899086), time.daylight);
@@ -1571,7 +1883,7 @@ export class BattleRenderer3D implements RendererPort {
     const durableBlasts = new Set([...earthBlasts, ...events.filter((event) => event.type === 'artilleryImpact' || event.type === 'mineTriggered' || event.type === 'buildingDestroyed').map((event) => `${Math.round(event.pos.x)}:${Math.round(event.pos.y)}`)]);
     for (const event of events) {
       if (event.type === 'buildingDestroyed' || (event.type === 'unitDied' &&
-        (event.role === 'vehicle' || event.role === 'troop_transport' || event.role === 'gun_truck'))) {
+        (event.role === 'vehicle' || event.role === 'troop_transport' || event.role === 'gun_truck' || event.role === 'jeep_transport'))) {
         this.aftermath.start(...this.groundWorld(event.pos.x, event.pos.y), event.type === 'buildingDestroyed' ? 78 : 36);
       }
       if (event.type === 'treeHit') {
@@ -1756,7 +2068,8 @@ export class BattleRenderer3D implements RendererPort {
   }
 
   private updateTacticalVisibility(state: SimState, selection: readonly number[]): void {
-    const soldiers = state.units.filter((unit) => selection.includes(unit.id) && !unit.dead && unit.health > 0 && !unit.crossed).slice(0, 14);
+    const selectedIds = new Set(selection);
+    const soldiers = state.units.filter((unit) => selectedIds.has(unit.id) && !unit.dead && unit.health > 0 && !unit.crossed).slice(0, MAX_SQUAD_CAP);
     this.tacticalCount.value = this.prefs.fadeObstructions ? soldiers.length : 0;
     soldiers.forEach((unit, index) => this.tacticalPoints[index]!.set(...this.groundWorld(unit.pos.x, unit.pos.y)));
     for (const building of state.buildings) {
@@ -1765,6 +2078,8 @@ export class BattleRenderer3D implements RendererPort {
       const fade = this.prefs.fadeObstructions && soldiers.some((unit) =>
         unit.pos.x >= building.pos.x - 18 && unit.pos.x <= building.pos.x + building.cols * state.terrain.cell + 18
         && unit.pos.y >= building.pos.y - 24 && unit.pos.y <= building.pos.y + building.rows * state.terrain.cell + 8);
+      if (this.buildingFade.get(root) === fade) continue;
+      this.buildingFade.set(root, fade);
       root.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         const original = (object.userData.unfadedMaterial ?? object.material) as THREE.Material;
@@ -1780,7 +2095,7 @@ export class BattleRenderer3D implements RendererPort {
   /** Always deform from the original pose so overlapping marks and reloads agree. */
   private wearPropInstances(marks: readonly GroundImpact[]): void {
     const hits = marks.map(mark => {
-      const [x, , z] = simulationToWorld(mark.pos.x, mark.pos.y);
+      const [x, , z] = simulationToWorld(mark.pos.x, mark.pos.y, 0, this.fieldBounds);
       return { x, z, radius: GROUND_IMPACT_LOOK[mark.kind].radius * WORLD_UNITS_PER_PIXEL * 1.45 };
     });
     const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), color = new THREE.Color();
@@ -1825,7 +2140,7 @@ export class BattleRenderer3D implements RendererPort {
     this.wearIds = history.map(mark => mark.id);
     this.wearPropInstances(history);
     const onLand = (px: number, py: number) => {
-      if (!insideField(px, py)) return false;
+      if (!insideField(px, py, this.fieldBounds)) return false;
       const terrain = state.terrain, index = Math.floor(py / terrain.cell) * terrain.cols + Math.floor(px / terrain.cell);
       return terrain.kinds?.[index] !== TERRAIN_KIND.river && (!this.terrainZones || !isRiverAt(this.terrainZones, state.seed, px, py)) && !terrain.bridges?.some((bridge) => bridgeContains(bridge, { x: px, y: py }));
     };
@@ -1845,7 +2160,7 @@ export class BattleRenderer3D implements RendererPort {
     }
     if (this.oldScars) {
       this.oldScars.visible = split > 0;
-      this.oldScars.geometry.sync(history.slice(0, split), state.seed, (x, y) => this.groundHeight(x, y), onLand);
+      this.oldScars.geometry.sync(history.slice(0, split), state.seed, (x, y) => this.groundHeight(x, y), onLand, this.fieldBounds);
     }
     const marks = history.slice(split), live = new Set(marks.map((mark) => mark.id));
     for (const [id, view] of this.groundImpactViews) if (!live.has(id)) {
@@ -2161,6 +2476,50 @@ export class BattleRenderer3D implements RendererPort {
     this.overlayGroup.add(line);
   }
 
+  private animalView(species: Animal['species']): THREE.Group {
+    const view = new THREE.Group(); view.userData.species = species;
+    const legs: THREE.Mesh[] = [];
+    const part = (w: number, h: number, d: number, x: number, y: number, z: number, color: number): THREE.Mesh => {
+      const mesh = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(w, h, d)), this.material(color));
+      mesh.position.set(x, y, z); view.add(mesh); return mesh;
+    };
+    let head: THREE.Mesh;
+    if (species === 'camel') {
+      const color = 0xb89b69, dark = 0x8b6f48;
+      part(.5, .3, .28, 0, .68, 0, color);
+      part(.26, .18, .24, -.05, .87, 0, color);
+      part(.12, .42, .12, .25, .86, 0, color).rotation.z = -.25;
+      head = part(.24, .15, .16, .38, 1.04, 0, color); head.rotation.z = -.08;
+      part(.055, .1, .055, .3, .99, -.065, color); part(.055, .1, .055, .3, .99, .065, color);
+      for (const x of [-.19, .19]) for (const z of [-.095, .095]) legs.push(part(.055, .54, .055, x, .27, z, color));
+      part(.045, .28, .045, -.28, .56, 0, dark).rotation.z = .4;
+    } else if (species === 'horse') {
+      const color = 0x7b563b, dark = 0x3b2d23;
+      part(.68, .34, .28, 0, .62, 0, color);
+      part(.16, .38, .16, .27, .8, 0, color).rotation.z = -.35;
+      head = part(.24, .16, .17, .44, .99, 0, color);
+      part(.2, .06, .12, .32, .96, 0, dark);
+      for (const x of [-.22, .22]) for (const z of [-.1, .1]) legs.push(part(.065, .46, .065, x, .23, z, color));
+      part(.07, .3, .07, -.34, .52, 0, dark).rotation.z = .35;
+    } else if (species === 'goat') {
+      const color = 0xb2a587, dark = 0x6f6048;
+      part(.38, .22, .22, 0, .38, 0, color);
+      head = part(.18, .16, .15, .23, .5, 0, color);
+      part(.035, .12, .035, .2, .61, -.04, dark).rotation.z = -.25;
+      part(.035, .12, .035, .2, .61, .04, dark).rotation.z = -.25;
+      part(.05, .09, .05, .27, .38, 0, dark);
+      for (const x of [-.12, .12]) for (const z of [-.08, .08]) legs.push(part(.045, .24, .045, x, .12, z, color));
+    } else {
+      const large = species === 'cow';
+      const color = large ? 0x827462 : species === 'sheep' ? 0xc7bda4 : 0x987950;
+      part(large ? .7 : .48, large ? .36 : .27, large ? .35 : .25, 0, large ? .38 : .28, 0, color);
+      head = part(.2, .2, .2, large ? .4 : .28, large ? .48 : .35, 0, color);
+      for (const x of [-.22, .22]) for (const z of [-.11, .11]) legs.push(part(.06, .24, .06, x, .12, z, color));
+    }
+    view.userData.legs = legs; view.userData.head = head;
+    return view;
+  }
+
   private updateAnimals(state: SimState): void {
     const animals = state.animals ?? [];
     while (this.animalViews.length > animals.length) {
@@ -2175,28 +2534,17 @@ export class BattleRenderer3D implements RendererPort {
         this.animalGroup.remove(view); this.clearGroup(view, true, false); view = undefined;
       }
       if (!view) {
-        view = new THREE.Group();
-        view.userData.species = animal.species;
-        const large = animal.species === 'cow';
-        const material = this.material(large ? 0x827462 : animal.species === 'sheep' ? 0xc7bda4 : 0x987950);
-        const body = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(large ? .7 : .48, large ? .36 : .27, large ? .35 : .25)), material);
-        body.position.y = large ? .38 : .28; view.add(body);
-        const head = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.2, .2, .2)), material);
-        head.position.set(large ? .4 : .28, large ? .48 : .35, 0); view.add(head);
-        for (const x of [-.22, .22]) for (const z of [-.11, .11]) {
-          const leg = new THREE.Mesh(this.modelGeometry(new THREE.BoxGeometry(.06, .24, .06)), material);
-          leg.position.set(x, .12, z); view.add(leg);
-        }
+        view = this.animalView(animal.species);
         this.animalViews[i] = view; this.animalGroup.add(view);
       }
       const [x, , z] = this.groundWorld(animal.pos.x, animal.pos.y);
       this.placeOnGround(view, x, 0, z);
       view.rotation.y = -animal.heading;
       const gait = this.prefs.reducedMotion ? 0 : Math.sin(this.effectTime * (animal.frightenedUntil > state.ticks ? 11 : 4) + i);
-      view.children[1]!.rotation.z = .12 * gait;
-      for (let j = 2; j < view.children.length; j++) {
-        view.children[j]!.rotation.z = gait * (j === 2 || j === 5 ? .24 : -.24);
-      }
+      const legs = view.userData.legs as THREE.Mesh[];
+      for (const [j, leg] of legs.entries()) leg.rotation.z = gait * (j % 2 ? .24 : -.24);
+      const head = view.userData.head as THREE.Mesh;
+      head.rotation.z = .12 * gait;
     }
   }
 
@@ -2262,8 +2610,10 @@ export class BattleRenderer3D implements RendererPort {
     // Geometry depends on commands and cursor positions, not on render frequency.
     const overlayKey = JSON.stringify([preview, drag, state.units
       .filter((unit) => selection.includes(unit.id) && !unit.dead && unit.health > 0)
-      .map((unit) => [unit.id, unit.roleDuty && [unit.roleDuty.kind, unit.roleDuty.origin, unit.roleDuty.target], unit.scoutReports, Math.floor(state.ticks / CONFIG.tickRate), unit.deployment && [unit.pos, unit.deployment.facing, unit.deployment.ticks === 0], unit.patrol?.area, unit.ambush && !unit.ambush.triggered && !unit.crossed
-        ? [unit.pos, unit.ambush.facing, unit.ambush.range, unit.ambush.arcDegrees, unit.ambush.prepTicks > 0] : null])]);
+      .map((unit) => [unit.id, unit.roleDuty && [unit.roleDuty.kind, unit.roleDuty.origin, unit.roleDuty.target], unit.scoutReports, Math.floor(state.ticks / CONFIG.tickRate), unit.deployment && [unit.pos, unit.deployment.facing, unit.deployment.ticks === 0], unit.patrol && [unit.patrol.area, unit.patrol.mode], unit.ambush && !unit.ambush.triggered && !unit.crossed
+        ? [unit.pos, unit.ambush.facing, unit.ambush.range, unit.ambush.arcDegrees, unit.ambush.prepTicks > 0] : null]),
+      state.units.filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && unit.jeepRoute && !unit.dead && unit.crossed !== true)
+        .map((unit) => [unit.id, unit.jeepRoute!.dropoffs, unit.jeepRoute!.dropoffIndex])]);
     if (overlayKey !== this.overlayKey) {
       this.overlayKey = overlayKey;
       this.clearGroup(this.overlayGroup, true, false);
@@ -2294,16 +2644,31 @@ export class BattleRenderer3D implements RendererPort {
           marker.name = 'last-observed-contact'; marker.userData.reportAgeSeconds = age; this.overlayGroup.add(marker);
         }
       }
+      for (const unit of state.units) {
+        const route = unit.jeepRoute;
+        if (!route || unit.team !== 'friendly' || unit.role !== 'jeep_transport' || unit.dead || unit.crossed || unit.health <= 0) continue;
+        const drawZone = (zone: { pos: { x: number; y: number }; radius: number }, color: number, rings: number, active: boolean): void => {
+          const outer = zone.radius * WORLD_UNITS_PER_PIXEL;
+          for (let ring = 0; ring < rings; ring++) {
+            const r = Math.max(.03, outer - ring * .09);
+            const mesh = new THREE.Mesh(drapedRingGeometry(state.terrain, zone.pos, Math.max(.01, r - .045), r), this.basicMaterial(color, active ? .9 : .48));
+            mesh.name = 'jeep-route-zone'; this.overlayGroup.add(mesh);
+          }
+        };
+        const colors = [0x6fa8dc, 0xe4a052, 0xb58bd6, 0xe28b9c];
+        route.dropoffs.forEach((zone, index) => drawZone(zone,
+          colors[index] ?? 0x9bbf8a, index + 1, route.dropoffs.length >= 2 && route.dropoffIndex === index));
+      }
       const patrolAreas = new Set<string>();
       for (const unit of state.units) {
         if (!unit.patrol || !selection.includes(unit.id) || unit.dead || unit.health <= 0) continue;
-        const key = JSON.stringify(unit.patrol.area);
+        const key = JSON.stringify([unit.patrol.area, unit.patrol.mode ?? 'patrol']);
         if (patrolAreas.has(key)) continue;
         patrolAreas.add(key);
-        this.drawPatrolArea(unit.patrol.area, 0x9bbf8a, unit.id);
+        this.drawPatrolArea(unit.patrol.area, unit.patrol.mode === 'defend' ? 0x6fa8dc : 0x9bbf8a, unit.id);
       }
       if (preview) {
-        const color = preview.valid ? 0x8dbb7a : 0xc95642;
+        const color = preview.valid ? (preview.kind === 'defend' ? 0x6fa8dc : 0x8dbb7a) : 0xc95642;
         for (const arc of preview.ambushArcs ?? []) this.drawAmbushArc(arc.origin, arc, color, true);
         if (preview.patrolArea) this.drawPatrolArea(preview.patrolArea, color);
         const ghost: THREE.Mesh<THREE.BufferGeometry> = new THREE.Mesh(drapedRingGeometry(state.terrain, preview.pos, 0, .31, .08), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false })); ghost.name = 'placement-preview'; this.overlayGroup.add(ghost);
@@ -2319,16 +2684,16 @@ export class BattleRenderer3D implements RendererPort {
           const danger = new THREE.Mesh(drapedRingGeometry(state.terrain, preview.pos, radius - .025, radius), new THREE.MeshBasicMaterial({ color: 0xd65c43, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false }));
           danger.name = 'satchel-blast-preview'; this.overlayGroup.add(danger);
         }
-        const radius = preview.kind === 'suppress' ? 55 : preview.kind === 'artillery' ? CONFIG.artillery.radius : preview.kind === 'airSupport' ? CONFIG.airSupport.radius
+        const radius = preview.kind === 'suppress' ? 55 : preview.kind === 'jeepRoute' ? CONFIG.jeepTransport.routeZoneRadius : preview.kind === 'artillery' ? CONFIG.artillery.radius : preview.kind === 'airSupport' ? CONFIG.airSupport.radius
           : preview.kind === 'flare' ? CONFIG.flare.radius : preview.kind === 'smoke' ? CONFIG.smoke.radius : 0;
         const targets = preview.kind === 'airSupport' ? Array.from({ length: CONFIG.airSupport.bombCount }, (_, index) => ({ x: preview.pos.x + (index - (CONFIG.airSupport.bombCount - 1) / 2) * CONFIG.airSupport.bombSpacing, y: preview.pos.y })) : [preview.pos];
         if (radius > 0) for (const target of targets) {
           const range = new THREE.Mesh(drapedRingGeometry(state.terrain, target, radius * WORLD_UNITS_PER_PIXEL - .04, radius * WORLD_UNITS_PER_PIXEL), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .85, side: THREE.DoubleSide, depthWrite: false, depthTest: false }));
           range.name = 'support-radius-preview'; range.renderOrder = 99; this.overlayGroup.add(range);
         }
-        if (['sandbag', 'trench', 'bunker', 'mortarPit', 'bridge'].includes(preview.kind)) {
-          const width = preview.kind === 'trench' ? CONFIG.trench.halfLength * 2 : preview.kind === 'bridge' ? (preview.bridgeHalfWidth ?? 12) * 2 : 32;
-          const depth = preview.kind === 'bridge' ? (preview.bridgeHalfLength ?? 24) * 2 : preview.kind === 'trench' ? 24 : 20;
+        if (['sandbag', 'shelter', 'trench', 'bunker', 'mortarPit', 'bridge'].includes(preview.kind)) {
+          const width = preview.kind === 'trench' ? CONFIG.trench.halfLength * 2 : preview.kind === 'shelter' ? CONFIG.shelter.halfLength * 2 : preview.kind === 'bridge' ? (preview.bridgeHalfWidth ?? 12) * 2 : 32;
+          const depth = preview.kind === 'bridge' ? (preview.bridgeHalfLength ?? 24) * 2 : preview.kind === 'shelter' ? CONFIG.shelter.halfDepth * 2 : preview.kind === 'trench' ? 24 : 20;
           const horizontal = preview.kind === 'bridge' && preview.bridgeAxis === 'horizontal';
           const footprintWidth = horizontal ? depth : width, footprintDepth = horizontal ? width : depth;
           ghost.geometry.dispose();
@@ -2376,11 +2741,11 @@ export class BattleRenderer3D implements RendererPort {
     this.groundLights.begin(budget);
     for (const flare of state.flares) {
       if ((flare.pendingTicksRemaining ?? 0) > 0) continue;
-      const [x, , z] = simulationToWorld(flare.pos.x, flare.pos.y);
+      const [x, , z] = simulationToWorld(flare.pos.x, flare.pos.y, 0, this.fieldBounds);
       this.groundLights.add(x, z, flare.radius * WORLD_UNITS_PER_PIXEL, -(.08 + .7 * sky.darkness));
     }
     for (const fire of state.campfires) {
-      const [x, , z] = simulationToWorld(fire.pos.x, fire.pos.y);
+      const [x, , z] = simulationToWorld(fire.pos.x, fire.pos.y, 0, this.fieldBounds);
       this.groundLights.add(x, z, fire.radius * WORLD_UNITS_PER_PIXEL, .12 + .5 * sky.darkness);
     }
     this.groundLights.animate(dt, particles);
@@ -2420,6 +2785,30 @@ export class BattleRenderer3D implements RendererPort {
       marker.remove();
       this.friendlyMarkers.delete(id);
     }
+    const liveRoutes = new Set<string>();
+    for (const unit of state.units) {
+      const route = unit.jeepRoute;
+      if (!route || unit.team !== 'friendly' || unit.role !== 'jeep_transport' || unit.dead || unit.crossed || unit.health <= 0) continue;
+      const placeZoneMarker = (key: string, label: string, className: string, zone: { pos: Vec2 }): void => {
+        liveRoutes.add(key);
+        let marker = this.routeMarkers.get(key);
+        if (!marker) {
+          marker = document.createElement('i');
+          this.markerLayer.append(marker);
+          this.routeMarkers.set(key, marker);
+        }
+        marker.className = `jeep-route-marker ${className}`;
+        marker.textContent = label;
+        this.markerPoint.set(...this.groundWorld(zone.pos.x, zone.pos.y, .3));
+        this.placeMarker(marker);
+      };
+      route.dropoffs.forEach((zone, index) => placeZoneMarker(`${unit.id}:D${index + 1}`, `D${index + 1}`, `dropoff dropoff-${index + 1}`, zone));
+    }
+    for (const [key, marker] of this.routeMarkers) {
+      if (liveRoutes.has(key)) continue;
+      marker.remove();
+      this.routeMarkers.delete(key);
+    }
     const cell = state.scheduler.deploymentCell;
     this.deploymentMarker.hidden = cell === undefined || state.scheduler.phase !== 'prep';
     if (cell !== undefined && !this.deploymentMarker.hidden) {
@@ -2434,7 +2823,7 @@ export class BattleRenderer3D implements RendererPort {
   shake(magnitude: number, duration: number, origin?: Vec2): void {
     if (this.prefs.reducedMotion || !this.prefs.screenShake || this.cleanView) return;
     if (origin) {
-      const [x, , z] = simulationToWorld(origin.x, origin.y);
+      const [x, , z] = simulationToWorld(origin.x, origin.y, 0, this.fieldBounds);
       const distance = Math.hypot(x - this.cameraPanX, z - this.cameraPanZ) * this.camera.zoom;
       magnitude *= 1 / (1 + distance * distance / 180);
     }
@@ -2446,6 +2835,7 @@ export class BattleRenderer3D implements RendererPort {
     this.field.remove(this.movementEffects.mesh);
     this.movementEffects.dispose();
     this.markerLayer.remove();
+    this.routeMarkers.clear();
     this.unitBatches.clear();
     this.retainedFxViews.clear();
     this.retainedFxLive.clear();
@@ -2455,6 +2845,7 @@ export class BattleRenderer3D implements RendererPort {
     for (const material of this.sharedMaterials) { const map = (material as THREE.MeshStandardMaterial).map; map?.dispose(); material.dispose(); }
     this.sharedGeometries.length = 0; this.sharedMaterials.length = 0;
     this.geometryCache.clear();
+    this.infantryDetailSetters.clear();
     this.basicMaterialCache.clear();
     this.materialCache.clear();
     this.renderer.dispose();

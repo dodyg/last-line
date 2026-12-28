@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { CONFIG } from '../../content/config';
 import { WORLD_UNITS_PER_PIXEL } from './coordinates';
 
-export function createBattleCamera(width: number, height: number): THREE.OrthographicCamera {
+export function createBattleCamera(width: number, height: number, field: { width: number; height: number } = CONFIG.field): THREE.OrthographicCamera {
   const aspect = Math.max(1, width) / Math.max(1, height);
-  const fieldWidth = CONFIG.field.width * WORLD_UNITS_PER_PIXEL;
-  const fieldDepth = CONFIG.field.height * WORLD_UNITS_PER_PIXEL;
+  const fieldWidth = field.width * WORLD_UNITS_PER_PIXEL;
+  const fieldDepth = field.height * WORLD_UNITS_PER_PIXEL;
   const camera = new THREE.OrthographicCamera();
   camera.position.set(0, 38, 10.8);
   camera.lookAt(0, 0, 0);

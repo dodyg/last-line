@@ -1,0 +1,520 @@
+namespace lastline
+
+priv struct Scene {
+    motion: Vec<Motion> = []
+    effects: Vec<Effect> = []
+    tick: u64 = 0
+    enabled: bool = true
+    show_range: bool = false
+    fade: bool = true
+    weather_motion: bool = true
+    ambient: bool = true
+    autumn: bool = false
+    air: Vec<AirSprite> = []
+    seed: u32 = 0
+    damage_revision: u64 = 0
+    notice: str = ""
+    preview_season: str = ""
+}
+
+@derive(Copy)
+priv struct Vertex {
+    x: f64
+    y: f64
+    z: f64
+}
+
+// One float4 per vertex. All 24-bit RGB integers are exact in a float.
+priv fn emit_vertex(mut mesh: Vec<f32>, v: Vertex, rgb: u32) {
+    mesh.push(v.x.to_f32())
+    mesh.push(v.y.to_f32())
+    mesh.push(v.z.to_f32())
+    mesh.push(rgb.to_f32())
+}
+
+priv fn triangle(mut mesh: Vec<f32>, a: Vertex, b: Vertex, c: Vertex, rgb: u32) {
+    emit_vertex(mut mesh, a, rgb)
+    emit_vertex(mut mesh, b, rgb)
+    emit_vertex(mut mesh, c, rgb)
+}
+
+priv fn quad(mut mesh: Vec<f32>, a: Vertex, b: Vertex, c: Vertex, d: Vertex, rgb: u32) {
+    // Use the same diagonal as surface() for terrain sampling and picking.
+    triangle(mut mesh, a, b, d, rgb)
+    triangle(mut mesh, b, c, d, rgb)
+}
+
+priv fn ground_vertex(grid: Grid, x: f64, y: f64) -> Vertex {
+    Vertex { x, y, z: surface(grid.elevation, Point { x, y }).height }
+}
+
+priv fn box_mesh(mut mesh: Vec<f32>, x: f64, y: f64, z: f64, w: f64, h: f64, rise: f64, rgb: u32) {
+    let a = Vertex { x, y, z: z + rise }
+    let b = Vertex { x: x + w, y, z: z + rise }
+    let c = Vertex { x: x + w, y: y + h, z: z + rise }
+    let d = Vertex { x, y: y + h, z: z + rise }
+    quad(mut mesh, a, b, c, d, rgb)
+    // The moving sun can see the three walls hidden from the player.
+    quad(mut mesh, a, b, Vertex { x: x + w, y, z }, Vertex { x, y, z }, rgb)
+    quad(mut mesh, a, d, Vertex { x, y: y + h, z }, Vertex { x, y, z }, rgb)
+    quad(mut mesh, b, c, Vertex { x: x + w, y: y + h, z }, Vertex { x: x + w, y, z }, rgb)
+    quad(mut mesh, d, c, Vertex { x: x + w, y: y + h, z }, Vertex { x, y: y + h, z }, rgb)
+}
+
+priv fn ruin_mesh(mut mesh: Vec<f32>, grid: Grid, site: Building) {
+    let x = site.pos.x
+    let y = site.pos.y
+    let w = site.cols.to_f64() * 24.0
+    let h = site.rows.to_f64() * 24.0
+    let base = ground_vertex(grid, x + w / 2.0, y + h / 2.0).z
+    // A low rubble field and a charred floor slab replace the standing volume.
+    box_mesh(mut mesh, x, y, base - 5.0, w, h, 5.0, 0x403a32)
+    box_mesh(mut mesh, x + 3.0, y + 3.0, base - 0.5, w - 6.0, h - 6.0, 1.0, 0x554c3f)
+    let walls = 7 + site.id % 4
+    for i in 0..walls {
+        let frac = ((site.id * 37 + i * 23 + 11) % 101).to_f64() / 101.0
+        let side = (site.id + i) % 4
+        let length = std.num.min(w, h) * (0.18 + frac * 0.22)
+        let rise = 4.0 + ((site.id * 19 + i * 29 + 7) % 17).to_f64()
+        let color: u32 = if i % 2 == 0 { 0xa98f6c } else { 0x8a765d }
+        if side == 0 {
+            box_mesh(mut mesh, x + frac * (w - length), y, base, length, 5.0, rise, color)
+        } else if side == 1 {
+            box_mesh(mut mesh, x + frac * (w - length), y + h - 5.0, base, length, 5.0, rise, color)
+        } else if side == 2 {
+            box_mesh(mut mesh, x, y + frac * (h - length), base, 5.0, length, rise, color)
+        } else {
+            box_mesh(mut mesh, x + w - 5.0, y + frac * (h - length), base, 5.0, length, rise, color)
+        }
+    }
+    let piles = 9 + site.id % 4
+    for i in 0..piles {
+        let fx = ((site.id * 17 + i * 29 + 3) % 23).to_f64() / 23.0
+        let fy = ((site.id * 13 + i * 37 + 5) % 19).to_f64() / 19.0
+        let px = x + 4.0 + fx * (w - 8.0)
+        let py = y + 4.0 + fy * (h - 8.0)
+        let p = ground_vertex(grid, px, py)
+        let radius = 3.5 + ((site.id + i * 5) % 5).to_f64()
+        let rgb: u32 = if i % 3 == 0 { 0x9b8c75 } else if i % 3 == 1 { 0x6d6252 } else { 0x50483d }
+        if i % 4 == 0 {
+            box_mesh(mut mesh, px - radius, py - radius * 0.6, p.z, radius * 2.0, radius * 1.2, radius * 0.85, rgb)
+        } else {
+            crown(mut mesh, Vertex { x: px, y: py, z: p.z + 0.5 }, radius * 2.0, radius * 0.9, rgb)
+        }
+    }
+    box_mesh(mut mesh, x + w * 0.2, y + h * 0.35, base + 1.0, w * 0.42, 3.0, 2.5, 0x322a23)
+    box_mesh(mut mesh, x + w * 0.55, y + h * 0.58, base + 0.5, 3.0, h * 0.3, 2.0, 0x3d3027)
+    if site.kind == "castle" || site.kind == "church" {
+        box_mesh(mut mesh, x + 4.0, y + 4.0, base, 26.0, 26.0, 18.0, 0x9d8d73)
+        crown(mut mesh, Vertex { x: x + 17.0, y: y + 17.0, z: base + 18.0 }, 15.0, 10.0, 0x746b5d)
+    }
+}
+
+// Damage marks grow through the same HP thresholds as the original renderer.
+priv fn building_damage_mesh(mut mesh: Vec<f32>, grid: Grid, site: Building,
+    x: f64, y: f64, w: f64, h: f64, base: f64, top: f64) {
+    let stage = building_stage(site)
+    if stage == 0 || stage == 5 { return }
+    let s = stage.to_f64()
+    let roof_top = if site.roofStyle == "pitched" { top + 18.0 } else { top + 2.6 }
+    for i in 0..stage {
+        let fx = ((site.id * 17 + i * 29 + 5) % 13).to_f64() / 13.0
+        let fy = ((site.id * 23 + i * 31 + 7) % 11).to_f64() / 11.0
+        let pw = w * (0.14 + s * 0.025)
+        let ph = h * (0.12 + s * 0.022)
+        let px = x + fx * std.num.max(1.0, w - pw)
+        let py = y + fy * std.num.max(1.0, h - ph)
+        let color: u32 = if stage >= 3 { 0x262520 } else { 0x484339 }
+        box_mesh(mut mesh, px, py, roof_top, pw, ph, 0.4, color)
+    }
+    for i in 0..stage {
+        let u = (((site.id * 13 + i * 19 + 3) % 11).to_f64() + 0.5) / 11.0
+        let width = w * (0.09 + s * 0.012)
+        let height = 12.0 + s * 7.0
+        let px = x + 3.0 + u * std.num.max(1.0, w - width - 6.0)
+        let z = base + 10.0 + ((i * 7 + site.id) % 5).to_f64() * 3.0
+        let rgb: u32 = if stage >= 3 { 0x332f29 } else { 0x544c40 }
+        box_mesh(mut mesh, px, y + h + 0.15, z, width, 0.4, height, rgb)
+        box_mesh(mut mesh, x + w + 0.15, y + 3.0 + u * std.num.max(1.0, h - width - 6.0),
+            z, 0.4, width, height, rgb)
+    }
+    for i in 0..stage * 3 {
+        let frac = ((site.id * 11 + i * 23 + 7) % 19).to_f64() / 19.0
+        let side = i % 4
+        let px = if side < 2 { x + frac * w } else if side == 2 { x - 4.0 } else { x + w + 4.0 }
+        let py = if side == 0 { y + h + 4.0 } else if side == 1 { y - 4.0 } else { y + frac * h }
+        let p = ground_vertex(grid, px, py)
+        let size = 4.0 + ((site.id + i * 7) % 5).to_f64() * 1.3
+        let rgb: u32 = if i % 2 == 0 { 0x998a72 } else { 0x655b4c }
+        box_mesh(mut mesh, p.x - size * 0.5, p.y - size * 0.35, p.z + 0.2,
+            size, size * 0.7, size * 0.55, rgb)
+    }
+    if stage >= 3 {
+        box_mesh(mut mesh, x + w * 0.18, y + h * 0.28, roof_top + 0.5, w * 0.24, 3.0, 3.0, 0x332b24)
+    }
+}
+
+priv fn house_mesh(mut mesh: Vec<f32>, grid: Grid, site: Building, country: u8, season: str) {
+    if !building_standing(site) {
+        ruin_mesh(mut mesh, grid, site)
+        return
+    }
+    let x = site.pos.x
+    let y = site.pos.y
+    let w = site.cols.to_f64() * 24.0
+    let h = site.rows.to_f64() * 24.0
+    let base = ground_vertex(grid, x + w / 2.0, y + h / 2.0).z
+    let top = base + 12.0 + 12.0 * site.floors.to_f64()
+    // Regional plaster, paint and roof colours follow REGIONAL_STYLE.
+    let wall: u32 = match country {
+        0 => 0xb8ac8c
+        1 => 0x997b62
+        2 => 0xc4af89
+        3 => 0xa99883
+        4 => 0xb1a98d
+        5 => 0xa2765d
+        6 => 0xd8c7a3
+        7 => 0xdcc9a6
+        8 => 0xe0cda8
+        9 => 0xe2d0ad
+        _ => 0xd9c39a
+    }
+    let trim: u32 = match country {
+        0 => 0x9b8e74
+        1 => 0xc4b392
+        2 => 0xc08152
+        3 => 0x5a4b3e
+        4 => 0x6c7072
+        5 => 0xe0d8c0
+        6 => 0x2f7c83
+        7 => 0x3d6f9a
+        8 => 0x2b7f9d
+        9 => 0x6f7c58
+        _ => 0x3b8b8a
+    }
+    let roof: u32 = match country {
+        0 => 0x745952
+        1 => 0x595e65
+        2 => 0xa46b4b
+        3 => 0x62666c
+        4 => 0x576370
+        5 => 0x7e5546
+        6 => 0xa9744d
+        7 => 0xa86f49
+        8 => 0xb37b4e
+        9 => 0xb08459
+        _ => 0xa87850
+    }
+    let roof = snow_roof_color(country, season, roof)
+    let glass = tint_rgb(regional_shutter(country), 42)
+    box_mesh(mut mesh, x, y, base - 6.0, w, h, top - base + 6.0, wall)
+    box_mesh(mut mesh, x - 0.5, y - 0.5, top - 3.0, w + 1.0, h + 1.0, 2.0, trim)
+    if site.balcony {
+        box_mesh(mut mesh, x, y + h, top - 17.0, w, 6.0, 1.5, wall)
+        box_mesh(mut mesh, x, y + h + 5.0, top - 13.0, w, 1.0, 1.0, trim)
+    }
+    if country == 1 || country == 5 {
+        for j in 0..4 {
+            let inset = w * j.to_f64() * 0.11
+            box_mesh(mut mesh, x + inset, y + h, top + j.to_f64() * 4.0, w - inset * 2.0, 2.0, 4.0, wall)
+        }
+    }
+    for i in 0..site.cols {
+        let left = x + i.to_f64() * 24.0
+        box_mesh(mut mesh, left + 2.0, y + h, top - 16.0, 2.5, 1.0, 10.0, trim)
+        box_mesh(mut mesh, left + 20.5, y + h, top - 16.0, 2.5, 1.0, 10.0, trim)
+        if country == 3 {
+            box_mesh(mut mesh, left, y + h, base, 2.0, 1.0, top - base, trim)
+            box_mesh(mut mesh, left, y + h, top - 18.0, 24.0, 1.0, 2.0, trim)
+        }
+        box_mesh(mut mesh, left + 5.0, y + h, top - 16.0, 6.0, 0.5, 10.0, glass)
+        box_mesh(mut mesh, left + 15.0, y + h, top - 16.0, 5.0, 0.5, 10.0, glass)
+    }
+    box_mesh(mut mesh, x + w / 2.0 - 4.0, y + h, base, 8.0, 1.0, 15.0, 0x513728)
+    if site.roofStyle == "pitched" {
+        let mid = y + h / 2.0
+        for edge in [x, x + w] {
+            triangle(mut mesh, Vertex { x: edge, y, z: top }, Vertex { x: edge, y: y + h, z: top },
+                Vertex { x: edge, y: mid, z: top + 18.0 }, wall)
+        }
+        for side in 0..2 {
+            let edge = if side == 0 { y - 1.0 } else { y + h + 1.0 }
+            let rgb: u32 = if side == 0 { roof } else { tint_rgb(roof, 80) }
+            quad(mut mesh, Vertex { x: x - 1.0, y: edge, z: top + 1.0 },
+                Vertex { x: x + w + 1.0, y: edge, z: top + 1.0 },
+                Vertex { x: x + w + 1.0, y: mid, z: top + 18.0 },
+                Vertex { x: x - 1.0, y: mid, z: top + 18.0 }, rgb)
+        }
+        let ridge: u32 = if country == 2 { 0xc08152 } else { tint_rgb(roof, 85) }
+        box_mesh(mut mesh, x - 1.0, mid - 1.0, top + 17.0, w + 2.0, 2.0, 2.0, ridge)
+        for j in 0..site.cols {
+            let cx = x + 12.0 + j.to_f64() * 24.0
+            let front = mid + h * 0.33
+            box_mesh(mut mesh, cx - 5.0, front - 8.0, top + 4.0, 10.0, 8.0, 9.0, wall)
+            box_mesh(mut mesh, cx - 3.0, front, top + 7.0, 6.0, 0.5, 5.0, glass)
+            box_mesh(mut mesh, cx - 6.0, front - 9.0, top + 13.0, 12.0, 10.0, 1.3, ridge)
+        }
+    } else {
+        box_mesh(mut mesh, x - 1.0, y - 1.0, top, w + 2.0, h + 2.0, 2.0, snow_roof_color(country, season, 0xb3a98f))
+        let deck: u32 = snow_roof_color(country, season, if country >= 6 { tint_rgb(wall, 76) } else { 0x999482 })
+        box_mesh(mut mesh, x + 2.0, y + 2.0, top + 2.0, w - 4.0, h - 4.0, 0.5, deck)
+        if site.kind == "clinic" {
+            box_mesh(mut mesh, x + w / 2.0 - 9.0, y + h / 2.0 - 9.0, top + 3.0, 18.0, 18.0, 0.5, 0xeee5d2)
+            box_mesh(mut mesh, x + w / 2.0 - 2.0, y + h / 2.0 - 7.0, top + 4.0, 4.0, 14.0, 0.5, 0xa6392b)
+            box_mesh(mut mesh, x + w / 2.0 - 7.0, y + h / 2.0 - 2.0, top + 4.0, 14.0, 4.0, 0.5, 0xa6392b)
+        } else {
+            for i in 1..site.cols {
+                box_mesh(mut mesh, x + i.to_f64() * 24.0, y + 7.0, top + 3.0, 1.0, h - 14.0, 0.5, 0x595b5a)
+            }
+        }
+    }
+    box_mesh(mut mesh, x + 7.0, y + 9.0, top, 8.0, 8.0, 23.0, 0xc39a7c)
+    box_mesh(mut mesh, x + 8.0, y + 10.0, top + 23.0, 6.0, 6.0, 1.0, snow_roof_color(country, season, 0x443d35))
+    if site.kind == "windmill" {
+        let hub = Vertex { x: x + w / 2.0, y: y + h + 3.0, z: top + 20.0 }
+        box_mesh(mut mesh, hub.x - 4.0, hub.y - 7.0, top, 8.0, 7.0, 22.0, trim)
+        for j in 0..4 {
+            let angle = 0.6 + j.to_f64() * 1.57079633
+            let dx = std.f64.cos(angle)
+            let dz = std.f64.sin(angle)
+            let tip = Vertex { x: hub.x + 34.0 * dx, y: hub.y, z: hub.z + 34.0 * dz }
+            triangle(mut mesh, hub, tip, Vertex { x: tip.x - 8.0 * dz, y: hub.y, z: tip.z + 8.0 * dx }, 0xf5e4c1)
+        }
+    } else if country >= 6 && site.kind == "church" {
+        box_mesh(mut mesh, x, y, top, 10.0, 10.0, 39.0, wall)
+        box_mesh(mut mesh, x - 1.0, y - 1.0, top + 34.0, 12.0, 12.0, 3.0, trim)
+        crown(mut mesh, Vertex { x: x + 5.0, y: y + 5.0, z: top + 39.0 }, 7.0, 13.0, trim)
+        crown(mut mesh, Vertex { x: x + w / 2.0, y: y + h / 2.0, z: top + 2.0 }, 20.0, 19.0, 0xf0dfbb)
+    } else if site.kind == "castle" || site.kind == "church" {
+        let towers: u64 = if site.kind == "castle" { 4 } else { 1 }
+        for i in 0..towers {
+            let tx = x + (i % 2).to_f64() * (w - 26.0) - 2.0
+            let ty = y + (i / 2).to_f64() * (h - 26.0) - 2.0
+            box_mesh(mut mesh, tx, ty, base, 30.0, 30.0, top - base + 32.0, 0xd5bf99)
+            for j in 0..4 {
+                let side: f64 = if j < 2 { 0.0 } else { 30.0 }
+                let a = if j % 2 == 0 { Vertex { x: tx, y: ty + side, z: top + 32.0 } } else { Vertex { x: tx + side, y: ty, z: top + 32.0 } }
+                let b = if j % 2 == 0 { Vertex { x: tx + 30.0, y: ty + side, z: top + 32.0 } } else { Vertex { x: tx + side, y: ty + 30.0, z: top + 32.0 } }
+                triangle(mut mesh, a, b, Vertex { x: tx + 15.0, y: ty + 15.0, z: top + 64.0 }, 0x62666c)
+            }
+        }
+    }
+    building_damage_mesh(mut mesh, grid, site, x, y, w, h, base, top)
+}
+
+priv fn crown(mut mesh: Vec<f32>, p: Vertex, radius: f64, rise: f64, rgb: u32) {
+    let apex = Vertex { x: p.x, y: p.y, z: p.z + rise }
+    for i in 0..8 {
+        let angle = i.to_f64() * 0.7853981633974483
+        let end = angle + 0.7853981633974483
+        let a = Vertex { x: p.x + radius * std.f64.cos(angle), y: p.y + radius * std.f64.sin(angle), z: p.z }
+        let b = Vertex { x: p.x + radius * std.f64.cos(end), y: p.y + radius * std.f64.sin(end), z: p.z }
+        triangle(mut mesh, a, b, apex, rgb)
+    }
+}
+
+priv fn road_corner(grid: Grid, a: Point, dx: f64, dy: f64, along: f64, across: f64) -> Vertex {
+    let v = ground_vertex(grid, a.x + dx * along - dy * across, a.y + dy * along + dx * across)
+    v.z += 0.65
+    v
+}
+
+// Tessellate across the road as well as along it to follow the elevation mesh.
+priv fn road_mesh(mut mesh: Vec<f32>, grid: Grid, road: Road, country: u8, season: str) {
+    let edges: Vec<f64> = [-1.0, -0.83, -0.48, -0.35, 0.35, 0.48, 0.83, 1.0]
+    let cobble = road.surface == "cobble"
+    for i in 1..road.points.len() {
+        let a = road.points[i - 1]
+        let b = road.points[i]
+        let length = std.f64.sqrt(distance2(a, b))
+        if length < 0.01 { continue }
+        let dx = (b.x - a.x) / length
+        let dy = (b.y - a.y) / length
+        let spans = (length / 6.0).to_u64() + 1
+        for j in 0..spans {
+            let start = j.to_f64() * length / spans.to_f64() - 0.5
+            let end = (j + 1).to_f64() * length / spans.to_f64() + 0.5
+            let mid = Point { x: a.x + dx * start, y: a.y + dy * start }
+            if grid.kinds[index_at(mid, grid)] == 10 { continue }
+            for k in 0..7 {
+                let lo = road.halfWidth * edges[k]
+                let hi = road.halfWidth * edges[k + 1]
+                let base_rgb: u32 = if k == 0 || k == 6 { 0x99886b }
+                    else if cobble { 0xbaac93 } else if k == 2 || k == 4 { 0x97805c } else { 0xbca177 }
+                let rgb = snow_dusted(country, season, base_rgb)
+                quad(mut mesh, road_corner(grid, a, dx, dy, start, lo), road_corner(grid, a, dx, dy, end, lo),
+                    road_corner(grid, a, dx, dy, end, hi), road_corner(grid, a, dx, dy, start, hi), rgb)
+            }
+        }
+    }
+}
+
+priv fn terrain_mesh(grid: Grid) -> Vec<f32> {
+    regional_mesh(grid, 0, "summer")
+}
+
+priv fn regional_mesh(grid: Grid, country: u8, season: str) -> Vec<f32> {
+    landscape_mesh(grid, country, season, 0, GenZones {}, [])
+}
+
+priv fn seeded_landscape(grid: Grid, country: u8, season: str, seed: u32) -> Vec<f32> {
+    let code = campaign_country_code(country)
+    let profile = gen_profile(sector_grid_size(grid))
+    let zones = generate_zones(seed, true, code, profile)
+    let layout = gen_landscape(seed, mut zones, grid.cols, grid.rows, grid.cell, code, true)
+    fit_road_bridges(seed, mut zones, layout, code)
+    landscape_mesh(grid, country, season, seed, zones, layout.fields)
+}
+
+priv fn landscape_mesh(grid: Grid, country: u8, season: str, seed: u32, zones: GenZones, fields: Vec<GenField>) -> Vec<f32> {
+    let ground: u32 = season_ground(country, season)
+    let mesh: Vec<f32> = []
+    if grid.elevation.cols < 2 || grid.elevation.rows < 2 { return mesh }
+    let step = grid.elevation.cell.to_f64()
+    for row in 0..(grid.elevation.rows - 1) {
+        for col in 0..(grid.elevation.cols - 1) {
+            let x = col.to_f64() * step
+            let y = row.to_f64() * step
+            let p = Point { x: x + step / 2.0, y: y + step / 2.0 }
+            let kind = grid.kinds[index_at(p, grid)]
+            let rgb: u32 = match kind {
+                5 => if zones.hasRiver { ground } else { 0x507e87 }
+                9 => if zones.hasRiver { ground } else { 0x79a7aa }
+                10 => if zones.hasRiver { ground } else { 0xa4855c }
+                7 => 0x736a53
+                16 => field_pigment(fields, p, season, country)
+                17 => season_field_color(country, season, 4)
+                18 => season_yard_color(country, season)
+                _ => ground
+            }
+            let rgb = if kind == 5 || kind == 9 || kind == 10 { rgb } else { snow_dusted(country, season, rgb) }
+            quad(mut mesh, ground_vertex(grid, x, y), ground_vertex(grid, x + step, y),
+                ground_vertex(grid, x + step, y + step), ground_vertex(grid, x, y + step), rgb)
+            // Carry wet soil in the sign of each ground pigment for interpolation.
+            if rgb == ground && !grid.mud.is_empty() {
+                let start = mesh.len() - 24
+                for j in 0..6 {
+                    let offset = start + j * 4
+                    let corner = Point { x: mesh[offset].to_f64(), y: mesh[offset + 1].to_f64() }
+                    if in_mud(grid, corner) { mesh[offset + 3] = -rgb.to_f32() }
+                }
+            }
+        }
+    }
+    for road in grid.roads { road_mesh(mut mesh, grid, road, country, season) }
+    if zones.hasRiver { waterways(mut mesh, grid, zones, seed, season) }
+    for site in grid.works {
+        if site.kind == 5 && site.remaining == 0 { bridge_mesh(mut mesh, grid, pontoon_deck(grid, site.pos)) }
+    }
+    village_props(mut mesh, grid, country, season)
+    for scar in grid.scars { scar_mesh(mut mesh, grid, scar) }
+    for i in 0..grid.kinds.len() {
+        let kind = grid.kinds[i]
+        let pos = center(i, grid)
+        let p = ground_vertex(grid, pos.x, pos.y)
+        if fallen_tree(grid, i) {
+            timber_mesh(mut mesh, grid, p, i)
+        } else if tree_kind(kind) && i < grid.tree_health.len() && grid.tree_health[i] <= 50.0 {
+            box_mesh(mut mesh, p.x - 2.0, p.y - 2.0, p.z, 4.0, 4.0, 27.0, 0x433022)
+            crown(mut mesh, Vertex { x: p.x + 3.0, y: p.y, z: p.z + 13.0 }, 12.0, 14.0, 0x726034)
+        } else if tree_kind(kind) || kind == 20 {
+            let size: f64 = if kind == 1 || kind == 20 { 0.9 + ((i * 37) % 13).to_f64() * 0.023 }
+                else { 0.82 + ((i * 37) % 17).to_f64() * 0.023 }
+            let first = mesh.len()
+            if kind == 24 {
+                box_mesh(mut mesh, p.x - 1.5, p.y - 1.5, p.z, 3.0, 3.0, 32.0 * size, 0x8e6039)
+                let hub = Vertex { x: p.x, y: p.y, z: p.z + 32.0 * size }
+                for j in 0..9 {
+                    let a = j.to_f64() * 0.69813 + i.to_f64()
+                    let dx = std.f64.cos(a)
+                    let dy = std.f64.sin(a)
+                    let mid = Vertex { x: p.x + dx * 9.0, y: p.y + dy * 9.0, z: hub.z + 4.0 }
+                    quad(mut mesh, hub, mid, Vertex { x: p.x + dx * 18.0, y: p.y + dy * 18.0, z: hub.z - 5.0 },
+                        Vertex { x: mid.x - dy * 5.0, y: mid.y + dx * 5.0, z: mid.z }, if j % 2 == 0 { 0x647c37 } else { 0x435c32 })
+                }
+            } else {
+                tree_mesh(mut mesh, p, kind, size, season)
+            }
+            // Use one bit of blue precision to tag elevated vegetation vertices
+            // for wind. Bases stay planted and both GPU passes share the bend.
+            for v in (first / 4)..(mesh.len() / 4) {
+                if mesh[v * 4 + 2] > (p.z + 2.0).to_f32() {
+                    mesh[v * 4 + 3] = (0x1000000u32 | (mesh[v * 4 + 3].to_u32() & 0xfffffe)).to_f32()
+                }
+            }
+        } else if kind == 18 {
+            vegetable_bed(mut mesh, grid, p, season)
+        } else if kind == 21 || kind == 22 {
+            if kind == 22 && season == "winter" { continue }
+            let sprig_color = if kind == 22 { season_wildflower_color(season) } else { season_tall_grass_color(season) }
+            let height: f64 = if kind == 21 && season == "winter" { 3.0 } else { 6.0 }
+            for j in 0..9 {
+                let x = p.x + ((i + j * 7) % 17).to_f64() - 8.0
+                let y = p.y + ((i + j * 13) % 19).to_f64() - 9.0
+                let sprig = ground_vertex(grid, x, y)
+                crown(mut mesh, sprig, 2.0, height, sprig_color)
+            }
+        } else if kind == 8 || kind == 23 {
+            fence_mesh(mut mesh, grid, p, i, kind)
+        } else if kind == 2 || kind == 3 || kind == 4 {
+            let tone: u32 = if season == "winter" { 0xb7c0ba }
+                else if kind == 2 { 0x625f53 } else if kind == 3 { 0x514a3c } else { 0x555148 }
+            if kind == 4 { box_mesh(mut mesh, p.x - 6.0, p.y - 6.0, p.z, 12.0, 12.0, 8.0, tone) }
+            else { crown(mut mesh, p, 10.0, 12.0, tone) }
+        }
+    }
+    for site in grid.buildings { house_mesh(mut mesh, grid, site, country, season) }
+    mesh
+}
+
+priv fn tilt() -> f64 { 10.8 / 38.0 }
+
+priv fn projected(grid: Grid, pos: Point, raised: bool) -> Point {
+    if !raised { return pos }
+    Point { x: pos.x, y: pos.y - surface(grid.elevation, pos).height * tilt() }
+}
+
+priv fn pick_ground(grid: Grid, point: Point, raised: bool) -> Point {
+    if !raised { return point }
+    let pos = point
+    for _ in 0..8 {
+        pos.y = point.y + surface(grid.elevation, pos).height * tilt()
+    }
+    pos
+}
+
+priv fn prepare_scene(mut scene: Scene, sector: Sector, campaign: Campaign) needs { Desktop } {
+    if !scene.enabled { return }
+    if !Desktop.gpu_ready() {
+        scene.enabled = false
+        return
+    }
+    if scene.seed == sector.initial.seed && scene.damage_revision == sector.grid.damage_revision { return }
+    if scene.seed != sector.initial.seed { scene.motion.clear() }
+    let season = if scene.preview_season.len() > 0 { scene.preview_season.clone() }
+        else { campaign_season(campaign.country, campaign.maps_cleared, campaign_goal(campaign)) }
+    scene.autumn = season == "autumn"
+    scene.air = scatter_air(sector.grid, sector.initial.seed, season)
+    let mesh = seeded_landscape(sector.grid, campaign.country, season, sector.initial.seed)
+    scene.enabled = Desktop.mesh(mesh.view_of())
+    if scene.enabled {
+        scene.seed = sector.initial.seed
+        scene.damage_revision = sector.grid.damage_revision
+    }
+}
+
+test "terrain mesh and picking follow both triangles of an elevation cell" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [0], blocked: [0],
+        elevation: Elevation { cols: 2, rows: 2, cell: 24, heights: [0.0, 6.0, 3.0, 12.0] } }
+    let mesh = terrain_mesh(grid)
+    let snow = regional_mesh(grid, 3, "winter")
+    let sand = regional_mesh(grid, 8, "winter")
+    assert snow[3] != sand[3] && snow[3] != mesh[3]
+    assert snow[2] == sand[2] && sand[2] == mesh[2]
+    assert mesh.len() == 24 && mesh[2] == 0.0 && mesh[6] == 6.0 && mesh[10] == 3.0 && mesh[18] == 12.0
+    for i in 1..23 {
+        let p = Point { x: i.to_f64(), y: i.to_f64() }
+        let hit = pick_ground(grid, projected(grid, p, true), true)
+        assert distance2(p, hit) < 0.000001
+    }
+}

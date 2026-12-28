@@ -9,7 +9,10 @@ import type { CampaignCountry, FriendlyRole, Unit } from '../simulation/types';
 import { CAMPAIGNS, CAMPAIGN_COUNTRIES } from '../content/campaigns';
 import { CAMPAIGN_STORIES, type FieldDispatch } from '../content/campaign-story';
 import { renderCampaignBriefing } from './campaign-briefing';
+import type { CampaignRouteOption } from './campaign-route';
 import { RecruitmentScreen } from './recruitment';
+import { personnelReport } from './personnel';
+import type { Personnel, SectorDebrief, SimState } from '../simulation/types';
 
 /**
  * Overlay menus: title, pause, results, help, settings, and the one-slot
@@ -29,6 +32,7 @@ export interface MenusCallbacks {
   onVoicePreview?(): string | Promise<string>;
   onResetCamera?(): void;
   onSectorSupply(choice: 'points' | 'medical', unitId?: number): void;
+  onRouteChoice(seed: number): void;
   onMapReviewOpen(): void;
   onMapReviewGenerate(country: CampaignCountry): string;
   onMapReviewClose(): void;
@@ -48,9 +52,11 @@ export interface RunSummary {
   /** Maps the squad marched clear before the run ended. */
   mapsCleared: number;
   survivors: Unit[];
+  personnel?: Personnel;
   integrity: number;
   bestScore: number;
   newBest: boolean;
+  debrief?: { current: SectorDebrief; history: SectorDebrief[] };
 }
 
 interface Overlays {
@@ -62,6 +68,7 @@ interface Overlays {
   settings: HTMLElement;
   mapReview: HTMLElement;
   sectorSupply: HTMLElement;
+  route: HTMLElement;
 }
 
 export class Menus {
@@ -95,6 +102,7 @@ export class Menus {
       settings: required('overlay-settings'),
       mapReview: required('overlay-map-review'),
       sectorSupply: required('overlay-sector-supply'),
+      route: required('overlay-route'),
     };
     this.pauseNote = document.createElement('p');
     this.pauseNote.className = 'subtle';
@@ -209,11 +217,20 @@ export class Menus {
     }
   }
 
+  private setResumeLabel(label: string): void {
+    const button = required('btn-resume');
+    const caption = button.querySelector<HTMLElement>('.pause-action-label');
+    if (caption) caption.textContent = label;
+    else button.textContent = label;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
   showDeploymentBriefing(): void {
     this.showPause(false);
     this.el.pause.querySelector('h2')!.textContent = 'Field briefing';
     this.pauseNote.textContent = 'Read your assignment, then deploy when ready. These orders are also available whenever you pause.';
-    required('btn-resume').textContent = 'Deploy squad';
+    this.setResumeLabel('Deploy squad');
     required('btn-resume').focus({ preventScroll: true });
   }
 
@@ -247,10 +264,11 @@ export class Menus {
     this.saveStatus.hidden = message === null;
   }
 
-  showPause(auto: boolean): void {
+  showPause(auto: boolean, state?: SimState): void {
+    required('pause-personnel').replaceChildren(personnelReport(state?.baseTerrainSeed ?? 0, state?.personnel));
     this.el.pause.hidden = false;
     this.el.pause.querySelector('h2')!.textContent = 'Paused';
-    required('btn-resume').textContent = 'Resume';
+    this.setResumeLabel('Resume');
     this.pauseNote.textContent = auto
       ? 'Paused automatically: the tab lost focus or was hidden. Press Resume to continue.'
       : 'The battle is frozen. You may inspect the field; orders are rejected until you resume.';
@@ -285,6 +303,7 @@ export class Menus {
       table.append(tr);
     }
     this.resSummary.replaceChildren(table);
+    if (summary.debrief) this.resSummary.append(this.debriefBlock(summary.debrief));
     if (summary.campaignCountry) {
       const epilogue = document.createElement('p');
       epilogue.className = 'campaign-epilogue';
@@ -299,7 +318,7 @@ export class Menus {
     if (summary.survivors.length === 0) {
       const note = document.createElement('p');
       note.className = 'subtle';
-      note.textContent = 'No soldiers survived the battle.';
+      note.textContent = summary.personnel?.recovering.length ? 'No soldiers remain on the field.' : 'No soldiers survived the battle.';
       this.resSummary.append(note);
     } else {
       const report = document.createElement('table');
@@ -308,7 +327,7 @@ export class Menus {
       caption.textContent = 'Individual service record';
       const head = document.createElement('thead');
       const labels = document.createElement('tr');
-      for (const label of ['Soldier', 'Role', 'HP', 'Contribution']) {
+      for (const label of ['Soldier', 'Role', 'HP', 'Marksmanship', 'Contribution']) {
         const cell = document.createElement('th');
         cell.scope = 'col';
         cell.textContent = label;
@@ -322,6 +341,8 @@ export class Menus {
         const rank = soldierRank(soldier.xp);
         const role = soldier.role as FriendlyRole;
         const contribution = [`${soldier.kills} kill${soldier.kills === 1 ? '' : 's'}`];
+        if (soldier.squadLeader) contribution.push('Squad leader');
+        if (soldier.wavesServed) contribution.push(`${soldier.wavesServed} waves survived`);
         if (role === 'medic' || soldier.service.healthRestored > 0) {
           contribution.push(`${Math.round(soldier.service.healthRestored)} HP restored`);
         }
@@ -333,10 +354,15 @@ export class Menus {
           const thrown = soldier.service.grenadesThrown;
           contribution.push(`${thrown} grenade${thrown === 1 ? '' : 's'} thrown`);
         }
+        const soldierStats = summary.debrief?.current.soldiers[soldier.id];
+        const marksmanship = soldierStats && soldierStats.shots > 0
+          ? `${soldierStats.shots} shots · ${soldierStats.hits} hits · ${Math.round(soldierStats.damageDealt)} dmg`
+          : 'No shots fired';
         for (const value of [
           `${rank.badge} ${rank.short} ${soldierName(summary.seed, soldier.id)}`,
           content.friendly[role].label,
           `${Math.ceil(soldier.health)}/${content.friendly[role].health}`,
+          marksmanship,
           contribution.join(' · '),
         ]) {
           const cell = document.createElement('td');
@@ -349,6 +375,7 @@ export class Menus {
       report.append(caption, head, body);
       this.resSummary.append(report);
     }
+    this.resSummary.append(personnelReport(summary.seed, summary.personnel));
     if (summary.newBest) {
       const note = document.createElement('p');
       note.className = 'good';
@@ -358,10 +385,108 @@ export class Menus {
     this.btnEndless.hidden = !showEndless;
   }
 
-  showSectorSupply(squad: readonly Unit[], runSeed: number): void {
+  /** Detailed engagement, Axis adaptation and earlier-sector record for the results screen. */
+  private debriefBlock(debrief: { current: SectorDebrief; history: SectorDebrief[] }): HTMLElement {
+    const wrapper = document.createElement('section');
+    wrapper.className = 'debrief-block';
+    const current = debrief.current;
+    const heading = document.createElement('h3');
+    heading.textContent = 'After-action debrief';
+    wrapper.append(heading);
+    const accuracy = current.shotsFired > 0 ? ` (${Math.round(current.shotsHit / current.shotsFired * 100)}%)` : '';
+    const rows: Array<[string, string]> = [
+      ['Shots fired', String(current.shotsFired)],
+      ['Hits', `${current.shotsHit}${accuracy}`],
+      ['Damage dealt', String(Math.round(current.damageDealt))],
+      ['Suppression applied', String(Math.round(current.suppressionApplied))],
+      ['Friendly-fire incidents / damage', `${current.friendlyFireIncidents} / ${Math.round(current.friendlyFireDamage)}`],
+      ['Orders issued', String(current.ordersIssued)],
+      ['Points earned / spent', `${current.pointsEarned} / ${current.pointsSpent}`],
+      ['Field works built / lost', `${current.fieldWorksBuilt} / ${current.fieldWorksLost}`],
+      ['Mines detonated', String(current.minesDetonated)],
+      ['Buildings destroyed', String(current.buildingsDestroyed)],
+      ['Enemy smoke assaults', String(current.enemySmokeAssaults)],
+    ];
+    const table = document.createElement('table');
+    table.className = 'debrief-table';
+    const caption = document.createElement('caption');
+    caption.textContent = 'Engagement record';
+    table.append(caption);
+    for (const [label, value] of rows) {
+      const tr = document.createElement('tr');
+      const left = document.createElement('td');
+      left.textContent = label;
+      const right = document.createElement('td');
+      right.textContent = value;
+      tr.append(left, right);
+      table.append(tr);
+    }
+    wrapper.append(table);
+
+    const adaptHeading = document.createElement('h3');
+    adaptHeading.textContent = `Axis adaptation · ${current.adaptations.length} wave${current.adaptations.length === 1 ? '' : 's'}`;
+    wrapper.append(adaptHeading);
+    if (current.adaptations.length === 0) {
+      const note = document.createElement('p');
+      note.className = 'subtle';
+      note.textContent = 'No Axis scouting adjustment was recorded in this sector.';
+      wrapper.append(note);
+    } else {
+      const list = document.createElement('ul');
+      list.className = 'adaptation-report';
+      for (const adaptation of current.adaptations) {
+        const item = document.createElement('li');
+        item.textContent = `Wave ${adaptation.wave} · ${adaptation.reason}`;
+        list.append(item);
+      }
+      wrapper.append(list);
+    }
+
+    if (debrief.history.length > 0) {
+      const historyHeading = document.createElement('h3');
+      historyHeading.textContent = `Sector history · ${debrief.history.length} earlier`;
+      wrapper.append(historyHeading);
+      const history = document.createElement('table');
+      history.className = 'sector-history';
+      const historyCaption = document.createElement('caption');
+      historyCaption.textContent = 'Earlier sectors in this run';
+      const head = document.createElement('thead');
+      const labels = document.createElement('tr');
+      for (const label of ['Sector', 'Outcome', 'Waves', 'Kills', 'Losses', 'Score']) {
+        const cell = document.createElement('th');
+        cell.scope = 'col';
+        cell.textContent = label;
+        labels.append(cell);
+      }
+      head.append(labels);
+      const body = document.createElement('tbody');
+      for (const sector of [...debrief.history].reverse()) {
+        const row = document.createElement('tr');
+        const season = sector.season === undefined ? '' : ` · ${sector.season[0]!.toUpperCase()}${sector.season.slice(1)}`;
+        for (const value of [
+          `Map ${sector.mapNumber}${season}`,
+          sector.secured ? 'Secured' : 'Abandoned',
+          String(sector.waves),
+          String(sector.enemyKills),
+          String(sector.casualties),
+          String(sector.score),
+        ]) {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          row.append(cell);
+        }
+        body.append(row);
+      }
+      history.append(historyCaption, head, body);
+      wrapper.append(history);
+    }
+    return wrapper;
+  }
+
+  showSectorSupply(squad: readonly Unit[], runSeed: number, recovering: readonly Unit[] = []): void {
     this.hideAll();
     const content = getContent();
-    const wounded = squad.filter((unit) =>
+    const wounded = [...recovering, ...squad].filter((unit) =>
       unit.team === 'friendly' && !unit.dead && unit.health > 0
         && unit.health < content.friendly[unit.role as FriendlyRole].health,
     );
@@ -374,11 +499,33 @@ export class Menus {
         const button = document.createElement('button');
         button.className = 'menu-button';
         button.textContent = `${soldierName(runSeed, soldier.id)} · ${Math.ceil(soldier.health)} HP`;
+        if (recovering.includes(soldier)) button.textContent += ' · Return from hospital';
         button.addEventListener('click', () => this.cb.onSectorSupply('medical', soldier.id));
         this.sectorMedicalOptions.append(button);
       }
     }
     this.el.sectorSupply.hidden = false;
+  }
+
+  showRouteChoice(options: readonly CampaignRouteOption[]): void {
+    this.hideAll();
+    const container = required('route-options');
+    container.replaceChildren();
+    options.forEach((option, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'menu-button route-option';
+      const title = document.createElement('strong');
+      title.textContent = `Route ${index + 1} · ${option.title}`;
+      const terrain = document.createElement('span');
+      terrain.textContent = `Terrain: ${option.terrain}`;
+      const opposition = document.createElement('span');
+      opposition.textContent = `Opposition: ${option.opposition}`;
+      button.append(title, terrain, opposition);
+      button.addEventListener('click', () => this.cb.onRouteChoice(option.seed));
+      container.append(button);
+    });
+    this.el.route.hidden = false;
   }
 
   showHelp(): void {

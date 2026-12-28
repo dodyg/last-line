@@ -15,6 +15,7 @@ const insignia: Record<FriendlyRole, string> = {
   officer: 'M12 2l3 7h7l-6 5 2 7-6-4-6 4 2-7-6-5h7Z',
   mortarman: 'M2 17Q9-8 20 17M14 15l6 3 1-7M3 21h18',
   gun_truck: 'M2 6h12v10H2ZM14 9h4l4 5v2h-8M8 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0M20 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  jeep_transport: 'M2 10h12l2 4h4v4H2ZM5 6h8v4H5ZM7 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0M19 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   scout: 'M12 2l9 19-9-5-9 5ZM12 10v6',
   assault_infantry: 'M14 2L4 14h7l-1 8 10-13h-7Z',
   grenadier: 'M12 3v5M4 6l4 4M20 6l-4 4M18 16a6 6 0 1 1-12 0 6 6 0 1 1 12 0',

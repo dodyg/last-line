@@ -1,0 +1,72 @@
+namespace lastline
+
+priv fn in_work(grid: Grid, p: Point, kind: u64) -> bool {
+    for w in grid.works {
+        if w.remaining > 0 || w.kind != kind { continue }
+        let dx = std.f64.abs(p.x - w.pos.x)
+        let dy = std.f64.abs(p.y - w.pos.y)
+        if kind == 0 && dx <= 36.0 && dy <= 8.0 { return true }
+        if kind == 2 && dx <= 44.0 && dy <= 28.0 { return true }
+        if kind == 3 && dx <= 56.0 && dy <= 22.0 { return true }
+        if kind == 4 && distance2(p, w.pos) <= 576.0 { return true }
+        if kind == 6 && distance2(p, w.pos) <= 324.0 { return true }
+    }
+    false
+}
+
+priv fn field_cover(grid: Grid, from: Point, to: Point) -> f64 {
+    let cover: f64 = 1.0
+    for w in grid.works {
+        if w.remaining > 0 || from.y >= w.pos.y { continue }
+        let dx = std.f64.abs(to.x - w.pos.x)
+        let dy = to.y - w.pos.y
+        if dy < 3.0 { continue }
+        if w.kind == 3 && dx <= 60.0 && dy <= 40.0 { return 0.25 }
+        if w.kind == 1 && dx <= 22.0 && dy <= 22.0 { cover = 0.45 }
+    }
+    cover
+}
+
+priv fn shot_cover(grid: Grid, from: Point, target: Soldier) -> f64 {
+    if target.specialty == 9 && in_work(grid, target.pos, 6) { return 0.22 }
+    if in_work(grid, target.pos, 4) { return 0.3 }
+    let cover = field_cover(grid, from, target.pos)
+    if cover < 1.0 { return cover }
+    if sheltered(grid, from, target.pos) { 0.45 } else { 1.0 }
+}
+
+priv fn damage_works(mut grid: Grid, p: Point, radius: f64, damage: f64) {
+    let i = grid.works.len()
+    while i > 0 {
+        i -= 1
+        let site = grid.works[i]
+        if site.remaining != 0 || work_health(site.kind) == 0.0 { continue }
+        let trench = site.kind == 3
+        let reach = radius + (if trench { 40.0 } else if site.kind == 4 { 24.0 } else { 16.0 })
+        let dx = std.num.max(0.0, std.f64.abs(p.x - site.pos.x) - (if trench { 62.0 } else { 0.0 }))
+        let dy = p.y - site.pos.y
+        let dist = std.f64.sqrt(dx * dx + dy * dy)
+        if dist > reach { continue }
+        let factor = if trench { 0.7 - 0.35 * dist / reach } else if site.kind == 1 { 1.0 - 0.55 * dist / reach } else { 1.0 }
+        grid.works[i].health -= damage * factor
+        if grid.works[i].health <= 0.0 { remove_work(mut grid, i) }
+    }
+}
+
+priv fn crush_works(mut grid: Grid, attackers: Vec<Soldier>) {
+    for enemy in attackers {
+        if enemy.health <= 0.0 || !is_vehicle_role(enemy.role) { continue }
+        let i = grid.works.len()
+        while i > 0 {
+            i -= 1
+            let w = grid.works[i]
+            if w.remaining > 0 || (w.kind != 1 && w.kind != 3) { continue }
+            let dx = std.num.max(0.0, std.f64.abs(enemy.pos.x - w.pos.x) - (if w.kind == 3 { 62.0 } else { 0.0 }))
+            let dy = std.num.max(0.0, std.f64.abs(enemy.pos.y - w.pos.y) - (if w.kind == 3 { 40.0 } else { 0.0 }))
+            let reach = enemy_radius(enemy.role) + (if w.kind == 3 { 0.0 } else { 8.0 })
+            if dx * dx + dy * dy > reach * reach { continue }
+            grid.works[i].health -= 2.0
+            if grid.works[i].health <= 0.0 { remove_work(mut grid, i) }
+        }
+    }
+}

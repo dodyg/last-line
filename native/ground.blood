@@ -1,0 +1,58 @@
+namespace lastline
+
+@derive(std.Json)
+priv struct Road {
+    points: Vec<Point>
+    halfWidth: f64
+    surface: str = "dirt"
+    roundabout: bool = false
+}
+
+@derive(Copy, std.Json)
+priv struct Mud {
+    cx: f64
+    cy: f64
+    halfWidth: f64
+    halfLength: f64
+    shapeSeed: u32
+}
+
+priv fn on_road(grid: Grid, p: Point) -> bool {
+    for road in grid.roads {
+        let radius = road.halfWidth + 3.0
+        for i in 1..road.points.len() {
+            let a = road.points[i - 1]
+            let b = road.points[i]
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let dot = (p.x - a.x) * dx + (p.y - a.y) * dy
+            let t = std.num.clamp(dot / std.num.max(1.0, dx * dx + dy * dy), 0.0, 1.0)
+            if distance2(p, Point { x: a.x + dx * t, y: a.y + dy * t }) <= radius * radius { return true }
+        }
+    }
+    false
+}
+
+priv fn in_mud(grid: Grid, p: Point) -> bool {
+    for patch in grid.mud {
+        let dx = (p.x - patch.cx) / patch.halfLength
+        let dy = (p.y - patch.cy) / patch.halfWidth
+        let radius = std.f64.sqrt(dx * dx + dy * dy)
+        if radius > 1.0 { continue }
+        if radius == 0.0 { return true }
+        let angle = std.f64.atan2(dy, dx)
+        let phase = patch.shapeSeed.to_f64() / 4294967295.0 * 6.283185307179586
+        let edge = 0.82 + std.f64.sin(angle * 3.0 + phase) * 0.1 +
+            std.f64.sin(angle * 5.0 - phase * 1.7) * 0.065 + std.f64.sin(angle * 9.0 + phase * 0.4) * 0.025
+        if radius <= std.num.min(0.99, edge) { return true }
+    }
+    false
+}
+
+test "roads use the nearest segment and three pixel shoulder" {
+    let road = Road { points: [Point { x: 0.0, y: 0.0 }, Point { x: 20.0, y: 0.0 }], halfWidth: 4.0 }
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [0], blocked: [0], roads: [move road] }
+    assert on_road(grid, Point { x: 10.0, y: 7.0 })
+    assert !on_road(grid, Point { x: 10.0, y: 7.1 })
+    assert !on_road(grid, Point { x: 28.0, y: 0.0 })
+}

@@ -96,14 +96,16 @@ describe('enemy smoke-screen assaults', () => {
     expect(tick(60).some((event) => event.type === 'enemySmokeAssaultDeployed')).toBe(false);
   });
 
-  it('allows real bazooka launches and mortar bombs to counter the protected attackers', () => {
-    const { sim, tick } = fixture(); sim.step(); tick(45);
+  it('lets mortars counter protected attackers while anti-tank soldiers conserve rockets in smoke', () => {
+    const { sim, leader, tick } = fixture(); sim.step(); tick(45);
     const at = sim.spawnFriendly('at', { x: 516, y: 612 }), mortar = sim.spawnFriendly('mortarman', { x: 300, y: 612 });
     at.reloadTimer = 0; mortar.mortarTimer = 0;
     const events = sim.step();
-    expect(events).toContainEqual(expect.objectContaining({ type: 'shot', shooterId: at.id, weapon: 'M1A1 Bazooka' }));
     expect(events).toContainEqual(expect.objectContaining({ type: 'mortarFired', unitId: mortar.id }));
-    expect(at.rockets).toBe(3); expect(mortar.mortarBombs).toBe(5);
+    expect(events.some((event) => event.type === 'shot' && event.shooterId === at.id)).toBe(false);
+    expect(at.rockets).toBe(4); expect(mortar.mortarBombs).toBe(5);
+    expect(sim.fireShot(at, leader, sim.weaponOf(at)!)).toBe(true);
+    expect(at.rockets).toBe(3);
   });
 
   it('drops screens and assault orders when the squad arrives on a new map', () => {
@@ -138,7 +140,7 @@ describe('enemy smoke-screen assaults', () => {
   it('loads older saves without inventing a pending assault', () => {
     const { sim } = fixture(); const old = sim.snapshot(); old.schemaVersion = 22; delete old.enemySmokeAssaults;
     const checked = validateSnapshot(JSON.parse(JSON.stringify(old))); if ('error' in checked) throw new Error(checked.error);
-    expect(checked.snap.schemaVersion).toBe(30); expect(checked.snap.enemySmokeAssaults).toEqual([]);
+    expect(checked.snap.schemaVersion).toBe(38); expect(checked.snap.enemySmokeAssaults).toEqual([]);
   });
 
   it.each(['badPosition', 'badTicks', 'duplicateSquad', 'duplicatePlans', 'badLeader', 'badFlag'] as const)('rejects malformed saved plans: %s', (condition) => {

@@ -1,12 +1,16 @@
 import { CONFIG } from '../content/config';
 import { getContent } from '../content/validate';
 import { buildSpawnQueue, earlyWaveReward } from '../simulation/waves';
+import { forecastPlan, planIntel, plans } from '../simulation/wave-plan';
+import { adaptationQueueAdds, currentAdaptationNote } from '../simulation/enemy-adaptation';
 import type { SimState } from '../simulation/types';
 
 /** A compact readout for the next tactical decision, outside the playfield. */
 export class BattlePaceHud {
   private readonly root = document.createElement('div');
   private readonly title = document.createElement('strong');
+  private readonly plan = document.createElement('span');
+  private readonly adaptation = document.createElement('span');
   private readonly detail = document.createElement('span');
   private readonly streak = document.createElement('span');
   private readonly call = document.createElement('button');
@@ -33,7 +37,11 @@ export class BattlePaceHud {
     this.speed.title = 'Toggle normal / double battle speed. Movement, combat, and preparation all advance together. Pause still stops the battle.';
     this.speed.addEventListener('click', onSpeed);
     this.setSpeed(1);
-    this.root.append(this.title, this.detail, this.streak, this.call, this.speed);
+    this.plan.id = 'wave-plan';
+    this.adaptation.id = 'wave-adaptation';
+    this.adaptation.className = 'wave-adaptation';
+    this.adaptation.hidden = true;
+    this.root.append(this.title, this.plan, this.adaptation, this.detail, this.streak, this.call, this.speed);
     parent.append(this.root);
   }
 
@@ -50,6 +58,17 @@ export class BattlePaceHud {
     this.speed.disabled = paused;
     const marching = sched.phase === 'advance' || sched.phase === 'crossing';
     this.streak.hidden = marching;
+    const plan = prep ? forecastPlan(state) : sched.plan;
+    this.plan.hidden = marching || !plan;
+    if (!this.plan.hidden && plan) {
+      this.plan.textContent = planIntel(state);
+      this.plan.title = plans[plan][1];
+    }
+    const note = marching ? undefined : currentAdaptationNote(state);
+    const adapted = note ? 'Axis scouts: ' + note.reason : '';
+    this.adaptation.hidden = adapted.length === 0;
+    this.adaptation.textContent = adapted;
+    this.adaptation.title = adapted;
     if (marching) {
       this.title.textContent = sched.phase === 'crossing' ? 'Moving out' : state.sectorCaptured ? 'Sector secured' : 'Secure the objective';
       this.detail.textContent = state.sectorCaptured || sched.phase === 'crossing' ? 'Move the squad through the north exit.' : 'Hold the marked position to secure this sector.';
@@ -58,11 +77,12 @@ export class BattlePaceHud {
       this.root.classList.remove('preparing');
       return;
     }
-    const key = `${state.baseTerrainSeed}:${state.mapNumber}:${sched.waveIndex}:${state.endless}:${sched.endlessWavesCleared}`;
+    const key = `${state.baseTerrainSeed}:${state.mapNumber}:${sched.waveIndex}:${state.endless}:${sched.endlessWavesCleared}:${note?.counter ?? ''}:${note?.axis ?? ''}`;
     if (key !== this.previewKey) {
       this.previewKey = key;
       // Scouting must never advance the simulation's random stream.
-      const preview = buildSpawnQueue({ ...state.rng }, sched, state.endless);
+      const preview = buildSpawnQueue({ ...state.rng }, sched, state.endless, state.mapsCleared);
+      preview.queue.push(...adaptationQueueAdds(note));
       const counts = new Map<string, number>();
       for (const role of preview.queue) {
         const label = getContent().enemy[role].label;
@@ -86,7 +106,7 @@ export class BattlePaceHud {
     const reward = earlyWaveReward(sched.prepTicksLeft);
     this.call.textContent = `Call wave now · +${reward} pts`;
     this.call.title = 'Skip the remaining preparation time and gain supply points: 1 per 10 seconds skipped, up to 3. Enemies attack immediately.';
-    this.root.style.setProperty('--prep-progress', `${Math.min(100, sched.prepTicksLeft / (CONFIG.tickRate * CONFIG.start.breakSeconds) * 100)}%`);
+    this.root.style.setProperty('--prep-progress', `${Math.min(100, sched.prepTicksLeft / (sched.prepTotalTicks ?? CONFIG.tickRate * CONFIG.start.breakSeconds) * 100)}%`);
     this.root.classList.toggle('preparing', prep);
   }
 }

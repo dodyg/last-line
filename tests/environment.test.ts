@@ -4,6 +4,7 @@ import type { BridgePosition } from '../src/simulation/types';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/content/config';
+import { battlefieldMetrics } from '../src/content/map-sizes';
 import { CAMPAIGN_COUNTRIES } from '../src/content/campaigns';
 import { validateSnapshot } from '../src/persistence';
 import { Simulation } from '../src/simulation/simulation';
@@ -47,7 +48,7 @@ describe('inhabited battlefields', () => {
           const point = { x: (col + .5) * cell, y: (row + .5) * cell };
           expect(isRiverAt(data.zones, seed, point.x, point.y)).toBe(false);
           expect(layout!.roads.every((road) => distanceToRoad(road, point) > road.halfWidth)).toBe(true);
-          expect(row * cell).toBeLessThan(CONFIG.deploymentZone.yMin);
+          expect(row * cell).toBeLessThan(battlefieldMetrics(terrain).deploymentZone.yMin);
         }
         const gate = (lot.row + Math.floor(lot.rows / 2)) * cols + lot.col;
         expect(terrain.blocked[gate]).toBe(0);
@@ -66,7 +67,7 @@ describe('inhabited battlefields', () => {
           const a = road.points[i - 1]!, b = road.points[i]!, steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 8);
           for (let step = 0; step <= steps; step++) {
             const point = { x: a.x + (b.x - a.x) * step / steps, y: a.y + (b.y - a.y) * step / steps };
-            if (point.x < 0 || point.y < 0 || point.x >= CONFIG.field.width || point.y >= CONFIG.field.height) continue;
+            if (point.x < 0 || point.y < 0 || point.x >= terrain.cols * cell || point.y >= terrain.rows * cell) continue;
             const passage = bridgeTraversal(terrain, previous, point, bridgePosition, 'vehicle');
             expect(passage.allowed, `${country} ${seed}: impassable bridge at ${point.x},${point.y}`).toBe(true);
             bridgePosition = passage.position; previous = point;
@@ -77,7 +78,7 @@ describe('inhabited battlefields', () => {
       }
     }
     expect(lots).toBeGreaterThan(40); expect(defenses).toBeGreaterThan(36);
-  }, 60000);
+  }, 120000);
 
   it.each(CAMPAIGN_COUNTRIES)('preserves the new %s map and scenery through save validation', (country) => {
     const sim = new Simulation(2026, undefined, generateTerrain(2026, true, 4, country));

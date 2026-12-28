@@ -1,11 +1,13 @@
 import { addDefensivePositions, fitRoadBridges, planLots, regionalRelief, settlementScore, type LandscapeLot, type DefensivePosition } from './landscape-details';
 import { CONFIG } from '../content/config';
+import { BATTLEFIELD_PROFILES, battlefieldMetrics, battlefieldProfile, type BattlefieldProfile, type BattlefieldSizeId } from '../content/map-sizes';
 import { campaignSeason } from '../content/campaign-story';
 import type { Building, BuildingKind, CampaignCountry, Season, Terrain, TerrainEffects, Vec2, WeatherKind } from './types';
 import { seasonForSeed } from './seasons';
 import { buildingArchitecture, containsBuilding, FLOOR_HEIGHT } from './buildings';
 import { elevationAt } from './elevation';
-import { CAMPAIGNS, LOCAL_BUILDING_NAMES, campaignSectorForSeed, type LocalLanguage } from '../content/campaigns';
+import { CAMPAIGNS, LOCAL_BUILDING_NAMES, campaignSectorForSeed, isNorthAfricanCountry, type LocalLanguage } from '../content/campaigns';
+import { COUNTRY_VARIATIONS } from '../content/country-variations';
 import { deriveRng, rngInt, rngNext, rngPick, rngRange, rngShuffle, type RngState } from './rng';
 import { elevationLineOfSight, generateElevation } from './elevation';
 
@@ -20,6 +22,9 @@ type Pattern = readonly string[];
 
 /** A soft-ground area: passable everywhere, but costly to be caught in. */
 export interface TerrainZone {
+  /** Map bounds used by river geometry; omitted on legacy/saved zones. */
+  fieldWidth?: number;
+  fieldHeight?: number;
   cx: number;
   cy: number;
   halfLength: number;
@@ -113,13 +118,18 @@ export const TERRAIN_KIND = {
   tallGrass: 21,
   wildflower: 22,
   woodFence: 23,
+  palm: 24,
+  cypress: 25,
+  olive: 26,
+  acacia: 27,
 } as const;
 
 /** Foliage is passable, but slows infantry and obscures shots. */
 export function isFoliageKind(kind: number): boolean {
   return kind === TERRAIN_KIND.trees || kind === TERRAIN_KIND.oak || kind === TERRAIN_KIND.beech
     || kind === TERRAIN_KIND.birch || kind === TERRAIN_KIND.pine || kind === TERRAIN_KIND.fruitTree
-    || kind === TERRAIN_KIND.shrub || kind === TERRAIN_KIND.tallGrass;
+    || kind === TERRAIN_KIND.palm || kind === TERRAIN_KIND.cypress || kind === TERRAIN_KIND.olive
+    || kind === TERRAIN_KIND.acacia || kind === TERRAIN_KIND.shrub || kind === TERRAIN_KIND.tallGrass;
 }
 
 export function isDeciduousKind(kind: number): boolean {
@@ -164,6 +174,8 @@ export interface GeneratedBuilding {
 }
 
 export interface TerrainData {
+  /** Per-sector footprint used to generate this map. */
+  battlefieldSize?: BattlefieldSizeId;
   season: Season;
   campaignCountry?: CampaignCountry;
   localLanguage?: LocalLanguage;
@@ -219,6 +231,12 @@ function settingForSeed(seed: number, country?: CampaignCountry): number {
   return deriveRng(seed, 0x19440606).s % BATTLEFIELD_SETTINGS.length;
 }
 
+/** Scale a small-map column draw to the current width while preserving the small map exactly. */
+function scaledColumn(rng: RngState, min: number, max: number, cols: number): number {
+  const scale = cols / (960 / CONFIG.terrain.cell);
+  return Math.max(3, Math.min(cols - 4, Math.round(rngInt(rng, min, max) * scale)));
+}
+
 function verticalBandWeights(seed: number, salt: number): number[] {
   const rng = deriveRng(seed, salt);
   return [0, 1, 2].map(() => 0.82 + rngNext(rng) * 0.36);
@@ -240,6 +258,16 @@ function balancedVerticalRow(rng: RngState, minRow: number, maxRow: number, coun
 }
 
 export function weatherForSeed(seed: number, country?: CampaignCountry, season = seasonForSeed(seed)): WeatherKind {
+  if (isNorthAfricanCountry(country)) {
+    const roll = rngNext(deriveRng(seed, 0x57454154));
+    // Atlantic Morocco and Algeria see more rain and haze; Libya and Upper
+    // Egypt stay almost entirely clear. All results remain valid seasonal weather.
+    const clear = country === 'morocco' ? .56 : country === 'algeria' ? .6 : country === 'tunisia' ? .66 : country === 'libya' ? .84 : .8;
+    if (season === 'summer') return roll < clear ? 'clear' : roll < clear + .13 ? 'lightFog' : 'lightRain';
+    if (season === 'spring') return roll < clear - .14 ? 'clear' : roll < clear ? 'lightRain' : roll < clear + .16 ? 'lightFog' : 'fog';
+    if (season === 'autumn') return roll < clear - .2 ? 'clear' : roll < clear - .04 ? 'lightRain' : roll < clear + .1 ? 'rain' : roll < clear + .21 ? 'lightFog' : 'fog';
+    return roll < clear - .2 ? 'clear' : roll < clear ? 'lightFog' : roll < clear + .15 ? 'fog' : 'heavyFog';
+  }
   if (season === 'winter') {
     const snowRoll = rngNext(deriveRng(seed, 0x534e4f57));
     if (snowRoll < .18) return 'clear';
@@ -345,8 +373,8 @@ export function riverPointAt(river: TerrainZone, seed: number, along: number): V
 
 /** Sample the complete main channel so drawing and flow share the exact path. */
 export function riverPathPoints(river: TerrainZone, seed: number, spacing = 6): Vec2[] {
-  const width = CONFIG.field.width;
-  const height = CONFIG.field.height;
+  const width = river.fieldWidth ?? CONFIG.field.width;
+  const height = river.fieldHeight ?? CONFIG.field.height;
   let start: number;
   let end: number;
   if (river.orientation === 'vertical') {
@@ -408,6 +436,8 @@ export function riverHalfWidthAtPoint(river: TerrainZone, seed: number, x: numbe
 function bridgeTypeFor(rng: RngState, country?: CampaignCountry): RiverBridgeType {
   const types: readonly RiverBridgeType[] = country === 'netherlands'
     ? ['timber', 'timber', 'bailey', 'pontoon', 'pontoon', 'stone']
+    : isNorthAfricanCountry(country)
+      ? ['stone', 'timber', 'timber', 'bailey', 'stone', 'pontoon']
     : country === 'italy'
       ? ['stone', 'stone', 'stone', 'timber', 'bailey', 'pontoon']
       : ['timber', 'stone', 'stone', 'bailey', 'bailey', 'pontoon'];
@@ -445,8 +475,8 @@ function riverNear(seed: number, x: number, y: number, river: TerrainZone, clear
 }
 
 function makeRiverBranches(river: TerrainZone, seed: number, rng: RngState, count: number): RiverBranch[] {
-  const width = CONFIG.field.width;
-  const height = CONFIG.field.height;
+  const width = river.fieldWidth ?? CONFIG.field.width;
+  const height = river.fieldHeight ?? CONFIG.field.height;
   const corners = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: 0, y: height }, { x: width, y: height }];
   const project = (point: Vec2): number => riverAlongAtPoint(river, point.x, point.y);
   const projections = corners.map(project);
@@ -517,9 +547,10 @@ function makeRiverBranches(river: TerrainZone, seed: number, rng: RngState, coun
  * `CONFIG.terrain.river.presenceChance` decides, and a dry map carries more mud
  * instead, so soft ground is always worth reading.
  */
-function generateZones(seed: number, irregularMud = false, country?: CampaignCountry): TerrainData['zones'] {
-  const cell = CONFIG.terrain.cell;
-  const rows = Math.floor(CONFIG.field.height / cell);
+function generateZones(seed: number, irregularMud = false, country?: CampaignCountry, profile: BattlefieldProfile = BATTLEFIELD_PROFILES.small): TerrainData['zones'] {
+  const cell = profile.cell;
+  const width = profile.width, height = profile.height;
+  const rows = Math.floor(height / cell);
   const rng = deriveRng(seed, 0x5a17e2);
   const top = CONFIG.terrain.protectedTopRows;
   const bottom = rows - CONFIG.terrain.protectedBottomRows;
@@ -548,8 +579,9 @@ function generateZones(seed: number, irregularMud = false, country?: CampaignCou
       const village = setting === 2 || setting === 5;
       const archetype = setting === 4 ? 'fields' : setting === 3 ? 'forest' : setting === 0 ? 'bocage' : 'farm';
       const variant = rngInt(layoutRng, 0, 2);
-      const mainCol = village ? (variant === 1 ? rngInt(layoutRng, 17, 22) : rngInt(layoutRng, 10, 14))
-        : archetype === 'fields' ? rngInt(layoutRng, 29, 33) : rngInt(layoutRng, 16, 23);
+      const cols = Math.floor(width / cell);
+      const mainCol = village ? (variant === 1 ? scaledColumn(layoutRng, 17, 22, cols) : scaledColumn(layoutRng, 10, 14, cols))
+        : archetype === 'fields' ? scaledColumn(layoutRng, 29, 33, cols) : scaledColumn(layoutRng, 16, 23, cols);
       const mainX = (mainCol + 0.5) * cell;
       const roadHalfWidth = village ? 12 : 10;
       const roundaboutClearance = village ? 38 : 0;
@@ -557,12 +589,12 @@ function generateZones(seed: number, irregularMud = false, country?: CampaignCou
       const minimumGap = maximumBank
         + CONFIG.terrain.river.meander + roadHalfWidth + roundaboutClearance + 12;
       const left = [(8 + 0.5) * cell, mainX - minimumGap] as const;
-      const right = [mainX + minimumGap, (Math.floor(CONFIG.field.width / cell) - 8 + 0.5) * cell] as const;
+      const right = [mainX + minimumGap, (Math.floor(width / cell) - 8 + 0.5) * cell] as const;
       const ranges = [left, right].filter(([low, high]) => high > low);
       const totalLength = ranges.reduce((total, [low, high]) => total + high - low, 0);
       const positionRng = deriveRng(seed, 0x56524956);
       let pick = rngNext(positionRng) * totalLength;
-      let chosenRange = ranges[ranges.length - 1] ?? [(8 + 0.5) * cell, (Math.floor(CONFIG.field.width / cell) - 8 + 0.5) * cell] as const;
+      let chosenRange = ranges[ranges.length - 1] ?? [(8 + 0.5) * cell, (Math.floor(width / cell) - 8 + 0.5) * cell] as const;
       for (const range of ranges) {
         if (pick <= range[1] - range[0]) { chosenRange = range; break; }
         pick -= range[1] - range[0];
@@ -571,14 +603,15 @@ function generateZones(seed: number, irregularMud = false, country?: CampaignCou
     } else if (orientation === 'horizontal') {
       center = (Math.max(minRow, Math.min(maxRow, rngInt(rng, minRow, maxRow))) + 0.5) * cell;
     } else {
-      center = CONFIG.field.height / 2;
+      center = height / 2;
     }
     band.cy = center;
     river = {
-      cx: orientation === 'vertical' ? center : CONFIG.field.width / 2,
-      cy: orientation === 'vertical' ? CONFIG.field.height / 2 : band.cy,
-      halfLength: orientation === 'diagonal' ? Math.hypot(CONFIG.field.width, CONFIG.field.height) / 2 + 80
-        : (orientation === 'vertical' ? CONFIG.field.height : CONFIG.field.width) / 2 + 80,
+      ...(width === 960 && height === 720 ? {} : { fieldWidth: width, fieldHeight: height }),
+      cx: orientation === 'vertical' ? center : width / 2,
+      cy: orientation === 'vertical' ? height / 2 : band.cy,
+      halfLength: orientation === 'diagonal' ? Math.hypot(width, height) / 2 + 80
+        : (orientation === 'vertical' ? height : width) / 2 + 80,
       halfWidth: rngRange(rng, CONFIG.terrain.river.widthMin, CONFIG.terrain.river.widthMax) / 2 * (country === 'netherlands' ? 1.15 : 1),
       orientation,
       ...(orientation === 'diagonal' ? { diagonalSlope } : {}),
@@ -588,9 +621,11 @@ function generateZones(seed: number, irregularMud = false, country?: CampaignCou
   }
 
   const mud: TerrainZone[] = [];
-  const patchCount = hasRiver
+  const areaScale = (width * height) / (960 * 720);
+  const basePatchCount = hasRiver
     ? rngInt(rng, CONFIG.terrain.mud.patchMin, CONFIG.terrain.mud.patchMax)
     : rngInt(rng, CONFIG.terrain.mud.patchMinWithoutRiver, CONFIG.terrain.mud.patchMaxWithoutRiver);
+  const patchCount = Math.max(1, Math.round(basePatchCount * areaScale));
   // Each patch searches its own window of rows, which advances as patches are
   // placed. Purely random rows collide and the spacing rule then rejects whole
   // patches; fully disjoint slices are worse, because a river cuts the usable
@@ -620,7 +655,7 @@ function generateZones(seed: number, irregularMud = false, country?: CampaignCou
       // may leave only a narrow strip there - still gets a fair try on the other.
       const onRight = (i + attempt) % 2 === 0;
       const low = halfLength + cell;
-      const high = CONFIG.field.width - halfLength - cell;
+      const high = width - halfLength - cell;
       const midpoint = (low + high) / 2;
       const cx = onRight ? rngRange(rng, midpoint, high) : rngRange(rng, low, midpoint);
       const row = rngInt(rng, bandLow, bandHigh);
@@ -654,14 +689,14 @@ function generateZones(seed: number, irregularMud = false, country?: CampaignCou
     for (const fraction of bridgeFractions) {
       const vertical = river.orientation === 'vertical';
       if (river.orientation === 'diagonal') {
-        const corners = [{ x: 0, y: 0 }, { x: CONFIG.field.width, y: 0 }, { x: 0, y: CONFIG.field.height }, { x: CONFIG.field.width, y: CONFIG.field.height }];
+        const corners = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: 0, y: height }, { x: width, y: height }];
         const projections = corners.map((point) => riverAlongAtPoint(river!, point.x, point.y));
         const along = Math.min(...projections) + (Math.max(...projections) - Math.min(...projections)) * fraction;
         const point = riverPointAt(river, seed, along);
         bridges.push({ x: point.x, y: point.y, type: bridgeTypeFor(rng, country), axis: bridges.length % 2 === 0 ? 'horizontal' : 'vertical', halfWidth: 17, halfLength: riverHalfWidthAtPoint(river, seed, point.x, point.y) * Math.SQRT2 + 10 });
         continue;
       }
-      const along = (vertical ? CONFIG.field.height : CONFIG.field.width) * fraction;
+      const along = (vertical ? height : width) * fraction;
       const center = vertical ? riverCentreX(seed, along, band) : riverCentreY(seed, along, band);
       const x = vertical ? center : along;
       const y = vertical ? along : center;
@@ -677,7 +712,7 @@ function generateZones(seed: number, irregularMud = false, country?: CampaignCou
     // The outer reaches are deliberately rougher than the ordinary central
     // channel and remain clear of the usual bridge locations.
     for (const fraction of river.orientation !== 'horizontal' || country === 'netherlands' ? [] : [0.14, 0.86]) {
-      rapids.push({ cx: CONFIG.field.width * fraction, halfLength: CONFIG.field.width * 0.065 });
+      rapids.push({ cx: width * fraction, halfLength: width * 0.065 });
     }
   }
   return { river, bridges, rapids, mud };
@@ -779,6 +814,9 @@ const BUILDING_NAMES: Record<BuildingKind, readonly string[]> = {
   generalStore: ['Épicerie Dupont', 'Magasin Général', 'Coopérative du village'],
   bar: ['Le Bistrot', 'Café des Sports', 'Bar du village'],
   barn: ['Grange Moreau', 'Grange du Moulin', 'Grange des Prés'],
+  windmill: ['The Old Windmill', 'North Mill', 'Polder Mill'],
+  caravanserai: ['The Caravanserai', 'Merchant Inn', 'Fondouk'],
+  pigeonTower: ['The Pigeon Tower', 'Old Dovecote'],
 };
 
 /**
@@ -805,7 +843,7 @@ function placeBuildings(
   const urban = settingForSeed(seed) === BATTLEFIELD_SETTINGS.length - 1;
   const top = CONFIG.terrain.protectedTopRows;
   const bottom = rows - CONFIG.terrain.protectedBottomRows;
-  const deployRow = Math.floor(CONFIG.deploymentZone.yMin / cell) - cfg.deploymentClearanceCells;
+  const deployRow = Math.floor(battlefieldMetrics(terrain).deploymentZone.yMin / cell) - cfg.deploymentClearanceCells;
   const urbanCenter = Math.floor((top + deployRow) / 2) + rngInt(rng, -4, 4);
   const districtTop = Math.max(top, urbanCenter - 7);
   const districtBottom = Math.min(deployRow, urbanCenter + 7);
@@ -831,6 +869,9 @@ function placeBuildings(
     generalStore: { min: 1, max: 1 },
     bar: { min: 1, max: 1 },
     barn: { min: 0, max: 0 },
+    windmill: { min: 0, max: 0 },
+    caravanserai: { min: 0, max: 0 },
+    pigeonTower: { min: 0, max: 0 },
   } satisfies typeof cfg.counts;
   for (const kind of ['church', 'hospital', 'school', 'clinic', 'generalStore', 'bakery', 'restaurant', 'bar', 'house'] as const) {
     const { min, max } = urban ? urbanCounts[kind] : cfg.counts[kind];
@@ -916,15 +957,16 @@ export function rebuildBlocked(terrain: Terrain, buildings: readonly Building[])
   }
 }
 
-function generateAttempt(seed: number, attempt: number, withBuildings = true): TerrainData {
-  const cell = CONFIG.terrain.cell;
-  const cols = Math.floor(CONFIG.field.width / cell);
-  const rows = Math.floor(CONFIG.field.height / cell);
+function generateAttempt(seed: number, attempt: number, withBuildings = true, profile: BattlefieldProfile = BATTLEFIELD_PROFILES.small): TerrainData {
+  const cell = profile.cell;
+  const cols = Math.floor(profile.width / cell);
+  const rows = Math.floor(profile.height / cell);
+  const metrics = battlefieldMetrics({ cols, rows, cell });
   const blocked = new Uint8Array(cols * rows);
   const kinds = new Uint8Array(cols * rows);
   // Soft ground is a property of the map, not of an attempt: the same river and
   // the same mud patches appear whichever attempt's obstacles are accepted.
-  const zones = generateZones(seed);
+  const zones = generateZones(seed, false, undefined, profile);
   // Obstacles are kept out of the water: a line of them across a river would turn
   // a wadeable hazard into a wall. A dry map has no such cells.
   const inRiver = (col: number, row: number): boolean => {
@@ -994,12 +1036,12 @@ function generateAttempt(seed: number, attempt: number, withBuildings = true): T
   // Connectivity is checked after this pass and the attempt regenerated if needed.
   for (let row = protectedTop; row < protectedBottom; row++) {
     const y = row * cell + cell / 2;
-    if (Math.abs(y - CONFIG.lineY) <= 56) continue;
+    if (Math.abs(y - metrics.lineY) <= 56) continue;
     for (let col = 0; col < cols; col++) {
       const idx = row * cols + col;
       if (blocked[idx] === 1 || laneCells.has(col) || inRiver(col, row)) continue;
-      const crateHere = (idx * 17 + row * 13) % 67 === 7 && Math.abs(y - CONFIG.lineY) > 46;
-      const obstacleHere = (idx * 11 + col * 19) % 127 === 13 && Math.abs(y - CONFIG.lineY) > 56;
+      const crateHere = (idx * 17 + row * 13) % 67 === 7 && Math.abs(y - metrics.lineY) > 46;
+      const obstacleHere = (idx * 11 + col * 19) % 127 === 13 && Math.abs(y - metrics.lineY) > 56;
       if (crateHere || !obstacleHere) continue;
       blocked[idx] = 1;
       kinds[idx] = TERRAIN_KIND.obstacle;
@@ -1079,17 +1121,17 @@ function connectivityHolds(terrain: Terrain): boolean {
  * were part of the game has no record of them, so its map is regenerated without
  * any rather than with ruins the save cannot describe.
  */
-function generateLegacyTerrain(seed: number, withBuildings = true): TerrainData {
+function generateLegacyTerrain(seed: number, withBuildings = true, profile: BattlefieldProfile = BATTLEFIELD_PROFILES.small): TerrainData {
   for (let attempt = 0; attempt < 25; attempt++) {
-    const data = generateAttempt(seed, attempt, withBuildings);
+    const data = generateAttempt(seed, attempt, withBuildings, profile);
     if (connectivityHolds(data.terrain)) return data;
   }
   // With protected lanes this is unreachable; fall back to fully open terrain
   // rather than shipping an unplayable map.
-  const cell = CONFIG.terrain.cell;
-  const cols = Math.floor(CONFIG.field.width / cell);
-  const rows = Math.floor(CONFIG.field.height / cell);
-  const zones = generateZones(seed);
+  const cell = profile.cell;
+  const cols = Math.floor(profile.width / cell);
+  const rows = Math.floor(profile.height / cell);
+  const zones = generateZones(seed, false, undefined, profile);
   const terrain: Terrain = { cell, cols, rows, blocked: new Uint8Array(cols * rows) };
   const kinds = new Uint8Array(cols * rows);
   terrain.baseBlocked = terrain.blocked.slice();
@@ -1138,9 +1180,15 @@ export function isRoadAt(zones: TerrainData['zones'], x: number, y: number): boo
 function planLandscape(seed: number, zones: TerrainData['zones'], terrain: Terrain, country?: CampaignCountry, enhanced = false): LandscapeLayout {
   const rng = deriveRng(seed, 0x4c41594f);
   const setting = settingForSeed(seed, country);
+  const northAfrica = isNorthAfricanCountry(country);
+  const variation = enhanced && country !== undefined ? COUNTRY_VARIATIONS[country] : undefined;
   const { cell, cols, rows } = terrain;
+  const metrics = battlefieldMetrics(terrain);
+  const rowScale = rows / 30;
+  const fieldBottom = Math.floor(metrics.deploymentZone.yMin / cell) - 1;
   const village = setting === 2 || setting === 5;
-  const archetype: LandscapeLayout['archetype'] = village ? 'village' : setting === 3 ? 'forest' : setting === 4 ? 'fields' : setting === 0 ? 'bocage' : 'farm';
+  const archetype: LandscapeLayout['archetype'] = village ? 'village' : setting === 3 ? 'forest' : setting === 4 ? 'fields'
+    : setting === 0 ? (northAfrica ? 'farm' : 'bocage') : 'farm';
   const variant = rngInt(rng, 0, 2);
   const labels = [
     ['Normandy bocage farms', 'Normandy hedged pastures', 'Normandy country lanes'],
@@ -1152,16 +1200,16 @@ function planLandscape(seed: number, zones: TerrainData['zones'], terrain: Terra
   ];
   const roads: LandscapeRoad[] = [];
   const fields: LandscapeField[] = [];
-  const mainCol = village ? (variant === 1 ? rngInt(rng, 17, 22) : rngInt(rng, 10, 14))
-    : archetype === 'fields' ? rngInt(rng, 29, 33) : rngInt(rng, 16, 23);
+  const mainCol = village ? (variant === 1 ? scaledColumn(rng, 17, 22, cols) : scaledColumn(rng, 10, 14, cols))
+    : archetype === 'fields' ? scaledColumn(rng, 29, 33, cols) : scaledColumn(rng, 16, 23, cols);
   const mainX = (mainCol + 0.5) * cell;
-  const surface = village ? 'cobble' : 'dirt';
+  const surface = village && !northAfrica ? 'cobble' : 'dirt';
   const halfWidth = village ? 12 : 10;
   const verticalColumns = [mainCol];
-  const dryRows = Array.from({ length: 16 }, (_, i) => i + 4).filter((row) => zones.river === null || zones.river.orientation === 'vertical' || Math.abs((row + 0.5) * cell - zones.river.cy) > zones.river.halfWidth + CONFIG.terrain.river.meander + cell);
+  const dryRows = Array.from({ length: Math.max(16, rows - 15) }, (_, i) => i + 4).filter((row) => zones.river === null || zones.river.orientation === 'vertical' || Math.abs((row + 0.5) * cell - zones.river.cy) > zones.river.halfWidth + CONFIG.terrain.river.meander + cell);
   const nearestDryRow = (wanted: number, avoid?: number): number => [...dryRows].filter((row) => avoid === undefined || Math.abs(row - avoid) >= 4).sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0] ?? dryRows[0]!;
-  const firstRow = nearestDryRow(rngInt(rng, 8, 10));
-  const secondRow = nearestDryRow(rngInt(rng, 16, 18), firstRow);
+  const firstRow = nearestDryRow(rngInt(rng, Math.round(8 * rowScale), Math.round(10 * rowScale)));
+  const secondRow = nearestDryRow(rngInt(rng, Math.round(16 * rowScale), Math.round(18 * rowScale)), firstRow);
   const horizontalRows = [firstRow];
   const road = (points: Vec2[], width = halfWidth, roundabout = false): void => { roads.push({ points, halfWidth: width, surface, ...(roundabout ? { roundabout: true } : {}) }); };
   const width = cols * cell;
@@ -1238,7 +1286,7 @@ function planLandscape(seed: number, zones: TerrainData['zones'], terrain: Terra
     road(curvedVerticalRoute(mainX, verticalRouteAnchors(mainX, [0, roundaboutY, secondRoadY, height]), rngRange(rng, enhanced ? 8 : 4, enhanced ? 12 : 7)));
   }
   if (village && variant !== 1) {
-    const secondCol = rngInt(rng, 26, 29);
+    const secondCol = scaledColumn(rng, 26, 29, cols);
     verticalColumns.push(secondCol);
     const x = (secondCol + 0.5) * cell;
     road(curvedVerticalRoute(x, verticalRouteAnchors(x, [0, roundaboutY, secondRoadY, height]), rngRange(rng, enhanced ? 8 : 4, enhanced ? 12 : 7)), 10);
@@ -1310,12 +1358,17 @@ function planLandscape(seed: number, zones: TerrainData['zones'], terrain: Terra
   }
   if (!village && archetype !== 'forest') {
     const xRanges = [[3, mainCol - 2], [mainCol + 2, cols - 3]];
-    const yRanges = archetype === 'fields' ? [[4, 7], [9, 15], [17, 22]] : [[4, firstRow - 1], [firstRow + 2, 21]];
+    const scaleY = (row: number) => Math.max(4, Math.min(fieldBottom, Math.round(row * fieldBottom / 22)));
+    const yRanges: ReadonlyArray<readonly [number, number]> = archetype === 'fields'
+      ? ([[4, 7], [9, 15], [17, 22]] as const).map(([top, bottom]) => [scaleY(top), scaleY(bottom)] as const)
+      : [[4, firstRow - 1], [firstRow + 2, scaleY(21)]] as const;
     let index = 0;
     for (const [left, right] of xRanges) {
       for (const [top, bottom] of yRanges) {
         if (right! - left! < 3 || bottom! - top! < 3) continue;
         const crop: LandscapeField['crop'] = setting === 1 && index % 2 === variant % 2 ? 'orchard'
+          : variation ? variation.crops[(index + variant) % variation.crops.length]!
+          : northAfrica ? ((index + variant) % 3 === 0 ? 'ploughed' : 'wheat')
           : archetype === 'bocage' && index % 2 === 0 ? 'pasture' : (index + variant) % 2 === 0 ? ((index + variant) % 4 === 0 ? 'corn' : 'wheat') : 'ploughed';
         fields.push({ col: left!, row: top!, cols: right! - left!, rows: bottom! - top!, crop, vertical: rngNext(rng) < 0.5 });
         index++;
@@ -1330,10 +1383,19 @@ function placeLandscapeBuildings(seed: number, terrain: Terrain, kinds: Uint8Arr
   const rng = deriveRng(seed, 0x4c4f5453);
   const { cell, cols, rows, blocked } = terrain;
   const village = layout.archetype === 'village';
+  const areaScale = (cols * rows) / ((960 / cell) * (720 / cell));
+  const densityScale = Math.sqrt(areaScale);
   const roster: BuildingKind[] = village
-    ? ['church', ...(settingForSeed(seed, country) === 5 ? ['school', 'clinic', 'generalStore', 'bakery', 'restaurant', 'bar'] as BuildingKind[] : ['generalStore', 'bar'] as BuildingKind[]), ...(rngNext(rng) < 0.45 ? ['hospital'] as BuildingKind[] : []), ...Array.from({ length: rngInt(rng, 6, 10) }, (): BuildingKind => 'house')]
+    ? ['church', ...(settingForSeed(seed, country) === 5 ? ['school', 'clinic', 'generalStore', 'bakery', 'restaurant', 'bar'] as BuildingKind[] : ['generalStore', 'bar'] as BuildingKind[]), ...(rngNext(rng) < 0.45 ? ['hospital'] as BuildingKind[] : []), ...Array.from({ length: Math.round(rngInt(rng, 6, 10) * densityScale) }, (): BuildingKind => 'house')]
     : layout.archetype === 'forest' ? ['house']
-    : layout.archetype === 'fields' ? ['barn', 'house'] : ['barn', 'barn', 'house', 'house'];
+    : layout.archetype === 'fields' ? [...Array<BuildingKind>(Math.max(1, Math.round(densityScale))).fill('barn'), ...Array<BuildingKind>(Math.max(1, Math.round(densityScale))).fill('house')]
+    : [...Array<BuildingKind>(Math.max(2, Math.round(2 * densityScale))).fill('barn'), ...Array<BuildingKind>(Math.max(2, Math.round(2 * densityScale))).fill('house')];
+  if (clustered && country !== undefined) {
+    if ((country === 'netherlands' && rngNext(rng) < .85) || (country === 'belgium' && rngNext(rng) < .3)
+      || (country === 'france' && rngNext(rng) < .22)) roster.unshift('windmill');
+    if (isNorthAfricanCountry(country) && rngNext(rng) < (country === 'egypt' ? .72 : .55)) roster.unshift('caravanserai');
+    if ((country === 'egypt' || country === 'libya' || country === 'morocco') && rngNext(rng) < .6) roster.unshift('pigeonTower');
+  }
   // Historic fortifications are a country-weighted landmark, not a routine
   // village building. The lower Dutch rate reflects the flatter campaign map.
   const castleChance: Record<CampaignCountry, number> = {
@@ -1343,10 +1405,15 @@ function placeLandscapeBuildings(seed: number, terrain: Terrain, kinds: Uint8Arr
     germany: 0.4,
     luxembourg: 0.32,
     netherlands: 0.08,
+    morocco: 0.28,
+    algeria: 0.24,
+    tunisia: 0.26,
+    libya: 0.3,
+    egypt: 0.18,
   };
   if (country !== undefined && rngNext(rng) < castleChance[country]) roster.unshift('castle');
   const placed: GeneratedBuilding[] = [];
-  const limit = Math.floor(CONFIG.deploymentZone.yMin / cell) - CONFIG.buildings.deploymentClearanceCells;
+  const limit = Math.floor(battlefieldMetrics(terrain).deploymentZone.yMin / cell) - CONFIG.buildings.deploymentClearanceCells;
   const buildingBandCounts = [0, 0, 0];
   const buildingBandWeights = verticalBandWeights(seed, 0x44495354);
   const buildingTop = CONFIG.terrain.protectedTopRows;
@@ -1446,14 +1513,20 @@ function placeLandscapeBuildings(seed: number, terrain: Terrain, kinds: Uint8Arr
 }
 
 /** Locations are generated as roads, lots, parcels, and vegetation in that order. */
-export function generateTerrain(seed: number, withBuildings = true, version: 1 | 2 | 3 | 4 = 4, country?: CampaignCountry, season = country === undefined || version < 4 ? seasonForSeed(seed) : campaignSeason(country, 0)): TerrainData {
-  if (version === 1) return { ...generateLegacyTerrain(seed, withBuildings), layoutVersion: 1, season, weather: weatherForSeed(seed, country, season) };
-  const cell = CONFIG.terrain.cell;
-  const cols = Math.floor(CONFIG.field.width / cell);
-  const rows = Math.floor(CONFIG.field.height / cell);
+export function generateTerrain(seed: number, withBuildings = true, version: 1 | 2 | 3 | 4 = 4, country?: CampaignCountry, season = country === undefined || version < 4 ? seasonForSeed(seed) : campaignSeason(country, 0), sizeId?: BattlefieldSizeId): TerrainData {
+  const resolvedSize = sizeId ?? (version >= 4 && country !== undefined ? campaignSectorForSeed(country, seed).size : 'small');
+  const northAfrica = isNorthAfricanCountry(country);
+  const variation = version >= 4 && country !== undefined ? COUNTRY_VARIATIONS[country] : undefined;
+  const orchardKind = variation?.orchardKind ?? (northAfrica ? 'palm' : 'fruitTree');
+  const profile = battlefieldProfile(resolvedSize);
+  if (version === 1) return { ...generateLegacyTerrain(seed, withBuildings, profile), layoutVersion: 1, season, weather: weatherForSeed(seed, country, season) };
+  const cell = profile.cell;
+  const cols = Math.floor(profile.width / cell);
+  const rows = Math.floor(profile.height / cell);
+  const areaScale = (cols * rows) / ((960 / cell) * (720 / cell));
   const terrain: Terrain = { cell, cols, rows, blocked: new Uint8Array(cols * rows) };
   const kinds = new Uint8Array(cols * rows);
-  const zones = generateZones(seed, true, country);
+  const zones = generateZones(seed, true, country, profile);
   const layout = planLandscape(seed, zones, terrain, country, version >= 4);
   if (version >= 4) fitRoadBridges(seed, zones, layout, country);
   const reserved = new Uint8Array(cols * rows);
@@ -1471,7 +1544,7 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
     }
   }
   const buildings = withBuildings ? placeLandscapeBuildings(seed, terrain, kinds, zones, layout, reserved, country, version >= 4) : [];
-  const details: TerrainData = { settingId: settingForSeed(seed, country), terrain, kinds, layout, buildings, seed, zones, lanes, season, weather: weatherForSeed(seed, country, season), campaignCountry: country };
+  const details: TerrainData = { battlefieldSize: profile.id, settingId: settingForSeed(seed, country), terrain, kinds, layout, buildings, seed, zones, lanes, season, weather: weatherForSeed(seed, country, season), campaignCountry: country };
   if (version >= 4) layout.lots = planLots(details, reserved);
   const buildingBuffer = new Uint8Array(cols * rows);
   for (const lot of layout.lots ?? []) {
@@ -1507,7 +1580,7 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
         kinds[index] = field.crop === 'orchard' ? TERRAIN_KIND.orchard : TERRAIN_KIND.crops;
         const rowPhase = (row - field.row + orchardRowOffset) % orchardSpacing;
         const colPhase = (col - field.col + orchardColOffset + (row % 2)) % orchardSpacing;
-        if (field.crop === 'orchard' && rowPhase === 0 && colPhase === 0) stamp(col, row, TERRAIN_KIND.fruitTree);
+        if (field.crop === 'orchard' && rowPhase === 0 && colPhase === 0) stamp(col, row, TERRAIN_KIND[orchardKind]);
       }
     }
   }
@@ -1515,12 +1588,17 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
     // Long, mostly continuous field boundaries. Materials vary by region, and
     // the run length keeps each fence looking like a built boundary instead of
     // a random checkerboard of individual posts.
-    const boundaryRows = layout.archetype === 'fields' ? [7, 15, 22] : [...new Set(layout.fields.map((field) => field.row + field.rows))];
+    const fieldBottom = Math.floor(battlefieldMetrics(terrain).deploymentZone.yMin / cell) - 1;
+    const boundaryRows = layout.archetype === 'fields'
+      ? [7, 15, 22].map((row) => Math.max(4, Math.min(fieldBottom, Math.round(row * fieldBottom / 22))))
+      : [...new Set(layout.fields.map((field) => field.row + field.rows))];
     const fenceKind = (): number => {
       const roll = rngNext(rng);
       if (layout.archetype === 'bocage') {
         return roll < 0.58 ? TERRAIN_KIND.trees : roll < 0.8 ? TERRAIN_KIND.woodFence : TERRAIN_KIND.stoneFence;
       }
+      if (variation) return roll < variation.fenceStone ? TERRAIN_KIND.stoneFence : TERRAIN_KIND.woodFence;
+      if (northAfrica) return roll < 0.82 ? TERRAIN_KIND.stoneFence : TERRAIN_KIND.woodFence;
       if (country === 'italy') return roll < 0.66 ? TERRAIN_KIND.stoneFence : TERRAIN_KIND.woodFence;
       if (country === 'netherlands') return roll < 0.68 ? TERRAIN_KIND.woodFence : TERRAIN_KIND.stoneFence;
       if (country === 'france') return roll < 0.52 ? TERRAIN_KIND.stoneFence : TERRAIN_KIND.woodFence;
@@ -1565,11 +1643,15 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
       }
     }
   }
-  const groves = layout.archetype === 'forest' ? country === 'netherlands' ? 16 : country === 'italy' ? 20 : 26 : layout.archetype === 'village' ? 4 : 3;
+  const densityScale = Math.sqrt(areaScale);
+  const baseGroves = layout.archetype === 'forest' ? country === 'netherlands' ? 16 : country === 'italy' ? 20 : isNorthAfricanCountry(country) ? 13 : 26
+    : layout.archetype === 'village' ? 4 : isNorthAfricanCountry(country) ? 2 : 3;
+  const groves = Math.round(baseGroves * (variation?.groves ?? 1) * areaScale);
   const elementBandCounts = [0, 0, 0];
   const elementBandWeights = verticalBandWeights(seed, 0x454c454d);
   for (let grove = 0; grove < groves; grove++) {
-    const species = country !== undefined ? TERRAIN_KIND[rngPick(rng, CAMPAIGNS[country].trees)] : rngPick(rng, layout.archetype === 'forest' ? [TERRAIN_KIND.pine, TERRAIN_KIND.pine, TERRAIN_KIND.beech, TERRAIN_KIND.oak] : [TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch]);
+    const trees = variation?.trees ?? CAMPAIGNS[country ?? 'france'].trees;
+    const species = country !== undefined ? TERRAIN_KIND[rngPick(rng, trees)] : rngPick(rng, layout.archetype === 'forest' ? [TERRAIN_KIND.pine, TERRAIN_KIND.pine, TERRAIN_KIND.beech, TERRAIN_KIND.oak] : [TERRAIN_KIND.oak, TERRAIN_KIND.beech, TERRAIN_KIND.birch]);
     const shape = GROVE_SHAPES[rngInt(rng, 0, GROVE_SHAPES.length - 1)]!;
     const rotation = rngInt(rng, 0, 3);
     const rotated = shape.map(([dc, dr]) => rotation === 0 ? [dc, dr] as const
@@ -1591,8 +1673,9 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
   }
   // Undergrowth patches mix low shrubs and rough grass between larger crowns.
   // Their counts rise in woodland and fall back around open fields and villages.
-  const undergrowthPatches = layout.archetype === 'forest' ? country === 'netherlands' ? 28 : 42
-    : layout.archetype === 'village' ? 9 : 20;
+  const baseUndergrowth = layout.archetype === 'forest' ? country === 'netherlands' ? 28 : isNorthAfricanCountry(country) ? 16 : 42
+    : layout.archetype === 'village' ? 9 : isNorthAfricanCountry(country) ? 10 : 20;
+  const undergrowthPatches = Math.round(baseUndergrowth * (variation?.undergrowth ?? 1) * areaScale);
   const undergrowthOffsets = [
     [[0, 0], [1, 0], [0, 1]],
     [[0, 0], [1, 0], [2, 0], [1, 1]],
@@ -1609,7 +1692,7 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
       stamp(col + dc, row + dr, kind);
     }
   }
-  const flowerPatches = layout.archetype === 'forest' ? 12 : 24;
+  const flowerPatches = Math.round((layout.archetype === 'forest' ? 12 : 24) * densityScale * (variation?.wildflowers ?? (isNorthAfricanCountry(country) ? .25 : 1)));
   for (let patch = 0; patch < flowerPatches; patch++) {
     const col = rngInt(rng, 3, cols - 4);
     const row = balancedVerticalRow(rng, top + 1, bottom - 1, elementBandCounts, elementBandWeights);
@@ -1618,7 +1701,8 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
     stamp(col, row, TERRAIN_KIND.wildflower);
   }
   // Combat clutter is sparse and obeys the same roads, water, and lot clearance.
-  const rockCount = country === 'italy' ? 10 : country === 'netherlands' ? 1 : 4;
+  const baseRocks = isNorthAfricanCountry(country) ? 12 : country === 'italy' ? 10 : country === 'netherlands' ? 1 : 4;
+  const rockCount = Math.round(baseRocks * (variation?.rocks ?? 1) * densityScale);
   for (let item = 0; item < rockCount + 5; item++) {
     stamp(rngInt(rng, 3, cols - 4), balancedVerticalRow(rng, top + 1, bottom - 1, elementBandCounts, elementBandWeights), item < rockCount ? TERRAIN_KIND.rocks : TERRAIN_KIND.obstacle);
   }
@@ -1633,7 +1717,8 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
         // Gates on opposite ends keep back lots accessible and offer a flank route.
         const gate = row === lot.row + Math.floor(lot.rows / 2) || col === lot.col + Math.floor(lot.cols / 2);
         if (edge && !gate) {
-          kinds[index] = lot.use === 'churchyard' || country === 'italy' ? TERRAIN_KIND.stoneFence : TERRAIN_KIND.woodFence;
+          kinds[index] = lot.use === 'churchyard' || (variation ? variation.lotFenceStone : country === 'italy' || isNorthAfricanCountry(country))
+            ? TERRAIN_KIND.stoneFence : TERRAIN_KIND.woodFence;
           terrain.blocked[index] = 1;
         }
       }
@@ -1641,29 +1726,32 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
     layout.defensivePositions = addDefensivePositions(details, reserved, lotCells);
     // Dense woodland follows a corridor, leaving the through road as a clearing.
     if (layout.archetype === 'forest') {
-      for (let row = top + 1; row < Math.min(bottom - 1, CONFIG.deploymentZone.yMin / cell - 1); row++) {
+      for (let row = top + 1; row < Math.min(bottom - 1, battlefieldMetrics(terrain).deploymentZone.yMin / cell - 1); row++) {
         for (let col = 4; col < cols - 4; col++) {
           const index = row * cols + col;
           if (lotCells.has(index) || kinds[index] !== TERRAIN_KIND.open) continue;
           const distance = Math.min(...layout.roads.map((road) => distanceToRoad(road, { x: (col + .5) * cell, y: (row + .5) * cell })));
-          if (distance > cell * 2 && distance < cell * 4 && (col + row * 3 + seed) % 5 < 2) stamp(col, row, country === 'germany' ? TERRAIN_KIND.pine : TERRAIN_KIND.beech);
+          if (distance > cell * 2 && distance < cell * 4 && (col + row * 3 + seed) % 5 < 2) {
+            const forestTree = variation ? variation.forestTree : isNorthAfricanCountry(country) ? (row % 2 ? 'palm' : 'pine') : country === 'germany' ? 'pine' : 'beech';
+            stamp(col, row, TERRAIN_KIND[forestTree]);
+          }
         }
       }
     }
-    // Dutch parcels have drainage margins; Italian farms have stone terrace edges.
-    if (country === 'netherlands' || country === 'italy') {
+    // Dutch parcels have drainage margins; Italian and North African farms have dry terrace edges.
+    if (variation ? (variation.terraceEdges || country === 'netherlands') : country === 'netherlands' || country === 'italy' || isNorthAfricanCountry(country)) {
       for (const field of layout.fields) for (let col = field.col; col < field.col + field.cols; col++) {
         if ((col - field.col) % 9 < 2) continue;
         const row = field.row + field.rows;
-        if (!lotCells.has(row * cols + col)) stamp(col, row, country === 'italy' ? TERRAIN_KIND.stoneFence : TERRAIN_KIND.tallGrass);
+        if (!lotCells.has(row * cols + col)) stamp(col, row, country === 'netherlands' ? TERRAIN_KIND.tallGrass : TERRAIN_KIND.stoneFence);
       }
     }
   }
-  if (version >= 4 && settingForSeed(seed, country) === 1 && !kinds.includes(TERRAIN_KIND.fruitTree)) {
+  if (version >= 4 && settingForSeed(seed, country) === 1 && !kinds.includes(TERRAIN_KIND[orchardKind])) {
     // Small reserved parcels can miss every orchard lattice point. Keep at
-    // least one fruit tree in the remaining orchard without occupying a road.
+    // least one orchard tree without occupying a road.
     const index = kinds.findIndex((kind, index) => kind === TERRAIN_KIND.orchard && !reserved[index] && !terrain.blocked[index]);
-    if (index >= 0) kinds[index] = TERRAIN_KIND.fruitTree;
+    if (index >= 0) kinds[index] = TERRAIN_KIND[orchardKind];
   }
   terrain.baseBlocked = terrain.blocked.slice();
   for (const building of buildings) {
@@ -1679,9 +1767,9 @@ export function generateTerrain(seed: number, withBuildings = true, version: 1 |
     [[0, 0], [-12, 0], [12, 0], [0, -12], [0, 12]].some(([dx, dy]) => isRiverAt(zones, seed, x + dx!, y + dy!))
     || layout.roads.some((road) => distanceToRoad(road, { x, y }) <= road.halfWidth + 12)
     || buildings.some((building) => x >= building.col * cell - 6 && x <= (building.col + building.cols) * cell + 6 && y >= building.row * cell - 6 && y <= (building.row + building.rows) * cell + 6)
-    || (layout.lots ?? []).some((lot) => x >= lot.col * cell && x <= (lot.col + lot.cols) * cell && y >= lot.row * cell && y <= (lot.row + lot.rows) * cell), version >= 4 ? regionalRelief(country) : 1, (layout.defensivePositions ?? []).map((position) => position.pos));
+    || (layout.lots ?? []).some((lot) => x >= lot.col * cell && x <= (lot.col + lot.cols) * cell && y >= lot.row * cell && y <= (lot.row + lot.rows) * cell), version >= 4 ? regionalRelief(country) : 1, (layout.defensivePositions ?? []).map((position) => position.pos), variation?.topography);
   terrain.bridges = zones.bridges;
-  return { terrain, kinds, lanes, layoutVersion: version, layout, settingId: settingForSeed(seed, country), season, weather: weatherForSeed(seed, country, season), seed, zones, buildings,
+  return { ...(version >= 4 ? { battlefieldSize: profile.id } : {}), terrain, kinds, lanes, layoutVersion: version, layout, settingId: settingForSeed(seed, country), season, weather: weatherForSeed(seed, country, season), seed, zones, buildings,
     ...(country === undefined ? {} : { campaignCountry: country, localLanguage: campaignSectorForSeed(country, seed).language }) };
 }
 

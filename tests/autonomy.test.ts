@@ -2,6 +2,19 @@ import { it, expect } from 'vitest';
 import { Simulation } from '../src/simulation/simulation';
 import { actingLeader } from '../src/simulation/autonomy';
 
+it('regroups around appointed squad leaders before unappointed veterans', () => {
+  const sim = new Simulation(99);
+  const leader = sim.state.units[0]!, veteran = sim.state.units[1]!;
+  leader.xp = 3; veteran.xp = 12;
+  expect(sim.command({ type: 'promote', unitId: leader.id }).ok).toBe(true);
+  expect(actingLeader(sim.state.units)).toBe(leader);
+  leader.panicTicks = 30;
+  expect(actingLeader(sim.state.units)).toBe(veteran);
+  leader.panicTicks = 0;
+  veteran.role = 'officer';
+  expect(actingLeader(sim.state.units)).toBe(veteran);
+});
+
 it('prefers the officer and promotes a surviving veteran', () => {
   const { state } = new Simulation(99);
   const [first, second] = state.units;

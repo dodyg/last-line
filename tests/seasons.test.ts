@@ -10,8 +10,8 @@ import { vegetationBatches, vegetationParts } from '../src/render/app/vegetation
 
 describe('map seasons', () => {
   it.each(SEASONS)('preserves triangle counts when batching %s vegetation', (season) => {
-    const { oak, beech, birch, fruitTree, pine, shrub, trees, tallGrass } = TERRAIN_KIND;
-    for (const kind of [oak, beech, birch, fruitTree, pine, shrub, trees, tallGrass]) {
+    const { oak, beech, birch, fruitTree, pine, palm, cypress, olive, acacia, shrub, trees, tallGrass } = TERRAIN_KIND;
+    for (const kind of [oak, beech, birch, fruitTree, pine, palm, cypress, olive, acacia, shrub, trees, tallGrass]) {
       const parts = vegetationParts(kind, season);
       const batches = vegetationBatches(kind, season);
       const triangles = (items: typeof parts | typeof batches) => items.reduce((sum, { geometry }) =>

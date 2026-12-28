@@ -1,0 +1,399 @@
+namespace lastline
+
+// Local preferences, best score and deployment unlock, matching the reference
+// persistence records. Each record lives beside the run save as a JSON file
+// written through a same-volume temporary file with a .bak fallback.
+
+@derive(std.Json)
+priv struct PrefKeys {
+    pause: str = "Space"
+    panel: str = "KeyC"
+    resetCamera: str = "Digit0"
+    zoomIn: str = "Equal"
+    zoomOut: str = "Minus"
+}
+
+@derive(std.Json)
+priv struct Preferences {
+    volume: f64 = 0.8
+    muted: bool = false
+    screenShake: bool = true
+    effectsVolume: f64 = 1.0
+    voiceVolume: f64 = 1.0
+    ambientVolume: f64 = 0.35
+    musicVolume: f64 = 0.25
+    graphics: str = "auto"
+    shadows: bool = true
+    particles: bool = true
+    weatherEffects: bool = true
+    renderScale: f64 = 1.0
+    zoomSensitivity: f64 = 1.0
+    panSpeed: f64 = 1.0
+    edgeScrolling: bool = false
+    uiScale: f64 = 1.0
+    largeCaptions: bool = false
+    reducedMotion: bool = false
+    strongOutlines: bool = true
+    friendlyColor: str = "#7fa8d8"
+    enemyColor: str = "#d86a4a"
+    fadeObstructions: bool = true
+    keys: PrefKeys = PrefKeys {}
+}
+
+@derive(Copy, std.Json)
+priv struct BestRecord {
+    bestScore: u64 = 0
+    victories: u64 = 0
+}
+
+priv fn default_prefs() -> Preferences { Preferences {} }
+
+// Cursor.opt_* reject a field of another type with Bad; the reference records
+// instead keep each valid field and fall back only for the invalid one.
+priv fn cursor_f64(c: std.json.Cursor, key: str) -> Option<f64> fails { std.json.Bad } {
+    let .Some(node) = c.get_field(key)? else { return .None }
+    if node.kind()? is .Number { return .Some(node.as_f64()?) }
+    .None
+}
+
+priv fn cursor_u64(c: std.json.Cursor, key: str) -> Option<u64> fails { std.json.Bad } {
+    let .Some(node) = c.get_field(key)? else { return .None }
+    if node.kind()? is .Number { return .Some(node.as_u64()?) }
+    .None
+}
+
+priv fn cursor_bool(c: std.json.Cursor, key: str) -> Option<bool> fails { std.json.Bad } {
+    let .Some(node) = c.get_field(key)? else { return .None }
+    if node.kind()? is .Bool { return .Some(node.as_bool()?) }
+    .None
+}
+
+priv fn cursor_str(c: std.json.Cursor, key: str) -> Option<str> fails { std.json.Bad } {
+    let .Some(node) = c.get_field(key)? else { return .None }
+    if node.kind()? is .Str { return .Some(node.as_str()?) }
+    .None
+}
+
+priv fn pref_number(value: Option<f64>, fallback: f64, low: f64, high: f64) -> f64 {
+    let .Some(v) = value else { return fallback }
+    if v >= low && v <= high { v } else { fallback }
+}
+
+// Reference booleans default to false when only `true` counts, or true unless
+// the stored value is exactly `false`.
+priv fn pref_true(value: Option<bool>) -> bool {
+    let .Some(v) = value else { return false }
+    v
+}
+
+priv fn pref_not_false(value: Option<bool>) -> bool {
+    let .Some(v) = value else { return true }
+    v
+}
+
+priv fn hex_digit(c: u8) -> bool {
+    (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 70u8) || (c >= 97u8 && c <= 102u8)
+}
+
+priv fn pref_color(value: Option<str>, fallback: str) -> str {
+    let .Some(text) = value else { return fallback.clone() }
+    if text.len() == 7 && text.byte(0) == 35u8 && hex_digit(text.byte(1)) && hex_digit(text.byte(2)) &&
+        hex_digit(text.byte(3)) && hex_digit(text.byte(4)) && hex_digit(text.byte(5)) &&
+        hex_digit(text.byte(6)) {
+        return text.clone()
+    }
+    fallback.clone()
+}
+
+priv fn valid_key_code(code: str) -> bool {
+    if code == "Space" || code == "Tab" || code == "Equal" || code == "Minus" ||
+        code == "ArrowUp" || code == "ArrowDown" || code == "ArrowLeft" || code == "ArrowRight" {
+        return true
+    }
+    // KeyA through KeyZ.
+    if code.len() == 4 && code.byte(0) == 75u8 && code.byte(1) == 101u8 && code.byte(2) == 121u8 {
+        let last = code.byte(3)
+        return last >= 65u8 && last <= 90u8
+    }
+    // Digit0 through Digit9.
+    if code.len() == 6 && code.byte(0) == 68u8 && code.byte(1) == 105u8 && code.byte(2) == 103u8 &&
+        code.byte(3) == 105u8 && code.byte(4) == 116u8 {
+        let last = code.byte(5)
+        return last >= 48u8 && last <= 57u8
+    }
+    false
+}
+
+priv fn pref_key(mut taken: Vec<str>, value: Option<str>, fallback: str) -> str {
+    let .Some(code) = value else { return fallback.clone() }
+    if !valid_key_code(code) { return fallback.clone() }
+    for existing in taken { if existing == code { return fallback.clone() } }
+    taken.push(code.clone())
+    code.clone()
+}
+
+priv fn pref_keys(node: Option<std.json.Cursor>) -> PrefKeys fails { std.json.Bad } {
+    let .Some(fields) = node else { return PrefKeys {} }
+    if !(fields.kind()? is .Object) { return PrefKeys {} }
+    let defaults = PrefKeys {}
+    let keys = PrefKeys {}
+    let taken: Vec<str> = []
+    keys.pause = pref_key(mut taken, cursor_str(fields, "pause")?, defaults.pause)
+    keys.panel = pref_key(mut taken, cursor_str(fields, "panel")?, defaults.panel)
+    keys.resetCamera = pref_key(mut taken, cursor_str(fields, "resetCamera")?, defaults.resetCamera)
+    keys.zoomIn = pref_key(mut taken, cursor_str(fields, "zoomIn")?, defaults.zoomIn)
+    keys.zoomOut = pref_key(mut taken, cursor_str(fields, "zoomOut")?, defaults.zoomOut)
+    // A provided bind that collides with another action's default falls back to
+    // the complete default set, matching the reference duplicate check.
+    if keys.pause == keys.panel || keys.pause == keys.resetCamera || keys.pause == keys.zoomIn ||
+        keys.pause == keys.zoomOut || keys.panel == keys.resetCamera || keys.panel == keys.zoomIn ||
+        keys.panel == keys.zoomOut || keys.resetCamera == keys.zoomIn || keys.resetCamera == keys.zoomOut ||
+        keys.zoomIn == keys.zoomOut {
+        return PrefKeys {}
+    }
+    keys
+}
+
+priv fn parse_prefs_fields(c: std.json.Cursor) -> Preferences fails { std.json.Bad } {
+    let prefs = Preferences {}
+    prefs.volume = pref_number(cursor_f64(c, "volume")?, 0.8, 0.0, 1.0)
+    prefs.muted = pref_true(cursor_bool(c, "muted")?)
+    prefs.screenShake = pref_not_false(cursor_bool(c, "screenShake")?)
+    prefs.effectsVolume = pref_number(cursor_f64(c, "effectsVolume")?, 1.0, 0.0, 1.0)
+    prefs.voiceVolume = pref_number(cursor_f64(c, "voiceVolume")?, 1.0, 0.0, 1.0)
+    prefs.ambientVolume = pref_number(cursor_f64(c, "ambientVolume")?, 0.35, 0.0, 1.0)
+    prefs.musicVolume = pref_number(cursor_f64(c, "musicVolume")?, 0.25, 0.0, 1.0)
+    let graphics = cursor_str(c, "graphics")? ?? "auto"
+    prefs.graphics = if graphics == "auto" || graphics == "low" || graphics == "medium" ||
+        graphics == "high" { graphics } else { "auto" }
+    prefs.shadows = pref_not_false(cursor_bool(c, "shadows")?)
+    prefs.particles = pref_not_false(cursor_bool(c, "particles")?)
+    prefs.weatherEffects = pref_not_false(cursor_bool(c, "weatherEffects")?)
+    prefs.renderScale = pref_number(cursor_f64(c, "renderScale")?, 1.0, 0.5, 1.5)
+    prefs.zoomSensitivity = pref_number(cursor_f64(c, "zoomSensitivity")?, 1.0, 0.25, 3.0)
+    prefs.panSpeed = pref_number(cursor_f64(c, "panSpeed")?, 1.0, 0.25, 3.0)
+    prefs.edgeScrolling = pref_true(cursor_bool(c, "edgeScrolling")?)
+    prefs.uiScale = pref_number(cursor_f64(c, "uiScale")?, 1.0, 0.8, 1.5)
+    prefs.largeCaptions = pref_true(cursor_bool(c, "largeCaptions")?)
+    prefs.reducedMotion = pref_true(cursor_bool(c, "reducedMotion")?)
+    prefs.strongOutlines = pref_not_false(cursor_bool(c, "strongOutlines")?)
+    prefs.friendlyColor = pref_color(cursor_str(c, "friendlyColor")?, "#7fa8d8")
+    prefs.enemyColor = pref_color(cursor_str(c, "enemyColor")?, "#d86a4a")
+    prefs.fadeObstructions = pref_not_false(cursor_bool(c, "fadeObstructions")?)
+    prefs.keys = pref_keys(c.get_field("keys")?)?
+    prefs
+}
+
+priv fn parse_prefs(text: str) -> Preferences {
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let kind = c.kind() catch { std.json.Bad { .. } => .Null }
+    if !(kind is .Object) { return default_prefs() }
+    let parsed: Option<Preferences> = try {
+        .Some(parse_prefs_fields(c)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    parsed ?? default_prefs()
+}
+
+priv fn parse_best(text: str) -> BestRecord {
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let kind = c.kind() catch { std.json.Bad { .. } => .Null }
+    if !(kind is .Object) { return BestRecord {} }
+    let best = BestRecord {}
+    let score: Option<f64> = cursor_f64(c, "bestScore") catch { std.json.Bad { .. } => .None }
+    if score is .Some(value) {
+        if value >= 0.0 && value <= 1000000000.0 { best.bestScore = value.to_u64() }
+    }
+    let victories: Option<u64> = cursor_u64(c, "victories") catch { std.json.Bad { .. } => .None }
+    if victories is .Some(value) { best.victories = value }
+    best
+}
+
+priv fn object_text(text: str) -> bool {
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes.view_of())
+    let kind = c.kind() catch { std.json.Bad { .. } => .Null }
+    kind is .Object
+}
+
+// Profile files sit beside the run save. `name` is the file name, such as
+// "prefs.json", and keeps the save's directory separators.
+priv fn profile_path(save: str, name: str) -> str {
+    let cut: u64 = 0
+    for i in 0..save.len() {
+        let c = save.byte(i)
+        if c == 92u8 || c == 47u8 { cut = i + 1 }
+    }
+    if cut == 0 { return "$name" }
+    let dir = save[0..cut]
+    "$dir$name"
+}
+
+priv fn read_text_optional(path: str) -> Option<str> needs { std.sys.Fs } {
+    let present = std.sys.Fs.exists(path) ?? false
+    if !present { return .None }
+    try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+priv fn load_record(save: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let path = profile_path(save, name)
+    if read_text_optional(path) is .Some(text) && object_text(text) { return .Some(text) }
+    if read_text_optional("$path.bak") is .Some(text) && object_text(text) { return .Some(text) }
+    .None
+}
+
+priv fn load_prefs(save: str) -> Preferences needs { std.sys.Fs } {
+    if load_record(save, "prefs.json") is .Some(text) { return parse_prefs(text) }
+    default_prefs()
+}
+
+priv fn load_best(save: str) -> BestRecord needs { std.sys.Fs } {
+    if load_record(save, "best.json") is .Some(text) { return parse_best(text) }
+    BestRecord {}
+}
+
+priv fn load_deployed(save: str) -> bool needs { std.sys.Fs } {
+    let path = profile_path(save, "deployed.json")
+    if read_text_optional(path) is .Some(text) { return text.trim().len() > 0 }
+    if read_text_optional("$path.bak") is .Some(text) { return text.trim().len() > 0 }
+    false
+}
+
+priv fn save_prefs(save: str, prefs: Preferences) -> bool needs { std.sys.Fs, Desktop } {
+    let path = profile_path(save, "prefs.json")
+    write_durable_text(path, std.json.encode(prefs))
+}
+
+priv fn save_best(save: str, best: BestRecord) -> bool needs { std.sys.Fs, Desktop } {
+    let path = profile_path(save, "best.json")
+    write_durable_text(path, std.json.encode(best))
+}
+
+priv fn mark_deployed(save: str) -> bool needs { std.sys.Fs, Desktop } {
+    let path = profile_path(save, "deployed.json")
+    write_durable_text(path, "1")
+}
+
+priv fn record_best(save: str, score: u64, victory: bool) -> bool needs { std.sys.Fs, Desktop } {
+    let best = load_best(save)
+    if score > best.bestScore { best.bestScore = score }
+    if victory { best.victories += 1 }
+    save_best(save, best)
+}
+
+priv fn clear_profile_files(save: str) needs { Desktop } {
+    for name in ["prefs.json", "best.json", "deployed.json"] {
+        let path = profile_path(save, name)
+        let main = std.bytes.of_str(path)
+        let _main = Desktop.remove_file(main.view_of())
+        let backup = std.bytes.of_str("$path.bak")
+        let _backup = Desktop.remove_file(backup.view_of())
+        let temp = std.bytes.of_str("$path.tmp")
+        let _temp = Desktop.remove_file(temp.view_of())
+    }
+}
+
+test "preferences validate each field and fall back per field" {
+    let defaults = default_prefs()
+    assert parse_prefs("").volume == defaults.volume
+    assert parse_prefs("[]").volume == defaults.volume
+    assert !parse_prefs("{\"muted\":\"yes\"}").muted
+    let partial = parse_prefs("{\"volume\":0.25,\"muted\":true,\"shadows\":false,\"graphics\":\"ultra\",\"renderScale\":5,\"friendlyColor\":\"#aabbcc\",\"enemyColor\":\"red\"}")
+    assert partial.volume == 0.25 && partial.muted && !partial.shadows
+    assert partial.graphics == "auto" && partial.renderScale == 1.0
+    assert partial.friendlyColor == "#aabbcc" && partial.enemyColor == "#d86a4a"
+    let bad = parse_prefs("{\"volume\":\"loud\",\"uiScale\":1.5,\"keys\":{\"pause\":\"KeyP\",\"panel\":\"KeyP\",\"zoomIn\":\"Nope\"}}")
+    assert bad.volume == 0.8 && bad.uiScale == 1.5
+    assert bad.keys.pause == "KeyP" && bad.keys.panel == "KeyC" && bad.keys.zoomIn == "Equal"
+    let collision = parse_prefs("{\"keys\":{\"pause\":\"KeyC\"}}")
+    assert collision.keys.pause == "Space" && collision.keys.panel == "KeyC"
+    assert parse_prefs("{\"pause\":\"KeyP\"}").keys.pause == "Space"
+}
+
+test "preferences encode round trip and accept reference key codes" {
+    let prefs = default_prefs()
+    prefs.volume = 0.4
+    prefs.muted = true
+    prefs.graphics = "high"
+    prefs.keys.pause = "KeyP"
+    prefs.keys.zoomIn = "Digit9"
+    prefs.keys.zoomOut = "ArrowDown"
+    let again = parse_prefs(std.json.encode(prefs))
+    assert again.volume == 0.4 && again.muted && again.graphics == "high"
+    assert again.keys.pause == "KeyP" && again.keys.zoomIn == "Digit9" && again.keys.zoomOut == "ArrowDown"
+    assert std.json.encode(again) == std.json.encode(prefs)
+    assert parse_prefs("{\"zoomSensitivity\":0.25,\"panSpeed\":3,\"edgeScrolling\":true,\"largeCaptions\":true}").edgeScrolling
+    assert parse_prefs("{\"zoomSensitivity\":0.2}").zoomSensitivity == 1.0
+    assert valid_key_code("KeyA") && valid_key_code("Digit0") && valid_key_code("ArrowLeft")
+    assert !valid_key_code("Keya") && !valid_key_code("Digit") && !valid_key_code("F1") && !valid_key_code("")
+}
+
+test "best records and profile paths follow the save location" {
+    let saved = parse_best("{\"bestScore\":120,\"victories\":2}")
+    assert saved.bestScore == 120 && saved.victories == 2
+    let invalid = parse_best("{\"bestScore\":-5,\"victories\":1.5}")
+    assert invalid.bestScore == 0 && invalid.victories == 0
+    assert parse_best("[]").bestScore == 0 && parse_best("not json").victories == 0
+    assert profile_path("C:\\Users\\x\\LastLine\\save.json", "prefs.json") == "C:\\Users\\x\\LastLine\\prefs.json"
+    assert profile_path("C:/games/lastline/save.json", "best.json") == "C:/games/lastline/best.json"
+    assert profile_path("save.json", "deployed.json") == "deployed.json"
+}
+
+// Headless check of the profile write, backup, recovery and unavailable-storage
+// paths, using the given temporary save path as the profile location.
+priv fn profile_check(save: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, Desktop } fails { std.sys.IoError } {
+    clear_profile_files(save)
+    let defaults = default_prefs()
+    let loaded = load_prefs(save)
+    if std.json.encode(loaded) != std.json.encode(defaults) { return 1 }
+    let prefs = default_prefs()
+    prefs.volume = 0.25
+    prefs.muted = true
+    prefs.keys.pause = "KeyP"
+    let first_text = std.json.encode(prefs)
+    if !save_prefs(save, prefs) { return 2 }
+    prefs.volume = 0.5
+    if !save_prefs(save, prefs) { return 3 }
+    if std.json.encode(load_prefs(save)) != std.json.encode(prefs) { return 4 }
+    let path = profile_path(save, "prefs.json")
+    std.sys.write_text(path, "corrupted")?
+    let recovered = load_prefs(save)
+    if std.json.encode(recovered) != first_text { return 5 }
+    std.sys.write_text(path, "{\"volume\":\"loud\",\"uiScale\":9}")?
+    let tolerated = load_prefs(save)
+    if tolerated.volume != 0.8 && tolerated.volume != 0.25 { return 6 }
+
+    if load_best(save).bestScore != 0 { return 7 }
+    if !record_best(save, 120, false) { return 8 }
+    if !record_best(save, 90, true) { return 9 }
+    let best = load_best(save)
+    if best.bestScore != 120 || best.victories != 1 { return 10 }
+    if !record_best(save, 200, false) { return 11 }
+    std.sys.write_text(profile_path(save, "best.json"), "garbage")?
+    if load_best(save).bestScore != 120 { return 12 }
+
+    if load_deployed(save) { return 13 }
+    if !mark_deployed(save) { return 14 }
+    if !load_deployed(save) { return 15 }
+    clear_profile_files(save)
+    if load_deployed(save) || load_best(save).bestScore != 0 { return 16 }
+
+    let missing_dir = profile_path(save, "missing")
+    let missing = "$missing_dir/save.json"
+    if save_prefs(missing, prefs) { return 17 }
+    if load_prefs(missing).volume != 0.8 { return 18 }
+    if mark_deployed(missing) { return 19 }
+    if record_best(missing, 50, true) { return 20 }
+
+    clear_profile_files(save)
+    std.sys.Stdio.write_out("Profile persistence round trip verified\n")?
+    0
+}

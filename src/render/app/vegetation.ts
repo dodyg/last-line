@@ -29,8 +29,10 @@ function crownGeometry(phase: number): THREE.BufferGeometry {
 export function vegetationBatches(kind: number, season: Season) {
   const bark: THREE.BufferGeometry[] = [], leaves: THREE.BufferGeometry[] = [];
   for (const { geometry, color, woody } of vegetationParts(kind, season)) {
-    // Fruit trees mix indexed blossoms with non-indexed crowns.
-    const part = !woody && kind === TERRAIN_KIND.fruitTree && geometry.index ? geometry.toNonIndexed() : geometry;
+    // Some species mix indexed leaves/blossoms with non-indexed crowns.
+    const mixed = kind === TERRAIN_KIND.fruitTree || kind === TERRAIN_KIND.palm || kind === TERRAIN_KIND.cypress
+      || kind === TERRAIN_KIND.olive || kind === TERRAIN_KIND.acacia;
+    const part = !woody && mixed && geometry.index ? geometry.toNonIndexed() : geometry;
     if (part !== geometry) geometry.dispose();
     part.deleteAttribute('uv');
     const normals = part.getAttribute('normal');
@@ -65,7 +67,7 @@ export function vegetationParts(kind: number, season: Season = 'summer'): Vegeta
   const crown = (color: number, x: number, y: number, z: number, sx: number, sy: number, sz: number): void => {
     const leaf = season === 'summer' ? color : palette.foliage[(crownIndex + (kind === TERRAIN_KIND.birch ? 1 : 0)) % palette.foliage.length]!;
     add(crownGeometry(kind + crownIndex++ * 2.4), leaf, x, y, z, sx, sy, sz);
-    if (season === 'winter') add(new THREE.IcosahedronGeometry(1, 0), palette.snow, x, y + sy * .7, z, sx * .8, sy * .25, sz * .8);
+    if (season === 'winter' && kind !== TERRAIN_KIND.palm) add(new THREE.IcosahedronGeometry(1, 0), palette.snow, x, y + sy * .7, z, sx * .8, sy * .25, sz * .8);
   };
   const trunk = (color: number, height: number, radius: number): void => {
     add(new THREE.CylinderGeometry(radius * .7, radius, height, 6), color, 0, height / 2, 0);
@@ -114,6 +116,43 @@ export function vegetationParts(kind: number, season: Season = 'summer'): Vegeta
       add(new THREE.ConeGeometry(.3, .46, 7), palette.snow, 0, 1.42, 0);
       add(new THREE.ConeGeometry(.2, .42, 7), palette.snow, 0, 1.7, 0);
     }
+  } else if (kind === TERRAIN_KIND.palm) {
+    // A tall, slightly leaning trunk topped by drooping date fronds.
+    const trunk = new THREE.CylinderGeometry(.055, .085, 1.45, 6);
+    trunk.rotateZ(.08).translate(0, .72, 0);
+    add(trunk, 0x806643, 0, 0, 0);
+    parts[parts.length - 1]!.woody = true;
+    for (let frond = 0; frond < 7; frond++) {
+      const angle = frond / 7 * Math.PI * 2 + .2;
+      const leaf = new THREE.ConeGeometry(.11, .74, 4);
+      leaf.rotateZ(Math.PI * .42).rotateY(angle).translate(Math.sin(angle) * .36, 1.48, Math.cos(angle) * .36);
+      add(leaf, frond % 2 ? 0x5d7047 : 0x6c7d4f, 0, 0, 0);
+    }
+    add(new THREE.IcosahedronGeometry(.14, 0), 0x7b6842, 0, 1.42, 0, 1.1, .85, 1.1);
+  } else if (kind === TERRAIN_KIND.cypress) {
+    trunk(0x5f4b38, 1.25, .055);
+    add(new THREE.ConeGeometry(.2, .72, 6), 0x2f4c38, 0, 1.05, 0);
+    add(new THREE.ConeGeometry(.16, .62, 6), 0x3d5c43, 0, 1.42, 0);
+    add(new THREE.ConeGeometry(.11, .52, 6), 0x4d6d4c, 0, 1.76, 0);
+  } else if (kind === TERRAIN_KIND.olive) {
+    const bark = 0x6d5a43;
+    const gnarl = new THREE.CylinderGeometry(.055, .09, .52, 6);
+    gnarl.rotateZ(.18).translate(.02, .26, 0);
+    add(gnarl, bark, 0, 0, 0); parts[parts.length - 1]!.woody = true;
+    add(new THREE.CylinderGeometry(.035, .055, .42, 5).rotateZ(-.35).translate(-.12, .43, .04), bark, 0, 0, 0);
+    parts[parts.length - 1]!.woody = true;
+    crown(0x7b8761, -.16, .66, 0, .31, .24, .32);
+    crown(0x929b73, .16, .7, .03, .3, .24, .29);
+    crown(0x687650, .02, .84, -.12, .25, .2, .26);
+  } else if (kind === TERRAIN_KIND.acacia) {
+    trunk(0x6e573f, 1.15, .065);
+    add(new THREE.CylinderGeometry(.035, .055, .55, 5).rotateZ(.65).translate(.17, 1.25, 0), 0x6e573f, 0, 0, 0);
+    parts[parts.length - 1]!.woody = true;
+    add(new THREE.CylinderGeometry(.035, .055, .55, 5).rotateZ(-.65).translate(-.17, 1.25, 0), 0x6e573f, 0, 0, 0);
+    parts[parts.length - 1]!.woody = true;
+    crown(0x5f6f43, -.22, 1.5, 0, .55, .18, .48);
+    crown(0x748150, .22, 1.53, .06, .52, .18, .46);
+    crown(0x56663e, 0, 1.62, -.12, .48, .16, .42);
   } else if (kind === TERRAIN_KIND.fruitTree) {
     trunk(0x715338, .6, .065);
     crown(0x5d713b, -.14, .78, 0, .32, .29, .34);

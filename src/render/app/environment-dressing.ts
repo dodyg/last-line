@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { distanceToRoad, isRiverAt, TERRAIN_KIND, type TerrainData } from '../../simulation/terrain';
-import { CONFIG } from '../../content/config';
+import { battlefieldMetrics, fieldWidth, fieldHeight } from '../../content/map-sizes';
 import { deriveRng, rngRange } from '../../simulation/rng';
 import { riverOutline } from './terrain-surface';
 import { insideField } from './coordinates';
@@ -14,12 +14,14 @@ export function battlefieldDetails(data: TerrainData, ground: (x: number, y: num
   const rng = deriveRng(data.seed, 0x44454252), { cell, cols } = data.terrain;
   const points: Array<{ x: number; y: number; kind: number }> = [];
   const anchors: number[] = [TERRAIN_KIND.ruins, TERRAIN_KIND.stoneFence, TERRAIN_KIND.woodFence, TERRAIN_KIND.farmyard, TERRAIN_KIND.obstacle];
+  const field = { width: fieldWidth(data.terrain), height: fieldHeight(data.terrain) };
+  const deploymentY = battlefieldMetrics(data.terrain).deploymentZone.yMin;
   // Reservoir sampling distributes a fixed budget over the whole map.
   let seen = 0;
   for (let i = 0; i < data.kinds.length; i++) {
     if (!anchors.includes(data.kinds[i]!)) continue;
     const x = (i % cols + .5) * cell + rngRange(rng, -18, 18), y = (Math.floor(i / cols) + .5) * cell + rngRange(rng, -18, 18);
-    if (!insideField(x, y) || y >= CONFIG.deploymentZone.yMin || isRiverAt(data.zones, data.seed, x, y)) continue;
+    if (!insideField(x, y, field) || y >= deploymentY || isRiverAt(data.zones, data.seed, x, y)) continue;
     if ((data.layout?.roads ?? data.zones.roads ?? []).some((road) => distanceToRoad(road, { x, y }) < road.halfWidth + 5)) continue;
     if (data.zones.bridges.some((bridge) => Math.hypot(x - bridge.x, y - bridge.y) < bridge.halfLength + 16)) continue;
     if (data.buildings.some((b) => x >= b.col * cell - 5 && x <= (b.col + b.cols) * cell + 5 && y >= b.row * cell - 5 && y <= (b.row + b.rows) * cell + 5)) continue;
@@ -52,7 +54,8 @@ export function riverDressing(data: TerrainData, ground: (x: number, y: number) 
   const group = new THREE.Group(); group.name = 'river-bank-dressing';
   if (!data.zones.river) return group;
   const rng = deriveRng(data.seed, 0x52454544);
-  const points = riverOutline(data, 1, 4).filter((point, i) => i % 5 === 0 && insideField(point.x, point.y)
+  const field = { width: fieldWidth(data.terrain), height: fieldHeight(data.terrain) };
+  const points = riverOutline(data, 1, 4).filter((point, i) => i % 5 === 0 && insideField(point.x, point.y, field)
     && !isRiverAt(data.zones, data.seed, point.x, point.y)
     && !data.zones.bridges.some((bridge) => Math.hypot(bridge.x - point.x, bridge.y - point.y) < bridge.halfLength + 18));
   if (!points.length) return group;

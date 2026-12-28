@@ -79,7 +79,7 @@ describe('barbed wire and breach lanes', () => {
     for (const role of Object.keys(getContent().friendly)) {
       const unit = sim.spawnFriendly(role as Parameters<Simulation['spawnFriendly']>[0], { ...pos });
       const baseline = sim.terrainEffectsFor({ ...unit, pos: { x: pos.x, y: pos.y - 24 } });
-      expect(sim.terrainEffectsFor(unit).speedMult / baseline.speedMult).toBeCloseTo(role === 'gun_truck' ? 1 : .3);
+      expect(sim.terrainEffectsFor(unit).speedMult / baseline.speedMult).toBeCloseTo(['vehicle', 'gun_truck', 'jeep_transport', 'troop_transport'].includes(role) ? 1 : .3);
     }
     for (const role of Object.keys(getContent().enemy)) {
       sim.spawnEnemy(role as Parameters<Simulation['spawnEnemy']>[0], { ...pos });
@@ -165,7 +165,7 @@ describe('barbed wire and breach lanes', () => {
     const old = sim.snapshot(); old.schemaVersion = 27; delete old.barbedWire;
     const migrated = validateSnapshot(old);
     if ('error' in migrated) throw new Error(migrated.error);
-    expect(migrated.snap.schemaVersion).toBe(30);
+    expect(migrated.snap.schemaVersion).toBe(38);
     expect(migrated.snap.barbedWire).toEqual([]);
   });
 

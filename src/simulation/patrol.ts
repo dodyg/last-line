@@ -15,9 +15,9 @@ export function insidePatrolArea(area: PatrolArea, point: Vec2): boolean {
   return point.x >= area.min.x && point.x <= area.max.x && point.y >= area.min.y && point.y <= area.max.y;
 }
 
-export function validPatrolArea(area: PatrolArea): boolean {
+export function validPatrolArea(area: PatrolArea, field: { width: number; height: number } = CONFIG.field): boolean {
   return [area.min.x, area.min.y, area.max.x, area.max.y].every(Number.isFinite)
-    && area.min.x >= 4 && area.min.y >= 4 && area.max.x <= CONFIG.field.width - 4 && area.max.y <= CONFIG.field.height - 4
+    && area.min.x >= 4 && area.min.y >= 4 && area.max.x <= field.width - 4 && area.max.y <= field.height - 4
     && area.max.x - area.min.x >= 48 && area.max.y - area.min.y >= 48;
 }
 

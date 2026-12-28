@@ -1,0 +1,407 @@
+namespace lastline
+
+// Colours follow src/render/app/season-palette.ts and regional-style.ts.
+priv fn regional_ground(country: u8) -> u32 {
+    match country {
+        0 => 0x8b9864
+        1 => 0x71836a
+        2 => 0xb2a177
+        3 => 0x7d896a
+        4 => 0x81957d
+        5 => 0x8b9d70
+        6 => 0xb7a36f
+        7 => 0xb3a170
+        8 => 0xb09a68
+        9 => 0xc3aa74
+        _ => 0xbea56c
+    }
+}
+
+priv fn regional_shutter(country: u8) -> u32 {
+    match country {
+        0 => 0x526d69
+        1 => 0x526256
+        2 => 0x627251
+        3 => 0x644f43
+        4 => 0x617479
+        5 => 0x4c665b
+        6 => 0x3c7580
+        7 => 0x386f79
+        8 => 0x3b7880
+        9 => 0x3a7782
+        _ => 0x427a76
+    }
+}
+
+priv fn blend_rgb(base: u32, overlay: u32, alpha: f64) -> u32 {
+    let br = ((base >> 16) & 255).to_f64()
+    let bg = ((base >> 8) & 255).to_f64()
+    let bb = (base & 255).to_f64()
+    let or = ((overlay >> 16) & 255).to_f64()
+    let og = ((overlay >> 8) & 255).to_f64()
+    let ob = (overlay & 255).to_f64()
+    let r = std.f64.floor(br + (or - br) * alpha + 0.5).to_u32()
+    let g = std.f64.floor(bg + (og - bg) * alpha + 0.5).to_u32()
+    let b = std.f64.floor(bb + (ob - bb) * alpha + 0.5).to_u32()
+    (r << 16) | (g << 8) | b
+}
+
+priv fn season_palette_ground(country: u8, season: str) -> u32 {
+    if country >= 6 {
+        if season == "spring" { 0xa69265 } else if season == "summer" { 0xb89e66 }
+        else if season == "autumn" { 0xae8f5b } else { 0x98886a }
+    } else if season == "spring" { 0x4e6f45 }
+    else if season == "summer" { 0x5f653a }
+    else if season == "autumn" { 0x715937 }
+    else { 0xbec9c7 }
+}
+
+priv fn season_ground(country: u8, season: str) -> u32 {
+    let base = season_palette_ground(country, season)
+    let alpha: f64 = if country >= 6 { 0.3 } else if season == "winter" { 0.035 } else { 0.11 }
+    blend_rgb(base, regional_ground(country), alpha)
+}
+
+// 1 wheat, 2 ploughed, 3 pasture, 4 orchard
+priv fn season_field_color(country: u8, season: str, crop: u64) -> u32 {
+    let arid = country >= 6
+    if crop == 1 {
+        if arid { if season == "spring" { 0xc2aa62 } else if season == "summer" { 0xd1b36a }
+            else if season == "autumn" { 0xc8a765 } else { 0xb4a06f } }
+        else if season == "spring" { 0x98aa65 } else if season == "summer" { 0xb89e53 }
+        else if season == "autumn" { 0xb49a60 } else { 0xb7b5a1 }
+    } else if crop == 2 {
+        if arid { if season == "spring" { 0x8c7357 } else if season == "summer" { 0x9a7c56 }
+            else if season == "autumn" { 0x8c6d4d } else { 0x84725b } }
+        else if season == "spring" { 0x695143 } else if season == "summer" { 0x71604a }
+        else if season == "autumn" { 0x785640 } else { 0x85878a }
+    } else if crop == 4 {
+        if arid { if season == "spring" { 0x7c8553 } else if season == "summer" { 0x7d8050 }
+            else if season == "autumn" { 0x84804f } else { 0x737a54 } }
+        else if season == "spring" { 0x59804b } else if season == "summer" { 0x596b41 }
+        else if season == "autumn" { 0x975936 } else { 0xbdc5bc }
+    } else {
+        if arid { if season == "spring" { 0x9b955f } else if season == "summer" { 0xb29d62 }
+            else if season == "autumn" { 0xb59a61 } else { 0x988f6b } }
+        else if season == "spring" { 0x698b57 } else if season == "summer" { 0x798048 }
+        else if season == "autumn" { 0xa57f46 } else { 0xc0cac5 }
+    }
+}
+
+// Three.js lays a broad snow sheet over terrain, fields and roads before the
+// river is painted. Keep that wash on land colours; props and water stay clear.
+priv fn snow_dusted(country: u8, season: str, rgb: u32) -> u32 {
+    if season == "winter" && country < 6 { blend_rgb(rgb, 0xdce8ee, 0.78) } else { rgb }
+}
+
+priv fn season_yard_color(country: u8, season: str) -> u32 {
+    if country >= 6 {
+        if season == "spring" { 0xb5a27b } else if season == "summer" { 0xc0a878 }
+        else if season == "autumn" { 0xb79d70 } else { 0xa29173 }
+    } else if season == "spring" { 0x83785a }
+    else if season == "summer" { 0x7d7357 }
+    else if season == "autumn" { 0x887458 }
+    else { 0xaaa99b }
+}
+
+priv fn season_foliage_palette(season: str, lobe: u64) -> u32 {
+    if season == "autumn" {
+        if lobe % 3 == 0 { 0xa85e2e } else if lobe % 3 == 1 { 0xc58c39 } else { 0xc6aa4a }
+    } else if season == "winter" {
+        if lobe % 3 == 0 { 0x655c4d } else if lobe % 3 == 1 { 0x7c7361 } else { 0x9c9a89 }
+    } else if lobe % 3 == 0 { 0x719747 } else if lobe % 3 == 1 { 0x8caa53 } else { 0xa6bd68 }
+}
+
+priv fn season_tall_grass_color(season: str) -> u32 {
+    if season == "summer" { 0x89905a } else { season_foliage_palette(season, 1) }
+}
+
+priv fn season_wildflower_color(season: str) -> u32 {
+    if season == "spring" { 0xe3c3bb } else if season == "autumn" { 0xb48c49 } else { 0xc6a969 }
+}
+
+priv fn snow_roof_color(country: u8, season: str, rgb: u32) -> u32 {
+    if season == "winter" && country < 6 { blend_rgb(rgb, 0xdce8ee, 0.78) } else { rgb }
+}
+
+priv fn snow_cap(mut mesh: Vec<f32>, x: f64, y: f64, z: f64, radius: f64, rise: f64) {
+    crown(mut mesh, Vertex { x, y, z }, radius, rise, 0xe4e8e3)
+}
+
+// Adjacent pigment values encode furrow direction without changing the vertex layout.
+priv fn field_pigment(fields: Vec<GenField>, p: Point, season: str, country: u8) -> u32 {
+    for f in fields {
+        if p.x < f.col.to_f64() * 24.0 || p.x >= (f.col + f.cols).to_f64() * 24.0 ||
+            p.y < f.row.to_f64() * 24.0 || p.y >= (f.row + f.rows).to_f64() * 24.0 { continue }
+        let tint: u32 = if f.crop == 0 {
+            if season == "winter" || country >= 6 { season_field_color(country, season, 3) }
+            else if season == "summer" { 0x7e883e } else if season == "autumn" { 0xb99851 } else { 0x8d995b }
+        } else if f.crop == 1 { season_field_color(country, season, 1) }
+        else if f.crop == 2 { season_field_color(country, season, 2) }
+        else if f.crop == 4 { season_field_color(country, season, 4) }
+        else { season_field_color(country, season, 3) }
+        return tint + if f.vertical { 1 } else { 0 }
+    }
+    season_field_color(country, season, 3)
+}
+
+priv fn tint_rgb(rgb: u32, percent: u64) -> u32 {
+    let r = ((rgb >> 16) & 255).to_u64() * percent / 100
+    let g = ((rgb >> 8) & 255).to_u64() * percent / 100
+    let b = (rgb & 255).to_u64() * percent / 100
+    ((r << 16) | (g << 8) | b).to_u32()
+}
+
+// Summer uses each species' canopy colour from vegetation.ts; other seasons
+// take the shared foliage palette, and winter leaves a pale snow-dusted crown.
+priv fn foliage_color(lobe: u64, summer: u32, season: str) -> u32 {
+    if season == "summer" { return summer }
+    season_foliage_palette(season, lobe)
+}
+
+priv fn branch_mesh(mut mesh: Vec<f32>, a: Vertex, b: Vertex, width: f64, rgb: u32) {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let dz = b.z - a.z
+    let len = std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+    if len < 0.01 { return }
+    let ux = dx / len
+    let uy = dy / len
+    let uz = dz / len
+    let hlen = std.f64.sqrt(ux * ux + uy * uy)
+    let nx: f64 = if hlen > 0.0001 { -uy / hlen } else { 1.0 }
+    let ny: f64 = if hlen > 0.0001 { ux / hlen } else { 0.0 }
+    let w = width * 0.5
+    quad(mut mesh, Vertex { x: a.x - nx * w, y: a.y - ny * w, z: a.z },
+        Vertex { x: b.x - nx * w, y: b.y - ny * w, z: b.z },
+        Vertex { x: b.x + nx * w, y: b.y + ny * w, z: b.z },
+        Vertex { x: a.x + nx * w, y: a.y + ny * w, z: a.z }, rgb)
+    let vx = uy * 0.0 - uz * ny
+    let vy = uz * nx - ux * 0.0
+    let vz = ux * ny - uy * nx
+    let vlen = std.f64.sqrt(vx * vx + vy * vy + vz * vz)
+    if vlen > 0.0001 {
+        let tx = vx / vlen * w
+        let ty = vy / vlen * w
+        let tz = vz / vlen * w
+        quad(mut mesh, Vertex { x: a.x + tx, y: a.y + ty, z: a.z + tz },
+            Vertex { x: b.x + tx, y: b.y + ty, z: b.z + tz },
+            Vertex { x: b.x - tx, y: b.y - ty, z: b.z - tz },
+            Vertex { x: a.x - tx, y: a.y - ty, z: a.z - tz }, rgb)
+    }
+}
+
+// One rounded canopy: an upper crown over a darker underside.
+priv fn crown_lobe(mut mesh: Vec<f32>, x: f64, y: f64, z: f64, radius: f64, rise: f64, rgb: u32) {
+    let center = Vertex { x, y, z }
+    crown(mut mesh, center, radius, -rise, tint_rgb(rgb, 72))
+    crown(mut mesh, center, radius, rise, rgb)
+}
+
+// Canopies follow src/render/app/vegetation.ts at 24 simulation pixels per
+// world unit; size varies individual trees around the same species shape.
+priv fn tree_mesh(mut mesh: Vec<f32>, p: Vertex, kind: u64, size: f64, season: str) {
+    if kind == 1 || kind == 20 {
+        // Hedgerow and shrub: a pair of low, dense crowns without a trunk.
+        let hedge = kind == 1
+        let level: f64 = if hedge { 9.4 } else { 5.8 }
+        let thick: f64 = if hedge { 8.9 } else { 5.3 }
+        let first = foliage_color(0, if hedge { 0x4b6137 } else { 0x637744 }, season)
+        let second = foliage_color(1, if hedge { 0x5c7040 } else { 0x7a874c }, season)
+        crown_lobe(mut mesh, p.x - 4.1 * size, p.y, p.z + (level - thick * 0.35) * size,
+            7.2 * size, thick * 0.5 * size, first)
+        crown_lobe(mut mesh, p.x + 4.3 * size, p.y + 1.0 * size, p.z + (level + 1.0 - thick * 0.35) * size,
+            7.0 * size, thick * 0.5 * size, second)
+        if season == "winter" {
+            snow_cap(mut mesh, p.x - 4.1 * size, p.y, p.z + (level + thick * 0.2) * size, 5.6 * size, 2.0 * size)
+            snow_cap(mut mesh, p.x + 4.3 * size, p.y + 1.0 * size, p.z + (level + 1.0 + thick * 0.2) * size, 5.4 * size, 2.0 * size)
+        }
+        return
+    }
+    if kind == 14 || kind == 25 {
+        // Stacked conifer cones.
+        let pine = kind == 14
+        box_mesh(mut mesh, p.x - 1.5, p.y - 1.5, p.z - 1.0, 3.0, 3.0, (if pine { 20.0 } else { 25.0 }) * size,
+            if pine { 0x63513c } else { 0x5f4b38 })
+        for j in 0..3 {
+            let w: f64 = if pine { if j == 0 { 11.0 } else if j == 1 { 8.4 } else { 5.5 } }
+                else if j == 0 { 4.8 } else if j == 1 { 3.8 } else { 2.6 }
+            let h: f64 = if pine { if j == 0 { 21.1 } else if j == 1 { 18.7 } else { 15.8 } }
+                else if j == 0 { 17.3 } else if j == 1 { 14.9 } else { 12.5 }
+            let foot: f64 = if pine { if j == 0 { 10.6 } else if j == 1 { 20.2 } else { 29.3 } }
+                else if j == 0 { 16.6 } else if j == 1 { 25.0 } else { 34.9 }
+            let summer: u32 = if pine {
+                if j == 0 { 0x304c39 } else if j == 1 { 0x3e5d40 } else { 0x506e46 }
+            } else if j == 0 { 0x2f4c38 } else if j == 1 { 0x3d5c43 } else { 0x4d6d4c }
+            crown(mut mesh, Vertex { x: p.x, y: p.y, z: p.z + foot * size }, w * size, h * size, summer)
+            if pine && season == "winter" {
+                snow_cap(mut mesh, p.x, p.y, p.z + (foot + h * 0.55) * size, w * 0.62 * size, h * 0.55 * size)
+            }
+        }
+        return
+    }
+    let bark: u32 = match kind {
+        12 => 0x8b8977
+        13 => 0xc8c5ab
+        19 => 0x715338
+        26 => 0x6d5a43
+        27 => 0x6e573f
+        _ => 0x65503a
+    }
+    let bare = season == "winter" && (kind == 11 || kind == 12 || kind == 13 || kind == 19)
+    let trunk: f64 = if bare { if kind == 13 { 34.8 } else if kind == 19 { 19.2 } else { 28.8 } }
+        else if kind == 11 { 23.0 } else if kind == 12 { 21.5 } else if kind == 13 { 31.0 }
+        else if kind == 19 { 14.0 } else if kind == 26 { 12.5 } else if kind == 27 { 27.5 } else { 24.0 }
+    let bark: u32 = if bare && kind == 19 { 0x65503a } else { bark }
+    box_mesh(mut mesh, p.x - 1.6, p.y - 1.6, p.z - 1.0, 3.2, 3.2, trunk * size + 2.0, bark)
+    if bare {
+        for branch in 0..5 {
+            let angle = branch.to_f64() * 2.449467
+            let length = trunk * 0.48 * size
+            let base_z = p.z + trunk * size * (0.5 + branch.to_f64() * 0.07)
+            let base = Vertex { x: p.x, y: p.y, z: base_z }
+            let tip = Vertex { x: p.x + std.f64.cos(angle) * length * 0.66,
+                y: p.y + std.f64.sin(angle) * length * 0.66, z: base_z + length * 0.75 }
+            branch_mesh(mut mesh, base, tip, 1.3 * size, bark)
+            snow_cap(mut mesh, tip.x, tip.y, tip.z, 1.6 * size, 0.9 * size)
+        }
+        return
+    }
+    if kind == 11 {
+        crown_lobe(mut mesh, p.x - 4.8 * size, p.y + 0.5 * size, p.z + 23.3 * size, 9.4 * size, 9.1 * size,
+            foliage_color(0, 0x435c32, season))
+        crown_lobe(mut mesh, p.x + 4.8 * size, p.y + 2.2 * size, p.z + 25.0 * size, 9.6 * size, 9.6 * size,
+            foliage_color(1, 0x526b39, season))
+        crown_lobe(mut mesh, p.x, p.y - 3.1 * size, p.z + 29.8 * size, 9.4 * size, 8.4 * size,
+            foliage_color(2, 0x61763f, season))
+    } else if kind == 12 {
+        crown_lobe(mut mesh, p.x, p.y, p.z + 24.5 * size, 10.3 * size, 12.0 * size,
+            foliage_color(0, 0x536637, season))
+        crown_lobe(mut mesh, p.x + 1.4 * size, p.y - 1.0 * size, p.z + 33.6 * size, 7.7 * size, 8.9 * size,
+            foliage_color(1, 0x778247, season))
+    } else if kind == 13 {
+        crown_lobe(mut mesh, p.x - 2.9 * size, p.y + 0.5 * size, p.z + 26.9 * size, 6.5 * size, 9.1 * size,
+            foliage_color(0, 0x829052, season))
+        crown_lobe(mut mesh, p.x + 2.4 * size, p.y - 0.5 * size, p.z + 34.1 * size, 7.0 * size, 8.4 * size,
+            foliage_color(1, 0x9aa362, season))
+    } else if kind == 19 {
+        crown_lobe(mut mesh, p.x - 3.4 * size, p.y, p.z + 18.7 * size, 7.7 * size, 7.0 * size,
+            foliage_color(0, 0x5d713b, season))
+        crown_lobe(mut mesh, p.x + 3.4 * size, p.y + 1.0 * size, p.z + 20.4 * size, 7.4 * size, 7.2 * size,
+            foliage_color(1, 0x718344, season))
+        let fruit: u32 = if season == "spring" { 0xe3c5c2 } else if season == "autumn" { 0xb96135 } else { 0xa97443 }
+        if season != "winter" {
+            crown(mut mesh, Vertex { x: p.x - 5.8 * size, y: p.y + 4.8 * size, z: p.z + 21.1 * size }, 1.2 * size, 1.2, fruit)
+            crown(mut mesh, Vertex { x: p.x + 5.3 * size, y: p.y + 3.6 * size, z: p.z + 23.8 * size }, 1.2 * size, 1.2, fruit)
+            crown(mut mesh, Vertex { x: p.x + 1.0 * size, y: p.y - 6.0 * size, z: p.z + 17.0 * size }, 1.2 * size, 1.2, fruit)
+        }
+    } else if kind == 26 {
+        crown_lobe(mut mesh, p.x - 3.8 * size, p.y, p.z + 15.8 * size, 7.4 * size, 5.8 * size,
+            foliage_color(0, 0x7b8761, season))
+        crown_lobe(mut mesh, p.x + 3.8 * size, p.y + 0.7 * size, p.z + 16.8 * size, 7.2 * size, 5.8 * size,
+            foliage_color(1, 0x929b73, season))
+        crown_lobe(mut mesh, p.x + 0.5 * size, p.y - 2.9 * size, p.z + 20.2 * size, 6.0 * size, 4.8 * size,
+            foliage_color(2, 0x687650, season))
+        if season == "winter" {
+            snow_cap(mut mesh, p.x - 3.8 * size, p.y, p.z + 19.5 * size, 4.8 * size, 2.0 * size)
+            snow_cap(mut mesh, p.x + 3.8 * size, p.y + 0.7 * size, p.z + 20.5 * size, 4.6 * size, 2.0 * size)
+        }
+    } else if kind == 27 {
+        crown_lobe(mut mesh, p.x - 5.3 * size, p.y, p.z + 36.0 * size, 13.2 * size, 4.3 * size,
+            foliage_color(0, 0x5f6f43, season))
+        crown_lobe(mut mesh, p.x + 5.3 * size, p.y + 1.4 * size, p.z + 36.7 * size, 12.5 * size, 4.3 * size,
+            foliage_color(1, 0x748150, season))
+        crown_lobe(mut mesh, p.x, p.y - 2.9 * size, p.z + 38.9 * size, 11.5 * size, 3.8 * size,
+            foliage_color(2, 0x56663e, season))
+        if season == "winter" {
+            snow_cap(mut mesh, p.x - 5.3 * size, p.y, p.z + 40.0 * size, 8.0 * size, 2.2 * size)
+            snow_cap(mut mesh, p.x + 5.3 * size, p.y + 1.4 * size, p.z + 40.6 * size, 7.6 * size, 2.2 * size)
+        }
+    }
+}
+
+priv fn fence_mesh(mut mesh: Vec<f32>, grid: Grid, p: Vertex, i: u64, kind: u64) {
+    let vertical = (i >= grid.cols && grid.kinds[i - grid.cols] == kind) ||
+        (i + grid.cols < grid.kinds.len() && grid.kinds[i + grid.cols] == kind)
+    let horizontal = (i % grid.cols > 0 && grid.kinds[i - 1] == kind) ||
+        (i % grid.cols + 1 < grid.cols && grid.kinds[i + 1] == kind)
+    for axis in 0..2 {
+        if axis == 1 && !vertical { continue }
+        if axis == 0 && vertical && !horizontal { continue }
+        let run = SceneRun { x: p.x, y: p.y, axis }
+        if kind == 23 {
+            for j in 0..2 {
+                run_part(mut mesh, run, j.to_f64() * 12.0 - 12.0, -1.2, p.z - 1.0, 2.4, 2.4, 11.0, 0x59432e)
+                run_part(mut mesh, run, -12.0, -0.8, p.z + 3.0 + j.to_f64() * 4.0, 24.0, 1.6, 1.7, 0x684d34)
+            }
+        } else {
+            run_part(mut mesh, run, -12.0, -2.0, p.z - 2.0, 24.0, 4.0, 10.0, 0x777367)
+            if kind == 8 {
+                for j in 0..3 {
+                    run_part(mut mesh, run, j.to_f64() * 8.0 - 12.0, -2.4, p.z + 8.0, 7.7, 4.8, 1.6, 0x8b8776)
+                }
+            }
+        }
+    }
+}
+
+// The grid retains yard cells but no lot use. Leave the outer strips open as paths.
+priv fn vegetable_bed(mut mesh: Vec<f32>, grid: Grid, p: Vertex, season: str) {
+    for row in 0..3 {
+        let y = p.y + row.to_f64() * 7.0 - 7.0
+        let z = surface(grid.elevation, Point { x: p.x, y }).height
+        box_mesh(mut mesh, p.x - 10.0, y - 1.5, z - 0.5, 20.0, 3.0, 1.0, 0x726548)
+        for j in 0..4 {
+            let v = ground_vertex(grid, p.x - 7.5 + j.to_f64() * 5.0, y)
+            let tint: u32 = if season == "winter" { 0xd6dcd7 } else if row == 2 && season == "autumn" { 0xd78239 }
+                else if (row + j) % 2 == 0 { 0x799252 } else { 0x485e38 }
+            crown(mut mesh, v, 2.1, 3.0, tint)
+        }
+    }
+}
+
+priv fn village_props(mut mesh: Vec<f32>, grid: Grid, country: u8, season: str) {
+    let occupied: Vec<Point> = []
+    for site in grid.buildings {
+        if occupied.len() == 10 { break }
+        let w = site.cols.to_f64() * 12.0
+        let h = site.rows.to_f64() * 12.0
+        for side in 0..4 {
+            let x = site.pos.x + w + if side == 0 { w + 24.0 } else if side == 2 { -w - 24.0 } else { 0.0 }
+            let y = site.pos.y + h + if side == 1 { h + 24.0 } else if side == 3 { -h - 24.0 } else { 0.0 }
+            let pos = Point { x, y }
+            if x < 18.0 || x > width(grid) - 18.0 || y < 18.0 || y > height(grid) - 160.0 { continue }
+            let clear = true
+            for other in occupied { if distance2(pos, other) < 1296.0 { clear = false } }
+            for road in grid.roads { if distance_to_road(road, pos) < road.halfWidth + 18.0 { clear = false } }
+            for dx in [-14.0f64, 0.0, 14.0] {
+                for dy in [-10.0f64, 0.0, 10.0] {
+                    let kind = grid.kinds[index_at(Point { x: x + dx, y: y + dy }, grid)]
+                    if kind != 0 && kind != 21 && kind != 22 { clear = false }
+                }
+            }
+            if !clear { continue }
+            let z = surface(grid.elevation, pos).height
+            if occupied.len() % 2 == 0 {
+                box_mesh(mut mesh, x - 6.0, y - 8.0, z + 4.0, 12.0, 16.0, 2.0, 0x806044)
+                for sign in [-1.0f64, 1.0] {
+                    box_mesh(mut mesh, x + sign * 6.0 - 1.0, y - 4.0, z, 2.0, 8.0, 8.0, 0x42423a)
+                    box_mesh(mut mesh, x + sign * 5.0 - 0.5, y - 8.0, z + 6.0, 1.0, 16.0, 4.0, 0x586856)
+                    box_mesh(mut mesh, x + sign * 3.0, y - 15.0, z + 4.0, 1.0, 8.0, 1.0, 0x806044)
+                }
+                box_mesh(mut mesh, x - 4.0, y - 1.0, z + 6.0, 8.0, 7.0, 4.0, if season == "autumn" { 0xd69938 } else { 0xe3d3aa })
+                box_mesh(mut mesh, x + 9.0, y, z, 5.0, 5.0, 7.0, 0x806044)
+            } else {
+                for dx in [-14.0f64, 14.0] { box_mesh(mut mesh, x + dx, y, z, 1.1, 1.1, 19.0, 0x806044) }
+                box_mesh(mut mesh, x - 14.0, y, z + 17.0, 28.0, 0.6, 0.6, 0x42423a)
+                for j in 0..3 {
+                    let tint: u32 = if j == 0 { 0xe3d3aa } else if j == 2 { 0xac6a52 } else if country >= 6 { 0x287295 } else { 0x438378 }
+                    let drop: f64 = if j == 1 { 7.0 } else { 10.0 }
+                    box_mesh(mut mesh, x + j.to_f64() * 8.0 - 11.0, y, z + 17.0 - drop, 6.0, 0.8, drop, tint)
+                }
+            }
+            occupied.push(pos)
+            break
+        }
+    }
+}

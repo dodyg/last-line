@@ -88,6 +88,28 @@ it('adds mortars to later waves and retains support in veteran sectors', () => {
   expect(buildSpawnQueue({ s: 42 }, sim.state.scheduler, false, 2).queue).toContain('mortar_team');
 });
 
+it('lets an assigned flanker move early only with support from its own squad', () => {
+  const { sim, defender } = fixture();
+  sim.state.units = [defender];
+  defender.pos = { x: 480, y: 500 };
+  Object.assign(sim.state.scheduler, { waveIndex: 3, plan: 'infiltration', planSize: 8 });
+  sim.spawnEnemy('rifle', { x: 480, y: 300 }, 1);
+  const member = sim.state.units.at(-1)!;
+  sim.spawnEnemy('mg_team', { x: 510, y: 300 }, 3);
+  const ally = sim.state.units.at(-1)!;
+  ally.targetId = defender.id;
+  ally.advance = false;
+  sim.step();
+  expect(member.flankUntilTick).toBeUndefined();
+  ally.waveSlot = 0;
+  member.nextTacticTick = 0;
+  sim.step();
+  expect(member.flankUntilTick).toBeGreaterThan(sim.state.ticks);
+  ally.pinned = true;
+  sim.step();
+  expect(member.flankUntilTick).toBeUndefined();
+});
+
 it('flanks under covering fire only after tactical experience unlocks', () => {
   const { sim, defender } = fixture();
   sim.state.units = [defender];

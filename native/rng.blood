@@ -1,0 +1,32 @@
+namespace lastline
+
+// Mulberry32 uses the low 32 bits of every product, matching Math.imul.
+@overflow(wrap)
+pub fn next_word(mut state: u32) -> u32 {
+    state += 0x6d2b79f5
+    let t = state
+    t = (t ^ (t >> 15)) * (t | 1)
+    t ^= t + ((t ^ (t >> 7)) * (t | 61))
+    t ^ (t >> 14)
+}
+
+@overflow(wrap)
+pub fn derive_rng(seed: u32, salt: u32) -> u32 {
+    seed ^ (salt * 0x9e3779b9)
+}
+
+pub fn random(mut state: u32) -> f64 {
+    next_word(mut state).to_f64() / 4294967296.0
+}
+
+test "gameplay draws match src/simulation/rng.ts" {
+    let state: u32 = 2026
+    assert next_word(mut state) == 1955961175
+    assert next_word(mut state) == 1324980858
+    assert next_word(mut state) == 2839649622
+    assert next_word(mut state) == 2656330836
+    assert next_word(mut state) == 654038057
+    assert next_word(mut state) == 952809762
+    assert state == 2399462312
+    assert derive_rng(2026, 42) == 4112121776
+}

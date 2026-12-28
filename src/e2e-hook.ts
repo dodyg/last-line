@@ -1,9 +1,14 @@
 import type { GameController } from './game/controller';
 import { CONFIG } from './content/config';
+import { battlefieldMetrics } from './content/map-sizes';
+import type { BattlefieldSizeId } from './content/map-sizes';
+import { generateTerrain } from './simulation/terrain';
+import { Simulation } from './simulation/simulation';
 import { deriveRng, rngRange } from './simulation/rng';
 import { MAX_GROUND_IMPACTS } from './simulation/types';
 import { MAX_VEHICLE_TRACKS } from './simulation/battle-wear';
-import type { EnemyArchetype, FriendlyRole, SimEvent } from './simulation/types';
+import type { CampaignCountry, EnemyArchetype, FriendlyRole, Season, SimEvent } from './simulation/types';
+import type { RunMode } from './content/operations';
 import type { RendererPort } from './game/render-contract';
 import type { BattleRuntime } from './render/app/BattleRuntime';
 
@@ -15,7 +20,9 @@ import type { BattleRuntime } from './render/app/BattleRuntime';
  */
 
 interface E2EApi {
-  startRun(seed?: number): void;
+  startRun(seed?: number, country?: CampaignCountry, runMode?: RunMode): void;
+  /** Start a review run with explicit region, season and battlefield size for visual comparison. */
+  previewRun(seed: number, country: CampaignCountry, season: Season, size?: BattlefieldSizeId): void;
   /** Advance the simulation by N ticks through the normal frame pipeline so events reach the UI. */
   step(n: number): void;
   pause(): void;
@@ -76,7 +83,7 @@ interface E2EApi {
   /** Order a mine laid, without going through a HUD placement mode. */
   orderMine(kind: 'ap' | 'at', x: number, y: number): boolean;
   /** Why a placement would be refused: empty string when it is allowed. */
-  placementError(kind: 'recruit' | 'barbedWire' | 'sandbag' | 'trench' | 'bunker' | 'bridge' | 'mortarPit' | 'mine' | 'artillery' | 'airSupport', x: number, y: number, mineKind?: 'ap' | 'at'): string;
+  placementError(kind: 'recruit' | 'barbedWire' | 'sandbag' | 'shelter' | 'trench' | 'bunker' | 'bridge' | 'mortarPit' | 'mine' | 'artillery' | 'airSupport', x: number, y: number, mineKind?: 'ap' | 'at'): string;
   /** Provisional stress scenario: 14 friendlies, 80 enemies, massed artillery in flight. */
   stressSetup(): void;
   /** Fixed initial workloads used by the repeatable browser benchmarks. */
@@ -99,9 +106,33 @@ export function installE2EHooks(controller: GameController, getRuntime: () => Ba
     ((controller as unknown as { sim: import('./simulation/simulation').Simulation | null }).sim);
 
   const api: E2EApi = {
-    startRun(seed?: number) {
-      controller.newRun(seed);
+    startRun(seed?: number, country?: CampaignCountry, runMode?: RunMode) {
+      controller.newRun(seed, country, runMode ?? 'campaign');
       controller.resumeRun();
+    },
+    previewRun(seed, country, season, size = 'medium') {
+      const terrainData = generateTerrain(seed, true, 4, country, season, size);
+      terrainData.weather = 'clear';
+      const sim = new Simulation(seed, undefined, terrainData);
+      sim.state.runMode = 'campaign';
+      sim.state.weather = 'clear';
+      const c = controller as unknown as {
+        sim: Simulation | null;
+        terrainData: typeof terrainData;
+        afterRunSetup(): void;
+        renderer: { frame(state: unknown, alpha: number, preview: unknown, selection: number[], speed: number): void } | null;
+        hud: { update(state: unknown, selected: unknown, mode: unknown): void };
+        selectedUnits(): unknown;
+        mode: unknown;
+        selectionIds: number[];
+      };
+      c.sim = sim;
+      c.terrainData = terrainData;
+      c.afterRunSetup();
+      c.selectionIds = [];
+      c.renderer?.frame(sim.state, 0, null, c.selectionIds, 0);
+      c.renderer?.frame(sim.state, 0, null, c.selectionIds, 0);
+      c.hud.update(sim.state, c.selectedUnits(), c.mode);
     },
     step(n: number) {
       controller.advanceForE2E(n);
@@ -142,8 +173,9 @@ export function installE2EHooks(controller: GameController, getRuntime: () => Ba
       const friendlies = sim.state.units.filter((u) => u.team === 'friendly' && u.health > 0 && u.crossed !== true);
       friendlies.forEach((unit, index) => {
         const x = 120 + index * 90;
-        unit.pos = { x, y: CONFIG.crossing.thresholdY - 2 };
-        unit.prevPos = { x, y: CONFIG.crossing.thresholdY - 2 };
+        const thresholdY = battlefieldMetrics(sim.state.terrain).thresholdY;
+        unit.pos = { x, y: thresholdY - 2 };
+        unit.prevPos = { x, y: thresholdY - 2 };
         unit.path = [];
         unit.moveGoal = null;
         unit.pinned = false;

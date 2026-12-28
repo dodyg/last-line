@@ -1,0 +1,170 @@
+namespace lastline
+
+// Cache terrain anchors with the mesh. Only the presentation clock moves them.
+@derive(Copy)
+priv struct AirSprite {
+    at: Vertex
+    kind: u64
+    phase: f64
+    seed: f64
+}
+
+priv fn scatter_air(grid: Grid, seed: u32, season: str) -> Vec<AirSprite> {
+    let rng = derive_rng(seed, 0x414952)
+    let sprites: Vec<AirSprite> = []
+    let counts: Vec<u64> = [22, if season == "autumn" { 66 } else { 15 }, 32, 36, 28]
+    for kind in 0..counts.len() {
+        if season == "winter" && kind != 0 { break }
+        let cells: Vec<u64> = []
+        for i in 0..grid.kinds.len() {
+            let k = grid.kinds[i]
+            let eligible = if kind == 0 || kind == 3 { k == 5 }
+                else if kind == 1 { tree_kind(k) && k != 14 && k != 24 && !fallen_tree(grid, i) }
+                else { k == 20 || k == 21 || k == 24 }
+            if eligible { cells.push(i) }
+        }
+        if cells.is_empty() { continue }
+        for _ in 0..counts[kind] {
+            let p = center(cells[gen_pick(mut rng, cells.len())], grid)
+            sprites.push(AirSprite { at: ground_vertex(grid, p.x, p.y), kind,
+                phase: random(mut rng), seed: random(mut rng) })
+        }
+    }
+    let chimneys: u64 = 0
+    for site in grid.buildings {
+        if chimneys >= 10 { break }
+        if !building_standing(site) { continue }
+        let centre = building_centre(grid, site)
+        let at = ground_vertex(grid, centre.x, centre.y)
+        at.z += 12.0 + 12.0 * site.floors.to_f64() + 4.0
+        let phase = random(mut rng)
+        for j in 0..6 {
+            sprites.push(AirSprite { at, kind: 5, phase: phase + j.to_f64() / 6.0, seed: random(mut rng) })
+        }
+        chimneys += 1
+    }
+    sprites
+}
+
+priv fn air_particles(mut data: Vec<f32>, scene: Scene, grid: Grid, sun: f64) {
+    let t = scene.tick.to_f64() / 30.0
+    let dry = 1.0 - grid.rainIntensity
+    let day = smooth_fraction((sun + 0.15) / 0.45)
+    let gust = 1.0 + 0.38 * std.f64.sin(t * 0.83) + 0.22 * std.f64.sin(t * 0.31)
+    let mist = dry * (0.18 * std.num.max(0.0, 1.0 - sun * sun * 12.0) + 0.1 * weather_fog(weather_from_grid(grid)))
+    for sprite in scene.air {
+        let p = sprite.at
+        let f = t * 1.6 + sprite.seed * 42.0
+        if sprite.kind == 5 {
+            let a = sprite.phase + t * 0.24
+            a -= std.f64.floor(a)
+            p.x += 24.0 * a * a * (0.7 + 0.45 * gust)
+            p.z += 24.0 * a * 1.35
+            p.y += 24.0 * (-0.22 * a + 0.06 * std.f64.sin(f))
+            particle(mut data, p, p, 0x948f82, 0.32 * (1.0 - a) * smooth_fraction(a / 0.1),
+                4.3 + 13.7 * a, 2.0, sprite.seed, a)
+        } else if sprite.kind == 0 {
+            p.x += 34.0 * std.f64.sin(f * 0.16)
+            p.y += 7.2 * std.f64.cos(f * 0.24)
+            p.z += 4.0
+            particle(mut data, p, p, 0xa3b8c7, mist, 32.0, 2.0, sprite.seed, 0.0)
+        } else if sprite.kind <= 2 {
+            let a = sprite.phase + t * 0.24
+            a -= std.f64.floor(a)
+            let leaf = sprite.kind == 1
+            p.x += 24.0 * a * (1.4 + gust) + 6.0 * std.f64.sin(f)
+            p.y += -11.28 * a + 6.72 * std.f64.cos(f)
+            p.z += if leaf { 39.6 * (1.0 - a) } else { 2.0 + 7.68 * std.f64.sin(a * 3.14) * gust }
+            let tip = Vertex { x: p.x + 3.84 * std.f64.cos(f * 2.0), y: p.y + 3.84 * std.f64.sin(f * 2.0), z: p.z }
+            let alpha = dry * day * std.f64.sin(a * 3.14)
+            particle(mut data, p, tip, if leaf { if scene.autumn { 0xd95209 } else { 0x3d5010 } } else { 0xb8965e },
+                alpha * (if leaf { 0.9 } else { 0.45 }), 1.2, 0.0, 0.0, 0.0)
+        } else {
+            p.x += 12.0 * std.f64.sin(f)
+            p.y += 9.84 * std.f64.cos(f * 0.87)
+            p.z += 7.68 + 4.56 * std.f64.cos(f * 1.7)
+            let glow = 0.65 * (1.0 - day)
+            particle(mut data, p, p, 0xf5f247, dry * (0.25 + glow) * (0.5 + 0.5 * std.f64.sin(f * 2.3)),
+                1.8 + glow * 3.4, 1.0, 0.0, 0.0)
+        }
+    }
+    // Four birds wheel over the field. Streaks join each wingtip to the body.
+    for i in 0..4 {
+        let k = i.to_f64() - 1.5
+        let x = width(grid) * 0.5 + 336.0 * std.f64.sin(t * 0.16) + k * 17.28
+        let y = height(grid) * 0.5 + 216.0 * std.f64.cos(t * 0.16) + std.num.max(k, -k) * 15.6
+        let p = ground_vertex(grid, x, y)
+        p.z += 72.0
+        for side in 0..2 {
+            let tip = Vertex { x: x + (if side == 0 { -5.28 } else { 5.28 }),
+                y: y + 1.2 + 2.3 * std.f64.sin(t * 10.4 + k * 4.0), z: p.z }
+            particle(mut data, p, tip, 0x232820, day * dry, 1.6, 0.0, 0.0, 0.0)
+        }
+    }
+}
+
+priv fn headlights(mut data: Vec<f32>, poses: Vec<Motion>, grid: Grid, tick: u64) {
+    if !day_night_night(tick, grid.day_night_start) { return }
+    let alpha = 0.52 * (1.0 - 0.34 * weather_fog(weather_from_grid(grid)))
+    for m in poses {
+        if m.lamps == 0 { continue }
+        for side in 0..2 {
+            if side == 0 && m.damaged { continue }
+            let offset: f64 = if side == 0 { -7.0 } else { 7.0 }
+            let x = m.pos.x + m.facing.x * m.lamps.to_f64() - m.facing.y * offset
+            let y = m.pos.y + m.facing.y * m.lamps.to_f64() + m.facing.x * offset
+            let lamp = ground_vertex(grid, x, y)
+            lamp.z += 10.5
+            let end = ground_vertex(grid, x + 86.4 * m.facing.x, y + 86.4 * m.facing.y)
+            end.z += 1.5
+            particle(mut data, lamp, end, 0xffda9c, alpha, 22.8, 5.0, 0.0, 0.0)
+            particle(mut data, lamp, lamp, 0xfff4ce, 1.0, 5.0, 1.0, 0.0, 0.0)
+        }
+    }
+}
+
+test "air anchors follow seasons and redraw identically while paused" {
+    let grid = Grid { cols: 3, rows: 1, cell: 24, kinds: [5, 11, 20], blocked: [0, 0, 0] }
+    let scene = Scene { air: scatter_air(grid, 11, "autumn"), tick: 80 }
+    assert scene.air.len() == 184 && scatter_air(grid, 11, "winter").len() == 22
+    let a: Vec<f32> = []
+    let b: Vec<f32> = []
+    air_particles(mut a, scene, grid, 0.8)
+    air_particles(mut b, scene, grid, 0.8)
+    assert !a.is_empty() && a.len() == b.len()
+    for i in 0..a.len() { assert a[i] == b[i] }
+}
+
+test "standing buildings emit slow chimney smoke above the roof" {
+    let house = Grid { cols: 4, rows: 2, cell: 24, kinds: Vec.filled<u64>(8, 0),
+        blocked: Vec.filled<u64>(8, 0),
+        buildings: [Building { id: 1, kind: "house", pos: Point { x: 24.0, y: 0.0 }, cols: 2, rows: 2,
+            floors: 1, rooftopAccess: false, roofStyle: "gable", health: 100.0 }] }
+    let smoke = scatter_air(house, 11, "summer")
+    assert smoke.len() == 6
+    let data: Vec<f32> = []
+    air_particles(mut data, Scene { air: smoke, tick: 80 }, house, 0.8)
+    assert data.len() == 168 && data[2] > 20.0
+    let ruined = house.clone()
+    ruined.buildings[0].destroyed = true
+    assert scatter_air(ruined, 11, "summer").is_empty()
+  }
+
+test "lights follow hull direction and night speed and visibility follow the switch" {
+    let grid = Grid { cols: 16, rows: 1, cell: 24, kinds: Vec.filled<u64>(16, 0),
+        blocked: Vec.filled<u64>(16, 0), day_night_start: 1 }
+    let p = Point { x: 260.0, y: 12.0 }
+    let poses: Vec<Motion> = [Motion { id: 3, pos: p, facing: Point { x: -1.0, y: 0.0 }, lamps: 17 }]
+    let data: Vec<f32> = []
+    headlights(mut data, poses, grid, 1)
+    assert data.is_empty()
+    headlights(mut data, poses, grid, 5401)
+    assert data.len() == 48 && data[4] < data[0] && data[9] == 5.0
+    let truck = Soldier { id: 3, pos: p, role: 6, health: 150.0 }
+    let rifle = Soldier { id: 1, pos: Point { x: 12.0, y: 12.0 }, health: 100.0 }
+    let lit = infantry_speed(truck, grid, 1.0, 5401)
+    assert can_see(rifle, truck, grid, 5401)
+    truck.headlights_on = false
+    assert !can_see(rifle, truck, grid, 5401)
+    assert infantry_speed(truck, grid, 1.0, 5401) == lit * 0.75
+}

@@ -5,15 +5,19 @@ import { ambushShape, supportsAmbush } from '../simulation/ambush';
 import { findPath } from '../simulation/navigation';
 import { cellCenter, isCellBlocked, posToCol, posToRow } from '../simulation/terrain';
 import { wireContains } from '../simulation/barbed-wire';
-import { operationOrders, sectorWaves, type RunMode } from '../content/operations';
+import { campaignGoal, operationOrders, sectorWaves, type RunMode } from '../content/operations';
+import { campaignRouteChoices } from '../content/campaign-routes';
 import { CONFIG } from '../content/config';
-import { CAMPAIGNS } from '../content/campaigns';
+import { battlefieldMetrics, battlefieldMetricsForSize } from '../content/map-sizes';
+import { CAMPAIGNS, isNorthAfricanCountry } from '../content/campaigns';
 import { campaignChapter, type FieldDispatch } from '../content/campaign-story';
 import type { CampaignCountry } from '../simulation/types';
 import { getContent, unitDef } from '../content/validate';
 import { Simulation, waveTelegraph, wonByCampaign } from '../simulation/simulation';
 import { TANK_DAMAGE_LABELS } from '../simulation/tank-damage';
+import { COMFORT_LABELS } from '../simulation/comfort';
 import { dayNightAtTick } from '../simulation/daynight';
+import { plans as wavePlans } from '../simulation/wave-plan';
 import { ELEVATION, elevationAt, slopeAt } from '../simulation/elevation';
 import { bridgeContains } from '../simulation/bridges';
 import { BATTLEFIELD_SETTINGS, TERRAIN_KIND, generateTerrain, isBridgeAt, isRapidsAt, isRiverAt, isMudAt, isRoadAt, isFoliageKind, type TerrainData } from '../simulation/terrain';
@@ -39,9 +43,11 @@ import { soldierName } from '../simulation/soldiers';
 import { buildingArchitecture } from '../simulation/buildings';
 import { SEASON_NAMES, seasonForSeed } from '../simulation/seasons';
 import { isPatrolRole, patrolArea, validPatrolArea } from '../simulation/patrol';
+import { isInfantry } from '../simulation/movement';
+import { describeCampaignRoute, type CampaignRouteOption } from '../ui/campaign-route';
 import { satchelError } from '../simulation/satchels';
 import { fenceDemolitionError, FENCE_DEMOLITION_RANGE } from '../simulation/fence-demolition';
-import { recruitBuild } from '../simulation/recruit-build';
+import { friendlyRoleCount, recruitBuild } from '../simulation/recruit-build';
 import type { RecruitBuild } from '../simulation/types';
 import type { BuildingFacing, BuildingLevel } from '../simulation/types';
 
@@ -51,9 +57,11 @@ export type UIMode =
   | { kind: 'suppress'; unitId: number }
   | { kind: 'ambush'; unitIds: number[]; arcDegrees: number }
   | { kind: 'patrol'; unitIds: number[]; origin?: { x: number; y: number } }
+  | { kind: 'defend'; unitIds: number[]; origin?: { x: number; y: number } }
   | { kind: 'recruit'; role: FriendlyRole; build?: RecruitBuild }
   | { kind: 'barbedWire' }
   | { kind: 'sandbag' }
+  | { kind: 'shelter' }
   | { kind: 'trench' }
   | { kind: 'bunker' }
   | { kind: 'mortarPit' }
@@ -64,7 +72,8 @@ export type UIMode =
   | { kind: 'flare' }
   | { kind: 'satchel' }
   | { kind: 'demolishFence' }
-  | { kind: 'smoke' };
+  | { kind: 'smoke' }
+  | { kind: 'jeepRoute'; jeepId: number; reset: boolean; placed: number };
 
 const STEP_MS = 1000 / CONFIG.tickRate;
 const MAX_STEPS_PER_FRAME = 5;
@@ -83,6 +92,26 @@ const BUILDING_KIND_LABELS: Record<BuildingKind, string> = {
   generalStore: 'General store',
   bar: 'Bar',
   barn: 'Barn',
+  windmill: 'Windmill',
+  caravanserai: 'Caravanserai',
+  pigeonTower: 'Pigeon tower',
+};
+
+const NORTH_AFRICAN_BUILDING_KIND_LABELS: Record<BuildingKind, string> = {
+  church: 'Mosque',
+  castle: 'Kasbah',
+  house: 'House',
+  hospital: 'Hospital',
+  school: 'School / madrasa',
+  restaurant: 'Café',
+  bakery: 'Bakery',
+  clinic: 'Clinic',
+  generalStore: 'Souk',
+  bar: 'Café',
+  barn: 'Storehouse',
+  windmill: 'Windmill',
+  caravanserai: 'Fondouk',
+  pigeonTower: 'Pigeon tower',
 };
 
 /** Human-readable summary of what soft ground costs, for the terrain inspector. */
@@ -141,6 +170,9 @@ export class GameController {
   selectionIds: number[] = [];
   mode: UIMode = { kind: 'none' };
   pointerPos: { x: number; y: number } = { x: 0, y: 0 };
+  private previewState: SimState | null = null;
+  private previewKey = '';
+  private previewValue: PreviewInfo | null = null;
   private terrainInspectMode = false;
 
   /** Left-drag rubber band, in world coordinates, while one is in progress. */
@@ -219,6 +251,7 @@ export class GameController {
     }));
     return {
       schemaVersion: 18,
+      battlefieldSize: terrainData.battlefieldSize ?? 'small',
       season: terrainData.season,
       seed: 0,
       rng: { s: 1 },
@@ -233,6 +266,7 @@ export class GameController {
       strikes: [],
       sandbags: [],
       trenches: [],
+      shelters: [],
       bunkers: [],
       mortarPits: [],
       barbedWire: [],
@@ -372,6 +406,12 @@ export class GameController {
 
   private best: BestRecord = { bestScore: 0, victories: 0 };
 
+  /** Size-relative anchors for the active map; small-map fallback before a run exists. */
+  private get metrics() {
+    const terrain = this.mapReviewState?.terrain ?? this.sim?.state.terrain ?? this.terrainData?.terrain;
+    return terrain ? battlefieldMetrics(terrain) : battlefieldMetricsForSize('small');
+  }
+
   get bestRecord(): BestRecord {
     return this.best;
   }
@@ -447,14 +487,18 @@ export class GameController {
     this.sim.paused = true;
     if (this.sim.state.sectorSupplyPending) {
       this.openSectorSupplyChoice();
+    } else if (this.sim.state.routePending) {
+      this.openRouteChoice();
     } else {
-      this.menus.showPause(false);
+      this.menus.showPause(false, this.sim.state);
       this.overlayOpen = true;
     }
     this.hud.notice(
       this.sim.state.sectorSupplyPending
         ? 'Run restored - choose the captured-sector reward to continue.'
-        : 'Run restored - paused. Press Resume when ready.',
+        : this.sim.state.routePending
+          ? 'Run restored - choose the next campaign route to continue.'
+          : 'Run restored - paused. Press Resume when ready.',
       'good',
     );
   }
@@ -466,7 +510,7 @@ export class GameController {
     this.audio.cancelChatter();
     this.accumulator = 0;
     this.hud.setPausedBadge(true);
-    this.menus.showSectorSupply(sim.state.units, sim.state.baseTerrainSeed);
+    this.menus.showSectorSupply(sim.state.units, sim.state.baseTerrainSeed, sim.state.personnel?.recovering);
     this.overlayOpen = true;
     this.saveRun();
   }
@@ -491,6 +535,47 @@ export class GameController {
       this.hud.notice(`${this.soldierLabel(result.unitId!)} received medical resupply · +${result.reward} HP.`, 'good');
       this.audio.play('heal');
     }
+    this.saveRun();
+  }
+
+  private campaignRouteOptions(): CampaignRouteOption[] {
+    const s = this.sim?.state;
+    if (!s || !s.routePending || s.campaignCountry === undefined || s.endless
+      || (s.runMode !== undefined && s.runMode !== 'campaign')) return [];
+    const nextSector = s.mapsCleared + 1;
+    return campaignRouteChoices(s.campaignCountry, s.baseTerrainSeed, s.mapNumber + 1, nextSector)
+      .map((choice) => describeCampaignRoute(s.campaignCountry!, choice, nextSector, campaignGoal(s)));
+  }
+
+  private openRouteChoice(): void {
+    const sim = this.sim;
+    const options = this.campaignRouteOptions();
+    if (sim === null || !sim.state.routePending || options.length === 0) return;
+    sim.paused = true;
+    this.audio.cancelChatter();
+    this.accumulator = 0;
+    this.hud.setPausedBadge(true);
+    this.menus.showRouteChoice(options);
+    this.overlayOpen = true;
+    this.saveRun();
+  }
+
+  chooseCampaignRoute(seed: number): void {
+    const sim = this.sim;
+    if (sim === null) return;
+    const option = this.campaignRouteOptions().find((candidate) => candidate.seed === seed);
+    const result = sim.selectNextRoute(seed);
+    if (!result.ok) {
+      this.hud.notice(result.reason ?? 'That route is not available.', 'error');
+      return;
+    }
+    sim.paused = false;
+    this.accumulator = 0;
+    this.hud.setPausedBadge(false);
+    this.menus.hideAll();
+    this.overlayOpen = false;
+    this.hud.notice(`Route chosen · ${option?.title ?? 'next sector'}. March the squad north to continue.`, 'good');
+    this.audio.play('ui');
     this.saveRun();
   }
 
@@ -542,11 +627,13 @@ export class GameController {
       // Identity is derived from the run seed, so survivors keep their names
       // across every map they marched.
       seed: s.baseTerrainSeed,
+      personnel: s.personnel,
       mapsCleared: s.mapsCleared,
       survivors: s.units.filter((unit) => unit.team === 'friendly' && !unit.dead && unit.health > 0 && unit.crossed !== true),
       integrity: s.integrity,
       bestScore: this.best.bestScore,
       newBest: score > previousBest,
+      debrief: this.sim.debriefReport(victory),
     };
     this.menus.showResults(victory, summary, victory && !wonByCampaign(s));
     this.overlayOpen = true;
@@ -613,12 +700,12 @@ export class GameController {
     this.saveRun();
     this.hud.setPausedBadge(true);
     this.updateCampaignDispatch('review');
-    this.menus.showPause(auto);
+    this.menus.showPause(auto, this.sim.state);
     this.overlayOpen = true;
   }
 
   resumeRun(): void {
-    if (this.sim === null || this.sim.state.sectorSupplyPending) return;
+    if (this.sim === null || this.sim.state.sectorSupplyPending || this.sim.state.routePending) return;
     this.sim.paused = false;
     this.accumulator = 0;
     this.hud.setPausedBadge(false);
@@ -701,6 +788,7 @@ export class GameController {
       pressure: sim ? battlePressure(sim.state) : 0, night: sim ? dayNightAtTick(sim.state.ticks, sim.state.dayNightStartTick).night : false,
       sheltered: localShelter(sim?.state.units.find((unit) => this.selectionIds.includes(unit.id))), secured: sim?.state.sectorCaptured ?? false,
       animals: sim?.state.animals,
+      fieldWidth: sim ? this.metrics.width : undefined,
     });
     if (this.mapReviewActive) {
       const preview = this.mapReviewState;
@@ -845,7 +933,7 @@ export class GameController {
     this.cancelMode();
     if (additive) this.toggleSelection(unit.id);
     else this.setSelection([unit.id]);
-    if (this.selectionIds.includes(unit.id)) this.audio.acknowledgeSelection(unit.id, (unit.pos.x / CONFIG.field.width) * 2 - 1);
+    if (this.selectionIds.includes(unit.id)) this.audio.acknowledgeSelection(unit.id, (unit.pos.x / this.metrics.width) * 2 - 1);
   }
 
   callMedic(unitId: number): void {
@@ -857,7 +945,7 @@ export class GameController {
       return;
     }
     const patient = sim.state.units.find((u) => u.id === unitId)!;
-    this.audio.shoutMedic((patient.pos.x / CONFIG.field.width) * 2 - 1);
+    this.audio.shoutMedic((patient.pos.x / this.metrics.width) * 2 - 1);
     this.hud.chatter('friendly', `${this.soldierLabel(unitId)}: Medic!`);
     const assigned = new Set(sim.state.units.flatMap((u) => u.medicalTargetId === undefined ? [] : [u.medicalTargetId]));
     const position = (sim.state.medicalQueue ?? []).filter((id) => !assigned.has(id)).indexOf(unitId) + 1;
@@ -875,7 +963,7 @@ export class GameController {
     if (!result.ok) { this.hud.notice(result.reason ?? 'Unable to request ammunition.', 'warn'); return; }
     const recipient = sim.state.units.find((u) => u.id === unitId)!;
     if (rockets || mortar || specialist) this.audio.play('ui');
-    else this.audio.shoutGrenadeSupplies((recipient.pos.x / CONFIG.field.width) * 2 - 1);
+    else this.audio.shoutGrenadeSupplies((recipient.pos.x / this.metrics.width) * 2 - 1);
     this.hud.chatter('friendly', `${this.soldierLabel(unitId)}: ${specialist ? role === 'flamethrower' ? 'Fuel' : 'Rifle grenade' : mortar ? 'Mortar' : rockets ? 'Rocket' : 'Grenade'} supplies!`);
     const assigned = new Set(sim.state.units.map((u) => u.supplyTargetId));
     const position = (sim.state.grenadeSupplyQueue ?? []).filter((id) => !assigned.has(id)).indexOf(unitId) + 1;
@@ -888,7 +976,7 @@ export class GameController {
       switch (ev.type) {
         case 'automaticSupportRequested': {
           const caller = this.sim?.state.units.find((unit) => unit.id === ev.unitId);
-          const pan = caller ? (caller.pos.x / CONFIG.field.width) * 2 - 1 : 0;
+          const pan = caller ? (caller.pos.x / this.metrics.width) * 2 - 1 : 0;
           const label = ev.kind === 'medic' ? 'Medic' : ev.kind === 'rockets' ? 'Rocket supplies' : ev.kind === 'specialistAmmo' ? caller?.role === 'flamethrower' ? 'Fuel supplies' : 'Rifle grenade supplies' : ev.kind === 'mortarBombs' ? 'Mortar supplies' : 'Grenade supplies';
           if (ev.kind === 'medic') this.audio.shoutMedic(pan);
           else if (ev.kind === 'grenades') this.audio.shoutGrenadeSupplies(pan);
@@ -897,6 +985,16 @@ export class GameController {
           this.hud.notice(`${this.soldierLabel(ev.unitId)} automatically requested ${ev.kind === 'medic' ? 'a medic' : label.toLowerCase()}.`, 'info');
           break;
         }
+        case 'comfortRequested': {
+          const label = COMFORT_LABELS[ev.item];
+          this.hud.chatter('friendly', `${this.soldierLabel(ev.unitId)}: Any chance of ${label}?`);
+          this.hud.notice(`${this.soldierLabel(ev.unitId)} asked the Supply Officer for ${label}.`, 'info');
+          break;
+        }
+        case 'comfortSupplied':
+          this.hud.notice(`${this.soldierLabel(ev.targetId)} received ${COMFORT_LABELS[ev.item]} from the Supply Officer · +${Math.round(ev.morale)} morale · +${Math.round(ev.stamina * 100)}% stamina.`, 'good');
+          this.audio.play('ui');
+          break;
         case 'tankCrewBailedOut':
           this.hud.notice(`Enemy tank crew bailed out: ${ev.crewIds.length} survivors · ${ev.retreating} retreating, ${ev.fighting} fighting.`, 'warn');
           break;
@@ -949,8 +1047,14 @@ export class GameController {
           this.audio.play('heal');
           break;
         case 'advanceAvailable':
-          this.hud.notice(this.sim && (this.sim.state.runMode === 'operation' || this.sim.state.runMode === 'assault') ? operationOrders(this.sim.state) : 'All 15 waves repelled. Move the squad north to advance; the next map starts at wave 1.', 'good');
-          this.saveRun();
+          if (this.sim?.state.routePending) {
+            this.hud.notice('All 15 waves repelled. Choose a route to the next sector before marching north.', 'good');
+            this.saveRun();
+            this.openRouteChoice();
+          } else {
+            this.hud.notice(this.sim && (this.sim.state.runMode === 'operation' || this.sim.state.runMode === 'assault') ? operationOrders(this.sim.state) : 'All 15 waves repelled. Move the squad north to advance; the next map starts at wave 1.', 'good');
+            this.saveRun();
+          }
           break;
         case 'crossingBegan':
           this.hud.notice('The squad is marching north. No further wave will start on this map.', 'warn');
@@ -978,6 +1082,8 @@ export class GameController {
           }
           }
           this.hud.notice('Forward positions are lost: sandbags, trenches, bunkers, mortar pits, barbed wire and mines do not march.', 'warn');
+          const patients = this.sim?.state.personnel?.recovering.length ?? 0;
+          if (patients) this.hud.notice(`Field hospital · ${patients} recovering. Pause for the roster.`, 'warn');
           this.audio.play('horn');
           if (this.sim?.state.sectorSupplyPending) this.openSectorSupplyChoice();
           else if (this.sim?.state.campaignCountry && this.sim.state.phase === 'running') {
@@ -986,16 +1092,19 @@ export class GameController {
           }
           break;
         case 'breakthrough':
-          const unitLabel = ev.role === 'vehicle' ? 'vehicle' : ev.role === 'gun_truck' ? 'machine-gun truck' : ev.role === 'troop_transport' ? 'troop transport' : 'infantry';
+          const unitLabel = ev.role === 'vehicle' ? 'vehicle' : ev.role === 'gun_truck' ? 'machine-gun truck' : ev.role === 'jeep_transport' ? 'Jeep Transport' : ev.role === 'troop_transport' ? 'troop transport' : 'infantry';
           this.hud.notice(`Enemy ${unitLabel} broke through! Line integrity -${ev.damage}.`, 'error');
           this.audio.play('breakthrough');
+          break;
+        case 'jeepRouteUnreachable':
+          this.hud.notice(`${this.soldierLabel(ev.unitId)}: route stop D${ev.zoneIndex + 1} is unreachable. Clear or reset the route.`, 'warn');
           break;
         case 'unitDied':
           if (ev.team === 'friendly') {
             this.hud.notice(`${this.soldierLabel(ev.unitId)} lost.`, 'error');
             this.audio.play('explosion');
           } else {
-            if (ev.role === 'vehicle' || ev.role === 'troop_transport') this.audio.play('explosion');
+            if (ev.role === 'vehicle' || ev.role === 'troop_transport' || ev.role === 'jeep_transport') this.audio.play('explosion');
           }
           break;
         case 'satchelPlanted':
@@ -1046,7 +1155,7 @@ export class GameController {
         case 'specializationChosen':
           break;
         case 'mortarFired':
-          this.audio.play('mortar', (ev.from.x / CONFIG.field.width) * 2 - 1);
+          this.audio.play('mortar', (ev.from.x / this.metrics.width) * 2 - 1);
           break;
         case 'artilleryOrdered':
           this.hud.notice('Artillery ordered - it damages everything in the area, including friendlies.', 'warn');
@@ -1054,7 +1163,7 @@ export class GameController {
           break;
         case 'airSupportOrdered':
           this.hud.notice(`Air support ordered - ${ev.bombs} bombs incoming across the marked run. Bombs damage friendlies too.`, 'warn');
-          this.audio.play('airSupport', (ev.pos.x / CONFIG.field.width) * 2 - 1);
+          this.audio.play('airSupport', (ev.pos.x / this.metrics.width) * 2 - 1);
           this.saveRun();
           break;
         case 'flareDeployed':
@@ -1068,6 +1177,10 @@ export class GameController {
           this.saveRun();
           break;
         }
+        case 'wavePlanAdapted':
+          this.hud.notice(`Weather adaptation: Axis switch from ${wavePlans[ev.from][0]} to ${wavePlans[ev.to][0]}.`, 'warn');
+          this.saveRun();
+          break;
         case 'dayNightStarted':
           this.hud.notice(`Three waves cleared. The day/night cycle is now active.`, 'info');
           if (this.sim !== null) this.updateBattlefieldLabel(this.sim.state.weather);
@@ -1095,7 +1208,7 @@ export class GameController {
           this.audio.play('heal');
           break;
         case 'artilleryImpact':
-          this.audio.play(ev.delivery === 'airSupport' ? 'airBomb' : 'artillery', (ev.pos.x / CONFIG.field.width) * 2 - 1);
+          this.audio.play(ev.delivery === 'airSupport' ? 'airBomb' : 'artillery', (ev.pos.x / this.metrics.width) * 2 - 1);
           if (this.prefs.screenShake && !this.prefs.reducedMotion) this.renderer?.shake(6, 0.5, ev.pos);
           break;
         case 'explosion':
@@ -1104,20 +1217,20 @@ export class GameController {
           break;
         case 'shot': {
           if (ev.weapon === 'Flamethrower') {
-            this.audio.play('flame', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('flame', (ev.from.x / this.metrics.width) * 2 - 1);
           } else if (ev.weapon === 'Rifle grenade launcher') {
-            this.audio.play('mortar', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('mortar', (ev.from.x / this.metrics.width) * 2 - 1);
           } else if (ev.weapon === 'Panzerschreck' || ev.weapon === '57 mm M1 Anti-Tank Gun') {
-            this.audio.play('rocket', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('rocket', (ev.from.x / this.metrics.width) * 2 - 1);
           } else if (ev.shooterTeam === 'enemy' || ev.weapon === 'M1918A2 BAR' || ev.weapon === 'STEN Submachine Gun' || ev.weapon === 'M1A1 Thompson' || ev.weapon.includes('Tripod')) {
             // Only some shots audible to keep the mix restrained.
             if (ev.weapon !== 'M1918A2 BAR' || Math.random() < 0.35) {
-              this.audio.play(ev.weapon === 'MP 40' || ev.weapon === 'STEN Submachine Gun' || ev.weapon === 'M1A1 Thompson' ? 'smg' : ev.weapon.includes('M1919') || ev.weapon.includes('MG 42') || ev.weapon === 'M1918A2 BAR' ? 'mg' : 'rifle', (ev.from.x / CONFIG.field.width) * 2 - 1);
+              this.audio.play(ev.weapon === 'MP 40' || ev.weapon === 'STEN Submachine Gun' || ev.weapon === 'M1A1 Thompson' ? 'smg' : ev.weapon.includes('M1919') || ev.weapon.includes('MG 42') || ev.weapon === 'M1918A2 BAR' ? 'mg' : 'rifle', (ev.from.x / this.metrics.width) * 2 - 1);
             }
           } else if (ev.weapon === 'M1A1 Bazooka') {
-            this.audio.play('rocket', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('rocket', (ev.from.x / this.metrics.width) * 2 - 1);
           } else if (Math.random() < 0.5) {
-            this.audio.play('rifle', (ev.from.x / CONFIG.field.width) * 2 - 1);
+            this.audio.play('rifle', (ev.from.x / this.metrics.width) * 2 - 1);
           }
           break;
         }
@@ -1142,7 +1255,10 @@ export class GameController {
           this.saveRun();
           break;
         case 'structureDemolished':
-          this.hud.notice(ev.kind === 'bridge' ? 'Bridge demolished! The crossing is now water. Engineers can build a replacement pontoon.' : 'Bunker demolished! Its occupants have lost their cover.', 'error');
+          this.hud.notice(ev.kind === 'bridge' ? 'Bridge demolished! The crossing is now water. Engineers can build a replacement pontoon.'
+            : ev.kind === 'sandbag' ? 'Sandbags destroyed! The position has lost its cover.'
+              : ev.kind === 'trench' ? 'Trench collapsed! The position has lost its protection.'
+                : 'Bunker demolished! Its occupants have lost their cover.', 'error');
           if (ev.kind === 'bridge' && this.sim) this.terrainData = this.sim.terrainData();
           this.saveRun();
           break;
@@ -1154,11 +1270,11 @@ export class GameController {
           this.saveRun();
           break;
         case 'constructionCompleted':
-          this.hud.notice(`${ev.kind === 'barbedWire' ? 'Barbed wire' : ev.kind === 'sandbag' ? 'Sandbags' : ev.kind === 'trench' ? 'Trench' : ev.kind === 'bunker' ? 'Bunker' : ev.kind === 'mortarPit' ? 'Mortar pit' : ev.kind === 'bridge' ? 'Bridge' : 'Mine'} finished ${ev.kind === 'mine' ? 'laying' : 'construction'}.`, 'good');
+          this.hud.notice(`${ev.kind === 'barbedWire' ? 'Barbed wire' : ev.kind === 'sandbag' ? 'Sandbags' : ev.kind === 'shelter' ? 'Shelter' : ev.kind === 'trench' ? 'Trench' : ev.kind === 'bunker' ? 'Bunker' : ev.kind === 'mortarPit' ? 'Mortar pit' : ev.kind === 'bridge' ? 'Bridge' : 'Mine'} finished ${ev.kind === 'mine' ? 'laying' : 'construction'}.`, 'good');
           this.audio.play('ui');
           break;
         case 'constructionAbandoned': {
-          const label = ev.kind === 'barbedWire' ? 'Barbed wire' : ev.kind === 'sandbag' ? 'Sandbags' : ev.kind === 'trench' ? 'Trench' : ev.kind === 'bunker' ? 'Bunker' : ev.kind === 'mortarPit' ? 'Mortar pit' : ev.kind === 'bridge' ? 'Bridge' : 'Mine';
+          const label = ev.kind === 'barbedWire' ? 'Barbed wire' : ev.kind === 'sandbag' ? 'Sandbags' : ev.kind === 'shelter' ? 'Shelter' : ev.kind === 'trench' ? 'Trench' : ev.kind === 'bunker' ? 'Bunker' : ev.kind === 'mortarPit' ? 'Mortar pit' : ev.kind === 'bridge' ? 'Bridge' : 'Mine';
           this.hud.notice(
             `${label} abandoned - no engineer left to finish it.${ev.refund > 0 ? ` +${ev.refund} points back.` : ''}`,
             'warn',
@@ -1190,7 +1306,7 @@ export class GameController {
   private updateChatter(events: readonly SimEvent[]): void {
     const sim = this.sim;
     if (sim !== null && !sim.paused && sim.state.phase === 'running' && !this.radioTransmissionPending) {
-      const chatter = this.radio.consider(events, sim.state.units, sim.state.ticks, sim.state.weather, sim.state.campaignCountry, sim.state.scheduler.phase, sim.state.scheduler.waveIndex);
+      const chatter = this.radio.consider(events, sim.state.units, sim.state.ticks, sim.state.weather, sim.state.campaignCountry, sim.state.scheduler.phase, sim.state.scheduler.waveIndex, this.metrics);
       if (this.radio.takeBanterInterruption()) { this.audio.cancelChatter(false); this.hud.clearChatter(); }
       if (chatter !== null) {
         const caption = chatter.reply ? `${chatter.text} — ${this.soldierLabel(chatter.reply.speakerId)}: ${chatter.reply.text}` : chatter.text;
@@ -1355,7 +1471,7 @@ export class GameController {
   beginSmoke(): void {
     const selected = this.selectedUnits();
     if (selected.length !== 1 || (selected[0]!.smokeGrenades ?? 0) <= 0) {
-      this.hud.notice('Select one rifleman or engineer with smoke remaining.', 'warn');
+      this.hud.notice('Select a rifleman, engineer, or assault infantry soldier with smoke remaining.', 'warn');
       return;
     }
     this.setMode({ kind: 'smoke' });
@@ -1378,29 +1494,16 @@ export class GameController {
 
   cycleStance(): void {
     const sim = this.requireSim();
-    const selected = this.selectedUnits().filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
+    const selected = this.selectedUnits().filter((unit) => isInfantry(unit) && unit.aboardJeepId === undefined);
     if (sim === null || selected.length === 0) return;
-    const order = ['standing', 'crouching', 'prone'] as const;
-    const current = selected[0]!.stance ?? 'standing';
-    const stance = order[(order.indexOf(current) + 1) % order.length]!;
-    const result = sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance, crawling: false });
-    if (!result.ok) {
-      if (result.reason) this.hud.notice(result.reason, 'error');
-      return;
-    }
-    this.saveRun();
-  }
-
-  toggleCrawl(): void {
-    const sim = this.requireSim();
-    const selected = this.selectedUnits().filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
-    if (sim === null || selected.length === 0) return;
-    if (selected.some((unit) => unit.pinned)) {
-      this.hud.notice('Pinned soldiers cannot take a crawl order.', 'warn');
-      return;
-    }
-    const crawling = !selected.every((unit) => unit.crawling === true);
-    const result = sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance: selected[0]!.stance ?? 'standing', crawling });
+    const order = ['standing', 'crouching', 'prone', 'crawling'] as const;
+    const first = selected[0]!;
+    const current = first.crawling ? 'crawling' : first.stancePreference ?? first.stance ?? 'standing';
+    let next = order[(order.indexOf(current) + 1) % order.length]!;
+    if (next === 'crawling' && selected.some((unit) => unit.pinned)) next = 'standing';
+    const result = next === 'crawling'
+      ? sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance: 'prone', crawling: true })
+      : sim.command({ type: 'posture', unitIds: selected.map((unit) => unit.id), stance: next, crawling: false });
     if (!result.ok) {
       if (result.reason) this.hud.notice(result.reason, 'error');
       return;
@@ -1410,7 +1513,7 @@ export class GameController {
 
   toggleRun(): void {
     const sim = this.requireSim();
-    const selected = this.selectedUnits().filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
+    const selected = this.selectedUnits().filter((unit) => isInfantry(unit) && unit.aboardJeepId === undefined);
     if (sim === null || !selected.length) return;
     const pace = selected.some((unit) => unit.movementPace === 'run') ? 'walk' : 'run';
     const result = sim.command({ type: 'pace', unitIds: selected.map((unit) => unit.id), pace });
@@ -1455,7 +1558,7 @@ export class GameController {
     const sim = this.requireSim();
     const selected = this.selectedUnits().filter((unit) => isPatrolRole(unit.role));
     if (!sim || !selected.length) return;
-    if (selected.every((unit) => unit.patrol)) {
+    if (selected.every((unit) => unit.patrol && unit.patrol.mode !== 'defend')) {
       const result = sim.command({ type: 'stopPatrol', unitIds: selected.map((unit) => unit.id) });
       if (result.ok) this.saveRun();
       else if (result.reason) this.hud.notice(result.reason, 'warn');
@@ -1464,10 +1567,154 @@ export class GameController {
     this.setMode({ kind: 'patrol', unitIds: selected.filter((unit) => !unit.pinned).map((unit) => unit.id) });
   }
 
+  toggleDefend(): void {
+    if (this.mode.kind === 'defend') { this.cancelMode(); return; }
+    const sim = this.requireSim();
+    const selected = this.selectedUnits().filter(isInfantry);
+    if (!sim || !selected.length) return;
+    if (selected.every((unit) => unit.patrol?.mode === 'defend')) {
+      const result = sim.command({ type: 'stopPatrol', unitIds: selected.map((unit) => unit.id) });
+      if (result.ok) {
+        this.hud.notice('Defensive sector released. Soldiers hold their current positions.', 'info');
+        this.saveRun();
+      } else if (result.reason) this.hud.notice(result.reason, 'warn');
+      return;
+    }
+    this.setMode({ kind: 'defend', unitIds: selected.filter((unit) => !unit.pinned).map((unit) => unit.id) });
+  }
+
+  /** Start or finish placing a Jeep's numbered pickup/drop-off zones. */
+  beginJeepRoute(): void {
+    if (this.mode.kind === 'jeepRoute') { this.cancelMode(); return; }
+    const sim = this.requireSim();
+    if (!sim) return;
+    const jeeps = this.selectedUnits().filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && !unit.dead && unit.crossed !== true);
+    if (jeeps.length !== 1) {
+      this.hud.notice('Select one Jeep Transport to set up its route.', 'warn');
+      return;
+    }
+    this.setMode({ kind: 'jeepRoute', jeepId: jeeps[0]!.id, reset: true, placed: 0 });
+    this.hud.notice(`Route setup: click to place D1, then at least D2 to start the loop; up to D${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones. Every zone is a pickup and drop-off stop. Right-click or Esc finishes.`, 'info');
+  }
+
+  clearJeepRoute(): void {
+    const sim = this.requireSim();
+    if (!sim) return;
+    const jeeps = this.selectedUnits().filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && unit.jeepRoute !== undefined);
+    if (jeeps.length === 0) {
+      this.hud.notice('Select a routed Jeep Transport to clear its route.', 'warn');
+      return;
+    }
+    let cleared = 0, reason = '';
+    for (const jeep of jeeps) {
+      const result = sim.command({ type: 'clearJeepRoute', transportId: jeep.id });
+      if (result.ok) cleared++;
+      else if (result.reason) reason = result.reason;
+    }
+    if (cleared > 0) {
+      if (this.mode.kind === 'jeepRoute') this.cancelMode();
+      this.hud.notice(cleared === 1 ? 'Jeep route cleared. The Jeep can now be driven manually.' : 'Selected Jeep routes cleared.', 'info');
+      this.saveRun();
+    } else if (reason) this.hud.notice(reason, 'warn');
+  }
+
+  setJeepDropoff(dropoff: number): void {
+    const sim = this.requireSim();
+    if (!sim) return;
+    const units = this.selectedUnits().filter((unit) => unit.team === 'friendly' && isInfantry(unit)
+      && unit.role !== 'at_gun' && unit.aboardJeepId === undefined);
+    if (units.length === 0) {
+      this.hud.notice('Select living infantry to choose a Jeep drop-off.', 'warn');
+      return;
+    }
+    const result = sim.command({ type: 'setJeepDropoff', unitIds: units.map((unit) => unit.id), dropoff: dropoff > 0 ? dropoff : null });
+    if (result.ok) {
+      this.hud.notice(dropoff > 0
+        ? `Drop-off ${dropoff} selected for ${units.length} soldier${units.length === 1 ? '' : 's'}.`
+        : 'Drop-off cleared.', 'info');
+      this.saveRun();
+    } else if (result.reason) this.hud.notice(result.reason, 'warn');
+  }
+
+  /** Board nearby infantry when a Jeep is selected, or the nearest Jeep for selected infantry. */
+  boardTransport(): void {
+    const sim = this.requireSim();
+    if (!sim) return;
+    const selected = this.selectedUnits();
+    const distance = (a: Unit, b: Unit): number => Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y);
+    const range = CONFIG.jeepTransport.boardRange, capacity = CONFIG.jeepTransport.capacity;
+    const jeeps = selected.filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport');
+    let jeep: Unit | undefined;
+    let boardIds: number[];
+    if (jeeps.length > 0) {
+      jeep = jeeps[0]!;
+      if (jeep.pinned) { this.hud.notice('The Jeep is pinned and cannot take passengers.', 'warn'); return; }
+      const room = capacity - (jeep.jeepPassengers?.length ?? 0);
+      if (room <= 0) { this.hud.notice(`The Jeep is full (${capacity}/${capacity} passengers).`, 'warn'); return; }
+      boardIds = sim.state.units
+        .filter((unit) => unit.team === 'friendly' && unit.id !== jeep!.id && unit.health > 0 && !unit.dead && !unit.crossed
+          && unit.aboardJeepId === undefined && !unit.pinned && !unit.buildingPosition && !unit.buildingOrder
+          && isInfantry(unit) && unit.role !== 'at_gun' && distance(unit, jeep!) <= range)
+        .sort((a, b) => distance(a, jeep!) - distance(b, jeep!) || a.id - b.id)
+        .slice(0, room).map((unit) => unit.id);
+      if (boardIds.length === 0) {
+        this.hud.notice(`No unpinned infantry within ${Math.round(range)}px of the Jeep.`, 'warn');
+        return;
+      }
+    } else {
+      const infantry = selected.filter((unit) => unit.team === 'friendly' && isInfantry(unit) && unit.role !== 'at_gun'
+        && unit.health > 0 && unit.aboardJeepId === undefined && !unit.pinned && !unit.buildingPosition && !unit.buildingOrder);
+      if (infantry.length === 0) {
+        this.hud.notice('Select infantry near a Jeep, or select a Jeep Transport.', 'warn');
+        return;
+      }
+      const pivot = infantry[0]!;
+      jeep = sim.state.units
+        .filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && unit.health > 0 && !unit.dead && !unit.crossed
+          && !unit.pinned && distance(unit, pivot) <= range)
+        .sort((a, b) => distance(a, pivot) - distance(b, pivot) || a.id - b.id)[0];
+      if (!jeep) {
+        this.hud.notice(`Bring the selected infantry within ${Math.round(range)}px of a Jeep Transport.`, 'warn');
+        return;
+      }
+      boardIds = infantry.map((unit) => unit.id);
+    }
+    const result = sim.command({ type: 'boardTransport', transportId: jeep.id, unitIds: boardIds });
+    if (!result.ok) {
+      if (result.reason) this.hud.notice(result.reason, 'warn');
+      return;
+    }
+    if (!selected.some((unit) => unit.id === jeep!.id)) this.setSelection([jeep.id]);
+    this.hud.notice(`${jeep.jeepPassengers?.length ?? 0}/${capacity} infantry aboard the Jeep. Select the Jeep to drive.`, 'info');
+    this.saveRun();
+  }
+
+  unloadTransport(): void {
+    const sim = this.requireSim();
+    if (!sim) return;
+    const jeeps = this.selectedUnits().filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport');
+    if (jeeps.length === 0) {
+      this.hud.notice('Select a Jeep Transport to unload its passengers.', 'warn');
+      return;
+    }
+    let unloaded = 0;
+    let reason = '';
+    for (const jeep of jeeps) {
+      if ((jeep.jeepPassengers?.length ?? 0) === 0) continue;
+      const result = sim.command({ type: 'unloadTransport', transportId: jeep.id });
+      if (result.ok) unloaded++;
+      else if (result.reason) reason = result.reason;
+    }
+    if (unloaded > 0) {
+      this.hud.notice(unloaded === 1 ? 'Passengers unloaded.' : 'Passengers unloaded from the selected Jeeps.', 'info');
+      this.saveRun();
+    } else this.hud.notice(reason || 'No passengers are aboard the selected Jeep.', 'warn');
+  }
+
   toggleVehicleHeadlights(): void {
     const sim = this.sim;
     if (sim === null) return;
-    const vehicles = this.selectedUnits().filter((unit) => unit.role === 'gun_truck' || unit.role === 'vehicle');
+    const vehicles = this.selectedUnits().filter((unit) => unit.role === 'gun_truck' || unit.role === 'vehicle' || unit.role === 'jeep_transport');
     if (vehicles.length === 0) return;
     const on = vehicles.some((unit) => unit.headlightsOn === false);
     const result = sim.command({ type: 'headlights', unitIds: vehicles.map((unit) => unit.id), on });
@@ -1475,6 +1722,17 @@ export class GameController {
       this.hud.notice(on
         ? 'Headlights on · normal speed at night, but easier for enemies to spot and hit.'
         : 'Headlights off · concealed at night, but movement is 25% slower.', 'info');
+      this.saveRun();
+    } else if (result.reason) this.hud.notice(result.reason, 'error');
+  }
+
+  promoteSelected(): void {
+    const sim = this.sim, selected = this.selectedUnits();
+    if (!sim || selected.length !== 1) return;
+    const unit = selected[0]!;
+    const result = sim.command({ type: 'promote', unitId: unit.id });
+    if (result.ok) {
+      this.hud.notice(`${this.soldierLabel(unit.id)} promoted to squad leader.`, 'good');
       this.saveRun();
     } else if (result.reason) this.hud.notice(result.reason, 'error');
   }
@@ -1493,7 +1751,7 @@ export class GameController {
   beginRecruitment(role: FriendlyRole): void {
     const sim = this.requireSim();
     if (!sim || sim.paused || sim.state.phase !== 'running') return;
-    if (sim.state.units.filter((unit) => unit.team === 'friendly' && !unit.dead && unit.health > 0 && !unit.crossed).length >= CONFIG.caps.friendly) {
+    if (sim.rosterSize >= this.metrics.profile.maxSquad) {
       this.hud.notice('Squad is at capacity.', 'warn'); return;
     }
     this.cancelMode();
@@ -1504,12 +1762,13 @@ export class GameController {
       sim.paused = false; this.accumulator = 0; this.overlayOpen = false;
       this.hud.setPausedBadge(false);
     };
+    const existingSameRole = friendlyRoleCount(sim.state.units, role);
     this.menus.recruitment.show(role, sim.state.points, (build) => {
       close();
       if (this.sim !== sim) return;
       this.setMode({ kind: 'recruit', role, build });
       this.hud.notice('Build prepared. Click the southern deployment zone to issue this soldier. Esc cancels without spending points.', 'info');
-    }, close);
+    }, close, existingSameRole);
   }
 
   withdrawSoldier(unitId: number): void {
@@ -1654,11 +1913,34 @@ export class GameController {
       .map((u) => u.id);
     this.setSelection(wasAdditive ? [...this.selectionIds, ...inside] : inside);
     const speaker = sim.state.units.find((unit) => unit.id === inside[0]);
-    if (speaker) this.audio.acknowledgeSelection(speaker.id, (speaker.pos.x / CONFIG.field.width) * 2 - 1);
+    if (speaker) this.audio.acknowledgeSelection(speaker.id, (speaker.pos.x / this.metrics.width) * 2 - 1);
   }
 
   /** Execute a placement or targeting mode's click. */
   private applyModeClick(sim: Simulation, pos: { x: number; y: number }): void {
+    if (this.mode.kind === 'jeepRoute') {
+      const mode = this.mode;
+      const result = sim.command({ type: 'setJeepRouteZone', transportId: mode.jeepId, pos, reset: mode.reset });
+      if (!result.ok) {
+        if (result.reason) this.hud.notice(result.reason, 'warn');
+        return;
+      }
+      const jeep = sim.state.units.find((unit) => unit.id === mode.jeepId);
+      const route = jeep?.jeepRoute;
+      if (!route) { this.cancelMode(); return; }
+      const placed = route.dropoffs.length;
+      if (placed >= CONFIG.jeepTransport.maxDropoffs) {
+        this.cancelMode();
+        this.hud.notice(`Jeep route set: ${placed} numbered drop-off zones (D1–D${placed}).`, 'good');
+      } else {
+        this.setMode({ ...mode, reset: false, placed });
+        this.hud.notice(placed === 1
+          ? 'Drop-off zone D1 placed. Click to place D2 — at least two zones start the loop.'
+          : `Drop-off zone D${placed} placed. Click for D${placed + 1}, or right-click/Esc to finish.`, 'info');
+      }
+      this.saveRun();
+      return;
+    }
     if (this.mode.kind === 'move') {
       if (this.orderMoveGroup(this.selectedUnits().map((unit) => unit.id), pos)) this.cancelMode();
       return;
@@ -1677,18 +1959,23 @@ export class GameController {
       } else if (result.reason) this.hud.notice(result.reason, 'warn');
       return;
     }
-    if (this.mode.kind === 'patrol') {
+    if (this.mode.kind === 'patrol' || this.mode.kind === 'defend') {
+      const defending = this.mode.kind === 'defend';
       if (sim.paused) { this.hud.notice('Orders are locked while paused.', 'warn'); return; }
       if (!this.mode.origin) {
-        if (pos.x < 4 || pos.y < 4 || pos.x > CONFIG.field.width - 4 || pos.y > CONFIG.field.height - 4) {
-          this.hud.notice('Mark the patrol area inside the battlefield.', 'warn'); return;
+        if (pos.x < 4 || pos.y < 4 || pos.x > this.metrics.width - 4 || pos.y > this.metrics.height - 4) {
+          this.hud.notice(`Mark the ${defending ? 'defensive sector' : 'patrol area'} inside the battlefield.`, 'warn'); return;
         }
         this.setMode({ ...this.mode, origin: { ...pos } });
         return;
       }
-      const result = sim.command({ type: 'patrol', unitIds: this.mode.unitIds, from: this.mode.origin, to: pos });
+      const result = defending
+        ? sim.command({ type: 'defend', unitIds: this.mode.unitIds, from: this.mode.origin, to: pos })
+        : sim.command({ type: 'patrol', unitIds: this.mode.unitIds, from: this.mode.origin, to: pos });
       if (result.ok) {
-        this.hud.notice('Patrol assigned. Soldiers pause to fight or treat wounded, then resume. A move order cancels patrol.', 'good');
+        this.hud.notice(defending
+          ? 'Defensive sector assigned. Soldiers hold the marked area and shift positions as threats change. A move order cancels defense.'
+          : 'Patrol assigned. Soldiers pause to fight or treat wounded, then resume. A move order cancels patrol.', 'good');
         this.cancelMode(); this.saveRun();
       } else if (result.reason) this.hud.notice(result.reason, 'warn');
       return;
@@ -1720,6 +2007,17 @@ export class GameController {
       const result = sim.command({ type: 'sandbag', pos });
       if (result.ok) {
         this.hud.notice(`Engineer started sandbag construction (${CONFIG.construction.sandbagSeconds}s). Stay within ${CONFIG.construction.engineerRange}px.`, 'info');
+        this.saveRun();
+        this.cancelMode();
+      } else if (result.reason) {
+        this.hud.notice(result.reason, 'error');
+      }
+      return;
+    }
+    if (this.mode.kind === 'shelter') {
+      const result = sim.command({ type: 'shelter', pos });
+      if (result.ok) {
+        this.hud.notice(`Engineer started shelter construction (${CONFIG.construction.shelterSeconds}s). Protects infantry from weather; can be combined with sandbags or trenches. Stay within ${CONFIG.construction.engineerRange}px.`, 'info');
         this.saveRun();
         this.cancelMode();
       } else if (result.reason) {
@@ -1875,7 +2173,7 @@ export class GameController {
       const previousPaths = targets.map((unit) => unit.path);
       if (this.orderMoveGroup(targets.map((u) => u.id), { x: worldX, y: worldY })) {
         const infantry = targets.filter((unit, index) => unit.path !== previousPaths[index]
-          && unit.role !== 'vehicle' && unit.role !== 'gun_truck');
+          && isInfantry(unit) && unit.aboardJeepId === undefined);
         if (infantry.length) {
           const result = this.sim!.command({ type: 'pace', unitIds: infantry.map((unit) => unit.id), pace: run ? 'run' : 'walk' });
           if (!result.ok && run && result.reason) this.hud.notice(result.reason, 'warn');
@@ -1904,7 +2202,7 @@ export class GameController {
     }
     const sim = this.sim;
     const terrainData = this.terrainData;
-    if (sim === null || terrainData === null || worldX < 0 || worldY < 0 || worldX >= CONFIG.field.width || worldY >= CONFIG.field.height) {
+    if (sim === null || terrainData === null || worldX < 0 || worldY < 0 || worldX >= this.metrics.width || worldY >= this.metrics.height) {
       this.hud.showTerrainTooltip(null);
       return;
     }
@@ -1942,7 +2240,7 @@ export class GameController {
           : Math.hypot(worldX - site.pos.x, worldY - site.pos.y) <= 22;
       if (nearSite) {
         const progress = Math.round((1 - site.ticksRemaining / site.totalTicks) * 100);
-        const label = site.kind === 'barbedWire' ? 'Barbed wire under construction' : site.kind === 'trench' ? 'Trench under construction' : site.kind === 'mine' ? 'Mine being laid' : site.kind === 'bunker' ? 'Bunker under construction' : site.kind === 'mortarPit' ? 'Mortar pit under construction' : site.kind === 'bridge' ? 'Bridge under construction' : 'Sandbags under construction';
+        const label = site.kind === 'barbedWire' ? 'Barbed wire under construction' : site.kind === 'shelter' ? 'Shelter under construction' : site.kind === 'trench' ? 'Trench under construction' : site.kind === 'mine' ? 'Mine being laid' : site.kind === 'bunker' ? 'Bunker under construction' : site.kind === 'mortarPit' ? 'Mortar pit under construction' : site.kind === 'bridge' ? 'Bridge under construction' : 'Sandbags under construction';
         this.hud.showTerrainTooltip({ title: label, detail: `${progress}% complete. The Combat Support Engineer must stay nearby.` }, worldX, worldY);
         return;
       }
@@ -1959,6 +2257,12 @@ export class GameController {
         return;
       }
     }
+    for (const shelter of state.shelters) {
+      if (Math.abs(worldX - shelter.pos.x) <= CONFIG.shelter.halfLength + 4 && Math.abs(worldY - shelter.pos.y) <= CONFIG.shelter.halfDepth + 4) {
+        this.hud.showTerrainTooltip({ title: 'Shelter', detail: 'Protects nearby infantry from rain, snow, fog and weather exposure. It gives no cover from fire; combine it with sandbags or a trench for fighting cover.' }, worldX, worldY);
+        return;
+      }
+    }
     for (const sandbag of state.sandbags) {
       if (Math.hypot(worldX - sandbag.pos.x, worldY - sandbag.pos.y) <= 20) {
         this.hud.showTerrainTooltip({ title: 'Sandbags', detail: 'Cover soldiers behind the bags from fire arriving from the north.' }, worldX, worldY);
@@ -1971,7 +2275,7 @@ export class GameController {
       const w = building.cols * CONFIG.terrain.cell;
       const h = building.rows * CONFIG.terrain.cell;
       if (worldX < building.pos.x || worldX > building.pos.x + w || worldY < building.pos.y || worldY > building.pos.y + h) continue;
-      const kindLabel = BUILDING_KIND_LABELS[building.kind];
+      const kindLabel = (isNorthAfricanCountry(state.campaignCountry) ? NORTH_AFRICAN_BUILDING_KIND_LABELS : BUILDING_KIND_LABELS)[building.kind];
       if (building.destroyed) {
         this.hud.showTerrainTooltip({
           title: `${building.name} (ruin)`,
@@ -2049,11 +2353,11 @@ export class GameController {
       info = { title: field ? names[field.crop] : 'Farmland', detail: groundKind === TERRAIN_KIND.orchard ? 'Planted tree rows are passable. Foliage slows and conceals soldiers, and makes shots across the row less accurate.' : 'Cultivated ground is passable. Tree cover slows and conceals soldiers, and makes shots across foliage less accurate.' };
     } else {
       const y = row * terrain.cell + terrain.cell / 2;
-      if ((terrainData.settingId === 1 || terrainData.settingId === 4) && (idx * 31 + row * 11) % 211 === 17 && Math.abs(y - CONFIG.lineY) > 30) {
+      if ((terrainData.settingId === 1 || terrainData.settingId === 4) && (idx * 31 + row * 11) % 211 === 17 && Math.abs(y - this.metrics.lineY) > 30) {
         info = { title: 'Haystack', detail: 'Farm scenery only. This ground remains passable.' };
-      } else if ((idx * 17 + row * 13) % 67 === 7 && Math.abs(y - CONFIG.lineY) > 46) {
+      } else if ((idx * 17 + row * 13) % 67 === 7 && Math.abs(y - this.metrics.lineY) > 46) {
         info = { title: 'Supply crate', detail: 'Scenery only; this ground remains passable and the crate cannot be collected.' };
-      } else if ((idx * 23 + row * 7) % 31 === 5 && Math.abs(y - CONFIG.lineY) > 30) {
+      } else if ((idx * 23 + row * 7) % 31 === 5 && Math.abs(y - this.metrics.lineY) > 30) {
         info = { title: 'Field grass', detail: 'Open ground with no cover.' };
       } else {
         info = { title: 'Open field', detail: 'Passable terrain with no cover.' };
@@ -2101,8 +2405,27 @@ export class GameController {
   private currentPreview(): PreviewInfo | null {
     const sim = this.sim;
     if (sim === null || sim.paused || this.mode.kind === 'none') return null;
+    const state = sim.state;
     const pos = this.pointerPos;
+    const key = `${pos.x}|${pos.y}|${state.ticks}|${state.seed}|${state.points}|${state.units.length}|${state.constructionSites.length}|${this.selectionIds.join(',')}|${sim.orders.revision}|${JSON.stringify(this.mode)}`;
+    if (this.previewState === state && this.previewKey === key) return this.previewValue;
+    const preview = this.computePreview(sim, pos);
+    this.previewState = state;
+    this.previewKey = key;
+    this.previewValue = preview;
+    return preview;
+  }
+
+  private computePreview(sim: Simulation, pos: { x: number; y: number }): PreviewInfo | null {
     if (this.mode.kind === 'move') return null;
+    if (this.mode.kind === 'jeepRoute') {
+      const mode = this.mode;
+      const jeep = sim.state.units.find((unit) => unit.id === mode.jeepId && unit.team === 'friendly'
+        && unit.role === 'jeep_transport' && !unit.dead && unit.crossed !== true);
+      if (!jeep) return null;
+      const check = sim.validateJeepRouteZone(jeep.id, pos, mode.reset);
+      return { kind: 'jeepRoute', pos, valid: check.ok, reason: check.reason };
+    }
     if (this.mode.kind === 'suppress') {
       const check = sim.validateSuppression(this.mode.unitId, pos);
       return { kind: 'suppress', pos, valid: check.ok, reason: check.reason };
@@ -2112,54 +2435,37 @@ export class GameController {
       const arc = this.mode.arcDegrees;
       return { kind: 'ambush', pos, valid: units.length === this.mode.unitIds.length && units.every((unit) => !unit.pinned && !unit.buildingOrder
         && (unit.upgradeTimer ?? 0) === 0 && Math.hypot(pos.x - unit.pos.x, pos.y - unit.pos.y) >= 8
-        && !sim.state.constructionSites.some((site) => site.builderId === unit.id)) && pos.x >= 0 && pos.y >= 0 && pos.x <= CONFIG.field.width && pos.y <= CONFIG.field.height,
+        && !sim.state.constructionSites.some((site) => site.builderId === unit.id)) && pos.x >= 0 && pos.y >= 0 && pos.x <= this.metrics.width && pos.y <= this.metrics.height,
         ambushArcs: units.map((unit) => ({ origin: { ...unit.pos }, ...ambushShape(unit.pos, pos, sim.weaponOf(unit)!.range, arc) })) };
     }
-    if (this.mode.kind === 'patrol') {
+    if (this.mode.kind === 'patrol' || this.mode.kind === 'defend') {
       const area = this.mode.origin ? patrolArea(this.mode.origin, pos) : undefined;
-      return { kind: 'patrol', pos, patrolArea: area, valid: area ? validPatrolArea(area) : true };
+      return {
+        kind: this.mode.kind,
+        pos,
+        patrolArea: area,
+        valid: area ? validPatrolArea(area, this.metrics) : true,
+      };
     }
     if (this.mode.kind === 'recruit') {
       const check = sim.validatePlacement('recruit', pos, this.mode.role);
-      const prepared = recruitBuild(sim.content, this.mode.role, this.mode.build);
+      const prepared = recruitBuild(sim.content, this.mode.role, this.mode.build, friendlyRoleCount(sim.state.units, this.mode.role));
       const reason = 'error' in prepared ? prepared.error : sim.state.points < prepared.cost ? `Costs ${prepared.cost} points` : check.reason;
       return { kind: 'recruit', role: this.mode.role, pos, cost: 'cost' in prepared ? prepared.cost : undefined, valid: check.ok && reason === '', reason };
     }
-    if (this.mode.kind === 'barbedWire') {
-      const check = sim.validatePlacement('barbedWire', pos);
+    const kind = this.mode.kind;
+    if (kind === 'barbedWire' || kind === 'sandbag' || kind === 'shelter' || kind === 'trench'
+      || kind === 'bunker' || kind === 'bridge' || kind === 'mortarPit' || kind === 'mine') {
+      const mineKind = this.mode.kind === 'mine' ? this.mode.mineKind : undefined;
+      const check = sim.validatePlacement(kind, pos, undefined, mineKind);
       const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'barbedWire', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'sandbag') {
-      const check = sim.validatePlacement('sandbag', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'sandbag', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'trench') {
-      const check = sim.validatePlacement('trench', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'trench', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'bunker') {
-      const check = sim.validatePlacement('bunker', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'bunker', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'bridge') {
-      const check = sim.validatePlacement('bridge', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      const shape = sim.bridgeShapeAt(pos);
-      return { kind: 'bridge', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange, bridgeAxis: shape?.axis, bridgeHalfWidth: shape?.halfWidth, bridgeHalfLength: shape?.halfLength };
-    }
-    if (this.mode.kind === 'mortarPit') {
-      const check = sim.validatePlacement('mortarPit', pos);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'mortarPit', pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
-    }
-    if (this.mode.kind === 'mine') {
-      const check = sim.validatePlacement('mine', pos, undefined, this.mode.mineKind);
-      const engineer = sim.nearestAvailableEngineer(pos);
-      return { kind: 'mine', mineKind: this.mode.mineKind, pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
+      if (kind === 'bridge') {
+        const shape = sim.bridgeShapeAt(pos);
+        return { kind, pos, valid: check.ok, reason: check.reason, engineerPos: engineer?.pos,
+          engineerRange: CONFIG.construction.engineerRange, bridgeAxis: shape?.axis, bridgeHalfWidth: shape?.halfWidth, bridgeHalfLength: shape?.halfLength };
+      }
+      return { kind, ...(kind === 'mine' ? { mineKind } : {}), pos, valid: check.ok, reason: check.reason,
+        engineerPos: engineer?.pos, engineerRange: CONFIG.construction.engineerRange };
     }
     if (this.mode.kind === 'artillery') {
       const check = sim.validatePlacement('artillery', pos);
@@ -2168,16 +2474,16 @@ export class GameController {
     if (this.mode.kind === 'airSupport') {
       const halfRun = (CONFIG.airSupport.bombCount - 1) * CONFIG.airSupport.bombSpacing / 2;
       const target = {
-        x: Math.min(CONFIG.field.width - CONFIG.spawnMargin - halfRun, Math.max(CONFIG.spawnMargin + halfRun, pos.x)),
-        y: Math.min(CONFIG.field.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
+        x: Math.min(this.metrics.width - CONFIG.spawnMargin - halfRun, Math.max(CONFIG.spawnMargin + halfRun, pos.x)),
+        y: Math.min(this.metrics.height - 10, Math.max(CONFIG.spawnMargin * 3, pos.y)),
       };
       const check = sim.validatePlacement('airSupport', target);
       return { kind: 'airSupport', pos: target, valid: check.ok, reason: check.reason };
     }
     if (this.mode.kind === 'flare') {
       const target = {
-        x: Math.min(CONFIG.field.width - 4, Math.max(4, pos.x)),
-        y: Math.min(CONFIG.field.height - 4, Math.max(4, pos.y)),
+        x: Math.min(this.metrics.width - 4, Math.max(4, pos.x)),
+        y: Math.min(this.metrics.height - 4, Math.max(4, pos.y)),
       };
       const check = sim.validatePlacement('flare', target);
       return { kind: 'flare', pos: target, valid: check.ok, reason: check.reason };
@@ -2202,7 +2508,7 @@ export class GameController {
     if (this.mode.kind === 'smoke') {
       const thrower = this.selectedUnits()[0];
       if (thrower === undefined) return null;
-      const inBounds = pos.x >= 4 && pos.y >= 4 && pos.x <= CONFIG.field.width - 4 && pos.y <= CONFIG.field.height - 4;
+      const inBounds = pos.x >= 4 && pos.y >= 4 && pos.x <= this.metrics.width - 4 && pos.y <= this.metrics.height - 4;
       const valid = thrower.health > 0
         && !thrower.pinned
         && thrower.crossed !== true
@@ -2219,9 +2525,12 @@ export class GameController {
 
   saveRun(): void {
     if (this.sim === null || this.sim.state.phase !== 'running') return;
-    if (saveSnapshot(this.storage, this.sim.snapshot())) {
-      this.lastSaveTick = this.sim.state.ticks;
-    }
+    const ticks = this.sim.state.ticks;
+    // The memory fallback still records the snapshot when persistent storage
+    // rejects it. Advance the autosave clock either way so a failed write is
+    // retried at the normal cadence instead of on every frame.
+    saveSnapshot(this.storage, this.sim.snapshot());
+    this.lastSaveTick = ticks;
     if (this.storage.consumeMemoryNotice()) {
       this.hud.notice('Storage unavailable - progress kept in memory for this session only.', 'warn');
     }
@@ -2261,7 +2570,7 @@ function secSafe(seconds: number): number {
 /** Role metadata for the recruitment UI. */
 export function roleCatalog(): Array<{ role: FriendlyRole; label: string; cost: number; blurb: string }> {
   const content = getContent();
-  const roles: FriendlyRole[] = ['rifleman', 'mg', 'medic', 'supply_officer', 'at', 'sniper', 'engineer', 'radio_engineer', 'officer', 'mortarman', 'gun_truck', 'scout', 'heavy_mg', 'assault_infantry', 'at_gun', 'grenadier', 'flamethrower'];
+  const roles: FriendlyRole[] = ['rifleman', 'mg', 'medic', 'supply_officer', 'at', 'sniper', 'engineer', 'radio_engineer', 'officer', 'mortarman', 'gun_truck', 'jeep_transport', 'scout', 'heavy_mg', 'assault_infantry', 'at_gun', 'grenadier', 'flamethrower'];
   return roles.map((role) => ({
     role,
     label: content.friendly[role].label,

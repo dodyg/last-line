@@ -10,7 +10,7 @@ describe('bundled soldier phrases', () => {
   it('ships a real audio asset for every catalog entry', () => {
     expect(LULL_BANTER).toHaveLength(102);
     expect(LULL_MONOLOGUES).toHaveLength(18);
-    expect(SOLDIER_VOICE_CLIPS).toHaveLength(98 + LULL_BANTER.length * 4 + LULL_MONOLOGUES.length * 2);
+    expect(SOLDIER_VOICE_CLIPS).toHaveLength(214 + LULL_BANTER.length * 4 + LULL_MONOLOGUES.length * 2);
     expect(new Set(SOLDIER_VOICE_CLIPS.map((clip) => clip.id)).size).toBe(SOLDIER_VOICE_CLIPS.length);
     for (const clip of SOLDIER_VOICE_CLIPS) {
       expect(clip.url, clip.id).toMatch(/\.wav/);
@@ -33,6 +33,23 @@ describe('bundled soldier phrases', () => {
           expect(clip?.voice).toBe(soldierVoice(speaker));
         }
       }
+    }
+  });
+
+  it('records the added weather and field chatter in both soldier voices', () => {
+    const lines = [
+      'Cold beans again. I would trade my next leave for a hot stew.',
+      'Not a cloud in the sky. Pity the rations are still cold and the coffee is worse.',
+      'Snow in my sights, ice in my boots, and cold beans in my tin.',
+      'If this rain keeps up, we will be eating soup without a bowl.',
+      'I would kill for a hot meal that did not come from a tin.',
+      'The battery is dry. The rations are not. Guess which one I trust.',
+      'Half the company is complaining about the food and the other half about the rain.',
+    ];
+    for (const text of lines) for (const speaker of [0, 1]) {
+      const clip = selectSoldierClip(text, 'ambient', speaker, 0, true);
+      expect(clip?.text).toBe(text);
+      expect(clip?.voice).toBe(soldierVoice(speaker));
     }
   });
 

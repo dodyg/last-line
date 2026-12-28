@@ -1,0 +1,47 @@
+namespace lastline
+
+test "landscape water follows channel widths and bridge axis" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [10], blocked: [0] }
+    let zones = GenZones { hasRiver: true, river: RiverZone { cx: 12.0, cy: 12.0, halfWidth: 6.0, halfLength: 12.0 } }
+    let mesh: Vec<f32> = []
+    let path: Vec<Point> = [Point { x: 0.0, y: 12.0 }, Point { x: 24.0, y: 12.0 }]
+    channel_mesh(mut mesh, grid, zones, 11, path, 4.0, "summer")
+    assert mesh.len() == 12 * 24
+    assert mesh[1] == 12.0 && mesh[mesh.len() - 3] == 21.0
+    let bridge = RiverBridge { x: 12.0, y: 12.0, axis: 1, kind: "timber", halfWidth: 4.0, halfLength: 10.0 }
+    let start = mesh.len()
+    bridge_mesh(mut mesh, grid, bridge)
+    assert mesh[start] == 8.0 && mesh[start + 1] == 2.0 && mesh[start + 2] > mesh[2]
+    bridge.axis = 0
+    let second = mesh.len()
+    bridge_mesh(mut mesh, grid, bridge)
+    assert mesh[second] == 2.0 && mesh[second + 1] == 8.0
+}
+
+test "landscape gardens and crops retain season and furrow direction" {
+    let grid = Grid { cols: 1, rows: 1, cell: 24, kinds: [18], blocked: [0],
+        elevation: Elevation { cols: 2, rows: 2, cell: 24, heights: [0.0, 0.0, 0.0, 0.0] } }
+    let summer = regional_mesh(grid, 0, "summer")
+    let winter = regional_mesh(grid, 0, "winter")
+    assert summer.len() > 24 && winter.len() == summer.len()
+    assert summer[summer.len() - 1] != winter[winter.len() - 1]
+    let fields: Vec<GenField> = [GenField { col: 0, row: 0, cols: 1, rows: 1, vertical: false, crop: 0 }]
+    let p = Point { x: 12.0, y: 12.0 }
+    assert field_pigment(fields, p, "summer", 0) == 0x7e883e
+    fields[0].vertical = true
+    assert field_pigment(fields, p, "summer", 0) == 0x7e883f
+    assert season_ground(0, "summer") == blend_rgb(0x5f653a, 0x8b9864, 0.11)
+    assert season_ground(8, "winter") == blend_rgb(0x98886a, 0xb09a68, 0.3)
+    assert season_field_color(0, "winter", 2) == 0x85878a
+    assert season_field_color(8, "autumn", 1) == 0xc8a765
+    assert snow_roof_color(0, "winter", 0x745952) != 0x745952
+    assert snow_roof_color(8, "winter", 0xa9744d) == 0xa9744d
+    assert gen_crop_count("italy") == 3 && gen_crop("italy", 0) == 1 && gen_crop("italy", 1) == 2
+    assert gen_crop("italy", 2) == 3 && snow_dusted(0, "winter", 0xbec9c7) != 0xbec9c7
+    assert snow_dusted(0, "summer", 0x5f653a) == 0x5f653a && snow_dusted(8, "winter", 0x98886a) == 0x98886a
+    let winter_water = water_palette("winter")
+    assert winter_water.deep == 0x405d75 && winter_water.shallow == 0x9cb3b5
+    assert water_tint(winter_water, 1) == 0x405d75
+    assert water_tint(winter_water, 5) == blend_rgb(0x405d75, 0x9cb3b5, 0.58)
+    assert water_palette("summer").deep == 0x215963
+}

@@ -1,0 +1,1180 @@
+namespace lastline
+
+// Generated from src/content/campaigns.ts, campaign-story.ts and operations.ts
+// by scripts/reference/export-campaign.mjs. Do not edit by hand.
+
+priv fn campaign_country_count() -> u64 { 11 }
+
+priv fn campaign_country_name(country: u8) -> str {
+    match country {
+        0 => r#"France"#,
+        1 => r#"Belgium"#,
+        2 => r#"Italy"#,
+        3 => r#"Germany"#,
+        4 => r#"Luxembourg"#,
+        5 => r#"The Netherlands"#,
+        6 => r#"Morocco"#,
+        7 => r#"Algeria"#,
+        8 => r#"Tunisia"#,
+        9 => r#"Libya"#,
+        10 => r#"Egypt"#,
+        _ => r#""#,
+    }
+}
+
+priv fn campaign_country_description(country: u8) -> str {
+    match country {
+        0 => r#"Normandy hedgerows, orchards, stone villages, and woodland. French signs and building names."#,
+        1 => r#"Flemish farmland and brick villages meet the wooded Ardennes. Dutch and French signs vary by sector."#,
+        2 => r#"Olive groves, stone hamlets, Apennine woodland, and Po Valley farms. Italian signs and terracotta roofs."#,
+        3 => r#"Rhineland towns, Eifel farms, and dense mixed forests. German street signs and slate or tile roofs."#,
+        4 => r#"Oesling woodland, Sûre crossings, and Gutland farms. Luxembourgish, French, and German local names."#,
+        5 => r#"Polder fields, orchards, brick towns, and broad calm waterways. Dutch signs and building names."#,
+        6 => r#"Atlantic ports, Marrakech medinas, Atlas foothills, palm oases, and dry stone-walled farms. Arabic and French local names."#,
+        7 => r#"Algiers whitewashed hillsides, Kabylie ridges, Oran vineyards, and the dry Hauts Plateaux. Arabic and French local names."#,
+        8 => r#"Medjerda farms, Cap Bon orchards, Kasserine ridges, Sfax olive groves, and Tunis medinas. Arabic and French local names."#,
+        9 => r#"Tripolitanian medinas, Cyrenaican uplands, Benghazi lanes, Tobruk desert, and Fezzan oases. Arabic and Italian local names."#,
+        10 => r#"Nile Delta canals, Western Desert tracks, El Alamein positions, Suez approaches, and Cairo quarters. Arabic local names."#,
+        _ => r#""#,
+    }
+}
+
+priv fn campaign_story_title(country: u8) -> str {
+    match country {
+        0 => r#"From the hedgerows to the frontier"#,
+        1 => r#"The roads that held the front"#,
+        2 => r#"The long road north"#,
+        3 => r#"Through the western defences"#,
+        4 => r#"Liberation, then the storm"#,
+        5 => r#"Bridges, supply lines, liberation"#,
+        6 => r#"The Atlantic shore and the Atlas approaches"#,
+        7 => r#"From Algiers into the Tell"#,
+        8 => r#"The Tunisian campaign"#,
+        9 => r#"The desert and the Cyrenaican hills"#,
+        10 => r#"The last barrier before the Nile"#,
+        _ => r#""#,
+    }
+}
+
+priv fn campaign_story_premise(country: u8) -> str {
+    match country {
+        0 => r#"Your detachment holds the roads behind the Allied advance. Every position secured lets the next convoy and the next company move forward."#,
+        1 => r#"Liberation brings the army into Belgium, but the roads it needs for the advance will soon become the roads it must defend."#,
+        2 => r#"This is the Italian front, fought alongside the war in northwest Europe. Your detachment keeps a route open through a campaign of repeated defensive lines."#,
+        3 => r#"The German frontier is not an open door. Your detachment must secure the roads behind a succession of difficult advances into the Reich."#,
+        4 => r#"Your detachment guards the links between frontier outposts and the roads behind them. In Luxembourg, liberation will have to be defended."#,
+        5 => r#"Your fictional U.S. detachment holds supporting positions in a wider coalition campaign. A crossing matters only while the road behind it remains open."#,
+        6 => r#"Your fictional U.S. detachment lands in Morocco and keeps the roads behind the operation open while the campaign turns eastward toward Tunisia."#,
+        7 => r#"Your detachment supports the Allied advance through Algeria, holding roads through whitewashed towns, mountain ridges, and the dry high plateaus."#,
+        8 => r#"Your detachment holds roads and passes in Tunisia while Allied forces close in on the Axis bridgehead in the east."#,
+        9 => r#"Your fictional U.S. detachment supports the wider desert campaign in Libya, where long supply roads and isolated strongpoints decide who can hold the field."#,
+        10 => r#"Your detachment holds positions in Egypt while the desert campaign reaches El Alamein and then turns west in pursuit."#,
+        _ => r#""#,
+    }
+}
+
+priv fn campaign_story_aftermath(country: u8) -> str {
+    match country {
+        0 => r#"Your route is secure. Beyond these positions, the war continued through the frontier battles and the winter of 1944–45. France was a passage toward victory, not the end of the fighting."#,
+        1 => r#"The route through Belgium is held. The Ardennes offensive did not reverse the Allied advance, but its human cost remained long after the armies moved east."#,
+        2 => r#"Your detachment has completed its route. The German surrender in Italy took effect on 2 May 1945; surviving civilians and soldiers faced a country scarred by occupation and war."#,
+        3 => r#"Your assigned route is secure. Germany surrendered in May 1945. The end of combat in Europe left the work of occupation, relief, and rebuilding still ahead."#,
+        4 => r#"The route is open again. Liberation did not erase Luxembourg’s losses under occupation or the destruction of the winter battles; recovery would take years."#,
+        5 => r#"Your supporting route is secure. Dutch liberation was a coalition achievement, with a major Canadian role. The end of occupation brought relief, mourning, and the task of feeding and rebuilding a devastated country."#,
+        6 => r#"Your route through Morocco is open. The North African campaign continued eastward through Tunisia, ending with the Axis surrender in May 1943."#,
+        7 => r#"The Algerian supply routes are secure. The campaign pushed into Tunisia, where Axis forces in North Africa surrendered in May 1943."#,
+        8 => r#"Tunisia is secure. The Axis surrender in North Africa in May 1943 closed the campaign and opened the way for later operations in the Mediterranean."#,
+        9 => r#"The Libyan routes are secure. The desert campaign moved on into Tunisia, where the Axis forces in North Africa surrendered in May 1943."#,
+        10 => r#"The Egyptian bases and roads are secure. The North African campaign ended with the Axis surrender in Tunisia in May 1943."#,
+        _ => r#""#,
+    }
+}
+
+priv fn campaign_story_note() -> str { r#"Historical campaign chronology; fictional U.S. squad and orders. Generated maps are composite engagements, not exact battle locations. Regional labels and the north exit are gameplay abstractions. Seasons follow the chapter chronology. Each country is a separate campaign; coalition operations are not attributed to this squad."# }
+
+priv fn campaign_sector_label(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"Normandie · Bocage"#,
+            1 => r#"Val de Loire · Vergers"#,
+            2 => r#"Picardie · Hameau"#,
+            3 => r#"Vosges · Forêt"#,
+            4 => r#"Champagne · Champs"#,
+            5 => r#"Lorraine · Village"#,
+            _ => "",
+        },
+        1 => match index {
+            0 => r#"Vlaanderen · Akkers"#,
+            1 => r#"Ardennes · Forêt"#,
+            2 => r#"Wallonie · Village"#,
+            3 => r#"Kempen · Bosweg"#,
+            4 => r#"Brabant · Boomgaarden"#,
+            5 => r#"Meuse · Hameau"#,
+            _ => "",
+        },
+        2 => match index {
+            0 => r#"Toscana · Oliveti"#,
+            1 => r#"Appennini · Bosco"#,
+            2 => r#"Valle del Po · Campi"#,
+            3 => r#"Umbria · Borgo"#,
+            4 => r#"Emilia · Frutteti"#,
+            5 => r#"Lazio · Case di pietra"#,
+            _ => "",
+        },
+        3 => match index {
+            0 => r#"Hürtgen · Waldweg"#,
+            1 => r#"Rheinland · Felder"#,
+            2 => r#"Rheinland · Ortsmitte"#,
+            3 => r#"Eifel · Bauernhöfe"#,
+            4 => r#"Westfalen · Dorf"#,
+            5 => r#"Eifel · Mischwald"#,
+            _ => "",
+        },
+        4 => match index {
+            0 => r#"Éislek · Bëschwee"#,
+            1 => r#"Sûre · Village"#,
+            2 => r#"Guttland · Bauerenhäff"#,
+            3 => r#"Mosel · Obstgärten"#,
+            4 => r#"Luxembourg · Carrefour"#,
+            5 => r#"Éislek · Bësch"#,
+            _ => "",
+        },
+        5 => match index {
+            0 => r#"Brabant · Poldervelden"#,
+            1 => r#"Betuwe · Boomgaarden"#,
+            2 => r#"Gelderland · Rivierdorp"#,
+            3 => r#"Brabant · Dorpsplein"#,
+            4 => r#"Veluwe · Bosweg"#,
+            5 => r#"Gelderland · Weilanden"#,
+            _ => "",
+        },
+        6 => match index {
+            0 => r#"Casablanca · Port et médina"#,
+            1 => r#"Marrakech · Palmeraie"#,
+            2 => r#"Moyen Atlas · Vallée"#,
+            3 => r#"Fès · Campagne"#,
+            4 => r#"Chaouia · Plaines"#,
+            5 => r#"Tanger · Collines"#,
+            _ => "",
+        },
+        7 => match index {
+            0 => r#"Alger · Hauteurs blanches"#,
+            1 => r#"Kabylie · Crêtes"#,
+            2 => r#"Oran · Vignobles"#,
+            3 => r#"Aurès · Djebel"#,
+            4 => r#"Hauts Plateaux · Steppe"#,
+            5 => r#"Constantine · Vallée"#,
+            _ => "",
+        },
+        8 => match index {
+            0 => r#"Tunis · Médina"#,
+            1 => r#"Kasserine · Djebel"#,
+            2 => r#"Sfax · Oliveraies"#,
+            3 => r#"Cap Bon · Vergers"#,
+            4 => r#"Medjerda · Plaines"#,
+            5 => r#"Bizerte · Collines"#,
+            _ => "",
+        },
+        9 => match index {
+            0 => r#"Tripoli · Medina"#,
+            1 => r#"Tobruk · Deserto"#,
+            2 => r#"Cirenaica · Alture"#,
+            3 => r#"Bengasi · Dintorni"#,
+            4 => r#"Sirte · Sabbia"#,
+            5 => r#"Fezzan · Oasi"#,
+            _ => "",
+        },
+        10 => match index {
+            0 => r#"Cairo · Quartiers"#,
+            1 => r#"El Alamein · Désert"#,
+            2 => r#"Alexandrie · Faubourgs"#,
+            3 => r#"Delta du Nil · Canaux"#,
+            4 => r#"Suez · Approches"#,
+            5 => r#"Désert Occidental · Pistes"#,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv fn campaign_sector_language(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"french"#,
+            1 => r#"french"#,
+            2 => r#"french"#,
+            3 => r#"french"#,
+            4 => r#"french"#,
+            5 => r#"french"#,
+            _ => "",
+        },
+        1 => match index {
+            0 => r#"dutch"#,
+            1 => r#"french"#,
+            2 => r#"french"#,
+            3 => r#"dutch"#,
+            4 => r#"dutch"#,
+            5 => r#"french"#,
+            _ => "",
+        },
+        2 => match index {
+            0 => r#"italian"#,
+            1 => r#"italian"#,
+            2 => r#"italian"#,
+            3 => r#"italian"#,
+            4 => r#"italian"#,
+            5 => r#"italian"#,
+            _ => "",
+        },
+        3 => match index {
+            0 => r#"german"#,
+            1 => r#"german"#,
+            2 => r#"german"#,
+            3 => r#"german"#,
+            4 => r#"german"#,
+            5 => r#"german"#,
+            _ => "",
+        },
+        4 => match index {
+            0 => r#"luxembourgish"#,
+            1 => r#"french"#,
+            2 => r#"luxembourgish"#,
+            3 => r#"german"#,
+            4 => r#"french"#,
+            5 => r#"luxembourgish"#,
+            _ => "",
+        },
+        5 => match index {
+            0 => r#"dutch"#,
+            1 => r#"dutch"#,
+            2 => r#"dutch"#,
+            3 => r#"dutch"#,
+            4 => r#"dutch"#,
+            5 => r#"dutch"#,
+            _ => "",
+        },
+        6 => match index {
+            0 => r#"northAfricanFrench"#,
+            1 => r#"arabic"#,
+            2 => r#"arabic"#,
+            3 => r#"northAfricanFrench"#,
+            4 => r#"arabic"#,
+            5 => r#"northAfricanFrench"#,
+            _ => "",
+        },
+        7 => match index {
+            0 => r#"northAfricanFrench"#,
+            1 => r#"arabic"#,
+            2 => r#"northAfricanFrench"#,
+            3 => r#"arabic"#,
+            4 => r#"arabic"#,
+            5 => r#"northAfricanFrench"#,
+            _ => "",
+        },
+        8 => match index {
+            0 => r#"northAfricanFrench"#,
+            1 => r#"arabic"#,
+            2 => r#"arabic"#,
+            3 => r#"northAfricanFrench"#,
+            4 => r#"arabic"#,
+            5 => r#"arabic"#,
+            _ => "",
+        },
+        9 => match index {
+            0 => r#"northAfricanItalian"#,
+            1 => r#"arabic"#,
+            2 => r#"northAfricanItalian"#,
+            3 => r#"northAfricanItalian"#,
+            4 => r#"arabic"#,
+            5 => r#"arabic"#,
+            _ => "",
+        },
+        10 => match index {
+            0 => r#"arabic"#,
+            1 => r#"arabic"#,
+            2 => r#"arabic"#,
+            3 => r#"arabic"#,
+            4 => r#"arabic"#,
+            5 => r#"arabic"#,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv fn campaign_sector_size(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"medium"#,
+            1 => r#"medium"#,
+            2 => r#"small"#,
+            3 => r#"small"#,
+            4 => r#"large"#,
+            5 => r#"medium"#,
+            _ => "small",
+        },
+        1 => match index {
+            0 => r#"large"#,
+            1 => r#"small"#,
+            2 => r#"medium"#,
+            3 => r#"medium"#,
+            4 => r#"medium"#,
+            5 => r#"small"#,
+            _ => "small",
+        },
+        2 => match index {
+            0 => r#"small"#,
+            1 => r#"small"#,
+            2 => r#"large"#,
+            3 => r#"medium"#,
+            4 => r#"medium"#,
+            5 => r#"small"#,
+            _ => "small",
+        },
+        3 => match index {
+            0 => r#"small"#,
+            1 => r#"large"#,
+            2 => r#"medium"#,
+            3 => r#"medium"#,
+            4 => r#"medium"#,
+            5 => r#"small"#,
+            _ => "small",
+        },
+        4 => match index {
+            0 => r#"small"#,
+            1 => r#"medium"#,
+            2 => r#"medium"#,
+            3 => r#"small"#,
+            4 => r#"large"#,
+            5 => r#"small"#,
+            _ => "small",
+        },
+        5 => match index {
+            0 => r#"large"#,
+            1 => r#"medium"#,
+            2 => r#"medium"#,
+            3 => r#"medium"#,
+            4 => r#"small"#,
+            5 => r#"large"#,
+            _ => "small",
+        },
+        6 => match index {
+            0 => r#"medium"#,
+            1 => r#"large"#,
+            2 => r#"small"#,
+            3 => r#"small"#,
+            4 => r#"large"#,
+            5 => r#"medium"#,
+            _ => "small",
+        },
+        7 => match index {
+            0 => r#"medium"#,
+            1 => r#"small"#,
+            2 => r#"medium"#,
+            3 => r#"small"#,
+            4 => r#"large"#,
+            5 => r#"large"#,
+            _ => "small",
+        },
+        8 => match index {
+            0 => r#"medium"#,
+            1 => r#"small"#,
+            2 => r#"large"#,
+            3 => r#"medium"#,
+            4 => r#"large"#,
+            5 => r#"small"#,
+            _ => "small",
+        },
+        9 => match index {
+            0 => r#"medium"#,
+            1 => r#"small"#,
+            2 => r#"large"#,
+            3 => r#"medium"#,
+            4 => r#"large"#,
+            5 => r#"small"#,
+            _ => "small",
+        },
+        10 => match index {
+            0 => r#"large"#,
+            1 => r#"small"#,
+            2 => r#"medium"#,
+            3 => r#"large"#,
+            4 => r#"small"#,
+            5 => r#"medium"#,
+            _ => "small",
+        },
+        _ => "small",
+    }
+}
+
+priv fn campaign_sector_setting(country: u8, index: u64) -> u64 {
+    match country {
+        0 => match index {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            3 => 3,
+            4 => 4,
+            5 => 5,
+            _ => 0,
+        },
+        1 => match index {
+            0 => 4,
+            1 => 3,
+            2 => 5,
+            3 => 3,
+            4 => 1,
+            5 => 2,
+            _ => 0,
+        },
+        2 => match index {
+            0 => 1,
+            1 => 3,
+            2 => 4,
+            3 => 5,
+            4 => 1,
+            5 => 2,
+            _ => 0,
+        },
+        3 => match index {
+            0 => 3,
+            1 => 4,
+            2 => 5,
+            3 => 1,
+            4 => 5,
+            5 => 3,
+            _ => 0,
+        },
+        4 => match index {
+            0 => 3,
+            1 => 2,
+            2 => 1,
+            3 => 1,
+            4 => 5,
+            5 => 3,
+            _ => 0,
+        },
+        5 => match index {
+            0 => 4,
+            1 => 1,
+            2 => 2,
+            3 => 5,
+            4 => 3,
+            5 => 4,
+            _ => 0,
+        },
+        6 => match index {
+            0 => 5,
+            1 => 1,
+            2 => 3,
+            3 => 2,
+            4 => 4,
+            5 => 0,
+            _ => 0,
+        },
+        7 => match index {
+            0 => 5,
+            1 => 3,
+            2 => 1,
+            3 => 2,
+            4 => 4,
+            5 => 0,
+            _ => 0,
+        },
+        8 => match index {
+            0 => 5,
+            1 => 2,
+            2 => 1,
+            3 => 1,
+            4 => 4,
+            5 => 3,
+            _ => 0,
+        },
+        9 => match index {
+            0 => 5,
+            1 => 0,
+            2 => 3,
+            3 => 2,
+            4 => 4,
+            5 => 1,
+            _ => 0,
+        },
+        10 => match index {
+            0 => 5,
+            1 => 0,
+            2 => 2,
+            3 => 4,
+            4 => 3,
+            5 => 1,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+priv fn campaign_chapter_title(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"A foothold is not a breakthrough"#,
+            1 => r#"The front breaks open"#,
+            2 => r#"An army runs on roads"#,
+            3 => r#"The Moselle barrier"#,
+            _ => "",
+        },
+        1 => match index {
+            0 => r#"Beyond the French frontier"#,
+            1 => r#"A port without a passage"#,
+            2 => r#"The quiet front erupts"#,
+            3 => r#"Recovering the road"#,
+            _ => "",
+        },
+        2 => match index {
+            0 => r#"Beyond Rome"#,
+            1 => r#"The Gothic Line"#,
+            2 => r#"A winter of holding on"#,
+            3 => r#"Out toward the plain"#,
+            _ => "",
+        },
+        3 => match index {
+            0 => r#"At the frontier"#,
+            1 => r#"The forest front"#,
+            2 => r#"The advance resumes"#,
+            3 => r#"Beyond the Rhine"#,
+            _ => "",
+        },
+        4 => match index {
+            0 => r#"The flags return"#,
+            1 => r#"Watching the border"#,
+            2 => r#"The offensive breaks"#,
+            3 => r#"Liberation a second time"#,
+            _ => "",
+        },
+        5 => match index {
+            0 => r#"The bridge gamble"#,
+            1 => r#"Opening the supply artery"#,
+            2 => r#"A divided country"#,
+            3 => r#"The last positions"#,
+            _ => "",
+        },
+        6 => match index {
+            0 => r#"Landings on the Atlantic"#,
+            1 => r#"Through the Moroccan plain"#,
+            2 => r#"The Atlas passes"#,
+            3 => r#"The road east"#,
+            _ => "",
+        },
+        7 => match index {
+            0 => r#"Algiers and Oran"#,
+            1 => r#"The Kabylie ridges"#,
+            2 => r#"The high plateaus"#,
+            3 => r#"Toward the Tunisian frontier"#,
+            _ => "",
+        },
+        8 => match index {
+            0 => r#"Into the Medjerda valley"#,
+            1 => r#"The Kasserine passes"#,
+            2 => r#"The Mareth line"#,
+            3 => r#"The final bridgehead"#,
+            _ => "",
+        },
+        9 => match index {
+            0 => r#"The Cyrenaican bulge"#,
+            1 => r#"The Gazala line"#,
+            2 => r#"Tobruk and the frontier"#,
+            3 => r#"The desert road west"#,
+            _ => "",
+        },
+        10 => match index {
+            0 => r#"The Delta approaches"#,
+            1 => r#"El Alamein"#,
+            2 => r#"Pursuit into the desert"#,
+            3 => r#"The western approaches"#,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv fn campaign_chapter_period(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"July 1944"#,
+            1 => r#"Late July–August 1944"#,
+            2 => r#"August–September 1944"#,
+            3 => r#"September 1944"#,
+            _ => "",
+        },
+        1 => match index {
+            0 => r#"September 1944"#,
+            1 => r#"October–November 1944"#,
+            2 => r#"December 1944"#,
+            3 => r#"January 1945"#,
+            _ => "",
+        },
+        2 => match index {
+            0 => r#"June–August 1944"#,
+            1 => r#"August–September 1944"#,
+            2 => r#"Autumn 1944–winter 1945"#,
+            3 => r#"April 1945"#,
+            _ => "",
+        },
+        3 => match index {
+            0 => r#"September–October 1944"#,
+            1 => r#"November–December 1944"#,
+            2 => r#"February–March 1945"#,
+            3 => r#"March–April 1945"#,
+            _ => "",
+        },
+        4 => match index {
+            0 => r#"September 1944"#,
+            1 => r#"Autumn 1944"#,
+            2 => r#"December 1944"#,
+            3 => r#"January–February 1945"#,
+            _ => "",
+        },
+        5 => match index {
+            0 => r#"September 1944"#,
+            1 => r#"October–November 1944"#,
+            2 => r#"Winter 1944–45"#,
+            3 => r#"April–May 1945"#,
+            _ => "",
+        },
+        6 => match index {
+            0 => r#"November 1942"#,
+            1 => r#"November–December 1942"#,
+            2 => r#"Winter 1942–43"#,
+            3 => r#"Spring 1943"#,
+            _ => "",
+        },
+        7 => match index {
+            0 => r#"November 1942"#,
+            1 => r#"Late 1942"#,
+            2 => r#"Winter 1942–43"#,
+            3 => r#"Spring 1943"#,
+            _ => "",
+        },
+        8 => match index {
+            0 => r#"November–December 1942"#,
+            1 => r#"February 1943"#,
+            2 => r#"March 1943"#,
+            3 => r#"April–May 1943"#,
+            _ => "",
+        },
+        9 => match index {
+            0 => r#"Late 1941"#,
+            1 => r#"May–June 1942"#,
+            2 => r#"Summer 1942"#,
+            3 => r#"Late 1942–1943"#,
+            _ => "",
+        },
+        10 => match index {
+            0 => r#"Summer 1942"#,
+            1 => r#"October–November 1942"#,
+            2 => r#"November–December 1942"#,
+            3 => r#"Spring 1943"#,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv fn campaign_chapter_context(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"After the June landings, the Normandy campaign became a struggle through hedgerows. German resistance kept the Allied foothold from becoming a rapid advance inland."#,
+            1 => r#"The breakout from Normandy turned slow fighting into pursuit. The German counterattack at Mortain failed to restore the front; Allied forces pressed on across France."#,
+            2 => r#"Paris was liberated in August, but victory was still distant. The pursuit stretched Allied supply routes and gave retreating German forces an opportunity to regroup."#,
+            3 => r#"The Third Army reached the Moselle after its advance across France. Fighting for bridgeheads around Nancy showed that the pursuit had become another contested campaign."#,
+            _ => "",
+        },
+        1 => match index {
+            0 => r#"The Allied pursuit carried into Belgium. Antwerp was captured, but possession of its docks alone could not supply the armies while the Scheldt approaches remained under German control."#,
+            1 => r#"The First Canadian Army led the struggle to clear the Scheldt in northern Belgium and the southwestern Netherlands. Access to Antwerp depended on fighting through canals, dykes, and defended low ground."#,
+            2 => r#"On 16 December, German forces attacked through the Ardennes. American formations resting or gaining experience on a supposedly quiet front suddenly faced a major offensive."#,
+            3 => r#"The Ardennes fighting continued into January as Allied armies recovered the initiative. Roads and settlements that had changed hands had to be secured again."#,
+            _ => "",
+        },
+        2 => match index {
+            0 => r#"Rome fell to the Allies on 4 June. The German armies withdrew northward, using successive defensive positions to slow the U.S. Fifth and British Eighth Armies."#,
+            1 => r#"The Allied advance reached the Gothic Line on the approaches to the Po Valley. Mountain terrain and prepared defences made another quick breakthrough elusive."#,
+            2 => r#"Bad weather and difficult supply routes slowed the Italian campaign. The multinational Allied armies fought on while partisan activity continued behind German lines."#,
+            3 => r#"The spring offensive finally carried Allied forces into the Po Valley. The long campaign approached its end as German resistance in Italy collapsed."#,
+            _ => "",
+        },
+        3 => match index {
+            0 => r#"The rapid summer pursuit gave way to the Rhineland campaign. German frontier defences and resistance around Aachen confronted Allied forces with a new kind of battle."#,
+            1 => r#"The Rhineland fighting continued through late autumn, including the costly battles in the Hürtgen Forest. An approach toward the Rhine became a prolonged struggle for defended ground."#,
+            2 => r#"After the Ardennes crisis, Allied operations again pressed toward the Rhine. The western German campaign moved from the frontier battles toward the river barrier."#,
+            3 => r#"The crossing of the Rhine opened the Central Europe campaign. Allied armies advanced into Germany as organised resistance increasingly broke apart."#,
+            _ => "",
+        },
+        4 => match index {
+            0 => r#"American troops liberated Luxembourg City on 10 September. The advance toward the German border brought hope after years of Nazi occupation."#,
+            1 => r#"The front stabilised along the eastern border. Apparent quiet concealed the danger of a renewed German attack."#,
+            2 => r#"The German counteroffensive struck northern and eastern Luxembourg during the Battle of the Bulge. Communities recently liberated became battlefields again."#,
+            3 => r#"The north and east had to be recovered after the German offensive. Vianden was liberated on 22 February, as the fighting finally moved beyond Luxembourg."#,
+            _ => "",
+        },
+        5 => match index {
+            0 => r#"Operation Market Garden sought a route across Dutch bridges into Germany. U.S. airborne divisions fought at Eindhoven and Nijmegen; British and Polish troops fought at Arnhem. The attempt failed to secure the final crossing."#,
+            1 => r#"The First Canadian Army led the Scheldt campaign to open Antwerp to shipping. Fighting through the estuary’s defended approaches made the captured port usable for the Allied armies."#,
+            2 => r#"Liberation remained incomplete. The occupied western Netherlands endured the Hunger Winter while Allied armies prepared further operations."#,
+            3 => r#"Canadian and other Allied forces liberated more of the Netherlands in the spring. German forces in the Netherlands surrendered in May, ending the occupation."#,
+            _ => "",
+        },
+        6 => match index {
+            0 => r#"Operation Torch opened the North African campaign with Allied landings at Casablanca, Oran, and Algiers. Securing the Atlantic ports and their approaches was the first step toward moving forces east."#,
+            1 => r#"After the coastal landings, Allied forces pushed inland and east along the roads toward the Algerian border. Dry stone walls, palm groves, and open plains shaped the fighting."#,
+            2 => r#"The Atlas foothills and their passes narrowed the advance and made weather and roads critical. The campaign was already looking east toward the fighting in Tunisia."#,
+            3 => r#"By the spring of 1943 the North African campaign was concentrating in Tunisia. The coastal and inland routes carried supplies, reinforcements, and the wounded between sectors."#,
+            _ => "",
+        },
+        7 => match index {
+            0 => r#"Allied landings at Algiers and Oran brought the campaign ashore in Algeria. The early objective was to secure the ports and move quickly east before Axis forces could consolidate."#,
+            1 => r#"East of Algiers the roads climbed into the Kabylie hills. Narrow passes and scattered settlements made every junction a natural blocking position."#,
+            2 => r#"Further east the Tell gave way to the dry Hauts Plateaux. Open ground, cold nights, and long supply lines made transport and air cover precious."#,
+            3 => r#"Allied forces in Algeria prepared to support the final battles in Tunisia. The frontier routes and their depots became the link between the rear ports and the front."#,
+            _ => "",
+        },
+        8 => match index {
+            0 => r#"Allied forces entered Tunisia from Algeria and fought toward Tunis. The Medjerda valley and its roads became a contested corridor as Axis reinforcements arrived."#,
+            1 => r#"In February 1943 Axis forces struck the U.S. positions in the Kasserine sector. The battle tested inexperienced troops and exposed how quickly the desert passes could change hands."#,
+            2 => r#"After Kasserine, the Allied front was rebuilt and pressure resumed against the Axis defences in southern Tunisia. The Mareth positions and the approaches to Gabès became the next obstacles."#,
+            3 => r#"Allied armies closed on Tunis and Bizerte in the final weeks of the campaign. Axis forces in North Africa surrendered in May 1943, ending the fighting in Tunisia."#,
+            _ => "",
+        },
+        9 => match index {
+            0 => r#"Fighting in Cyrenaica swung back and forth along the coastal road and the desert tracks behind it. Armoured columns and supply lines mattered as much as the towns themselves."#,
+            1 => r#"The Gazala battles saw fortified boxes and mobile columns fight across the desert south of the coast. Supply lines stretched back toward Tobruk and the Egyptian frontier."#,
+            2 => r#"The fall of Tobruk and the advance to the Egyptian frontier carried the desert fighting toward El Alamein. The long retreat made supply and reorganisation urgent."#,
+            3 => r#"After the tide turned at El Alamein, Allied forces advanced back across Libya. The coastal road and the oases along the desert tracks became the route of pursuit."#,
+            _ => "",
+        },
+        10 => match index {
+            0 => r#"With Axis forces advancing toward Egypt, the Nile Delta and the Suez approaches became the depth behind the desert front. Roads, canals, and supply dumps had to be protected."#,
+            1 => r#"At El Alamein the desert front was anchored between the sea and the impassable Qattara Depression. The battle began with a massive artillery preparation and a fight through minefields and strongpoints."#,
+            2 => r#"After El Alamein the Axis forces retreated west across the desert. The pursuit strained supply lines and left isolated positions along the coast and the desert tracks."#,
+            3 => r#"The campaign moved west toward Tunisia as Allied armies tightened their hold on North Africa. The Egyptian bases remained the rear link for the final operations."#,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv fn campaign_chapter_orders(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"Hold a lane through the bocage. Repel the counterattacks, secure the northern sector, and bring the surviving squad to the next position."#,
+            1 => r#"Protect the exposed flank of the pursuit. Clear each blocking position before moving the veterans forward; speed means little if the supply road closes behind you."#,
+            2 => r#"Keep a route open for fuel, ammunition, and wounded men. Establish a defensible stop, defeat the local attacks, then hand the road on to the next unit."#,
+            3 => r#"Secure the approaches to the next crossing. Hold against counterattacks until the sector is safe, then move the squad onward together."#,
+            _ => "",
+        },
+        1 => match index {
+            0 => r#"Secure the next road junction. Keep the route behind the advance open and move only after the local position can be handed over."#,
+            1 => r#"Hold a supporting route while the wider battle for supply access continues. Deny the enemy a way back into the road network."#,
+            2 => r#"Trade ground for time if you must, but make each stand count. Secure a sector before marching out to earn progress; evacuating an unsecured position earns none."#,
+            3 => r#"Reopen the route one defended position at a time. Keep the veterans together; the campaign needs soldiers who can hold the next junction as well as take it."#,
+            _ => "",
+        },
+        2 => match index {
+            0 => r#"Keep the pursuing columns supplied. Secure the next halt and its approaches, then bring the squad forward before the enemy can isolate it."#,
+            1 => r#"Hold the road serving the forward troops. Deny the enemy a counterattack route and preserve enough men to establish the next position."#,
+            2 => r#"Defend the supply link. Recover between attacks, use cover, and secure each sector before committing the squad to the next march."#,
+            3 => r#"Keep the route open through the final positions. Do not spend the surviving squad carelessly simply because the wider front is giving way."#,
+            _ => "",
+        },
+        3 => match index {
+            0 => r#"Anchor a position on the approach roads. Repel the local attacks and secure room for the next move."#,
+            1 => r#"Protect the link to the forward companies. Keep fields of fire covered and move the squad together when the position is secure."#,
+            2 => r#"Secure a staging position for the renewed advance. Hold its road and approaches before committing to the next sector."#,
+            3 => r#"Keep the route behind the advance usable. Clear the remaining positions and preserve the men who have carried this campaign this far."#,
+            _ => "",
+        },
+        4 => match index {
+            0 => r#"Secure the local road network. Keep the passage open for the units moving toward the frontier."#,
+            1 => r#"Hold the approaches between outposts. Build a position that can withstand a sudden assault and keep a way out for the squad."#,
+            2 => r#"Delay the enemy at each defensible position. An evacuation saves soldiers, but only a secured sector advances your campaign."#,
+            3 => r#"Secure the routes back through the battered settlements. Bring the surviving veterans through the last positions together."#,
+            _ => "",
+        },
+        5 => match index {
+            0 => r#"Defend a supporting route against counterattacks. Keep the squad’s passage open; do not assume that taking one position means the whole corridor is safe."#,
+            1 => r#"Hold the roads supporting the wider supply effort. Secure the sector, take what supplies the squad needs, and move on as a unit."#,
+            2 => r#"Keep a supporting position connected to the rear. Preserve the squad and prevent counterattacks from cutting the route through the liberated area."#,
+            3 => r#"Secure the remaining route without wasting the survivors of the winter. Every position held brings this detachment closer to the end of its assignment."#,
+            _ => "",
+        },
+        6 => match index {
+            0 => r#"Hold the port approaches and the roads out of the city. Repel counterattacks and secure the sector before moving the squad inland."#,
+            1 => r#"Keep the supply road open across the plain. Use dry walls and ground for cover, and do not let the enemy cut the route behind you."#,
+            2 => r#"Secure the mountain passage. Hold the high ground and the village road until the next column can pass through safely."#,
+            3 => r#"Protect the next staging position. Clear the approaches and move the surviving veterans onward together."#,
+            _ => "",
+        },
+        7 => match index {
+            0 => r#"Secure the town road and its approaches. Keep the route from the port usable for the troops moving forward."#,
+            1 => r#"Hold the ridge road and the village below it. Use the high ground, but keep a route open for the squad and supplies."#,
+            2 => r#"Defend the staging area on the plateau. Watch the open approaches and preserve the squad for the push into Tunisia."#,
+            3 => r#"Keep the frontier road open. Secure each position before marching on, and bring the veterans forward together."#,
+            _ => "",
+        },
+        8 => match index {
+            0 => r#"Hold the valley road and its villages. Repel counterattacks and keep the line of supply behind the advance open."#,
+            1 => r#"Delay the enemy at each defensible ridge and pass. Trade ground carefully and keep the squad intact for the next stand."#,
+            2 => r#"Secure the staging position and its approaches. Cover the engineers and hold the road while the wider attack goes in."#,
+            3 => r#"Keep the last supply route open. Secure the remaining positions and bring the surviving squad through the final phase."#,
+            _ => "",
+        },
+        9 => match index {
+            0 => r#"Hold the track junction and its approaches. Keep the squad dispersed in the open and protect the supply route."#,
+            1 => r#"Defend a desert strongpoint. Watch the open flanks and keep a route for withdrawal if the line is turned."#,
+            2 => r#"Keep the rear road open and cover the withdrawal. Every position held gives the next column time to move."#,
+            3 => r#"Secure the oasis road and the next staging area. Keep the squad supplied and do not let the advance outrun its support."#,
+            _ => "",
+        },
+        10 => match index {
+            0 => r#"Secure the road and canal crossings behind the front. Keep the route open for reinforcements and wounded."#,
+            1 => r#"Hold the sector through the bombardment and counterattacks. Protect the infantry lanes and keep the forward position connected to the rear."#,
+            2 => r#"Keep the pursuit road open and clear blocking positions. Do not let the squad outrun its supplies or lose contact with the next unit."#,
+            3 => r#"Hold the staging area and its routes. Move the veterans forward together when the sector is secure."#,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv fn campaign_chapter_source_title(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"U.S. Army Center of Military History · Breakout and Pursuit"#,
+            1 => r#"U.S. Army Center of Military History · Breakout and Pursuit"#,
+            2 => r#"U.S. Army Center of Military History · Breakout and Pursuit"#,
+            3 => r#"U.S. Army University Press · The Encirclement of Nancy"#,
+            _ => "",
+        },
+        1 => match index {
+            0 => r#"Veterans Affairs Canada · The Battle of the Scheldt"#,
+            1 => r#"Veterans Affairs Canada · The Battle of the Scheldt"#,
+            2 => r#"U.S. Army Medical Department · The German Counteroffensive in the Ardennes"#,
+            3 => r#"U.S. Army Center of Military History · The War Against Germany"#,
+            _ => "",
+        },
+        2 => match index {
+            0 => r#"National Army Museum · The battle for Italy"#,
+            1 => r#"National Army Museum · The battle for Italy"#,
+            2 => r#"National Army Museum · The battle for Italy"#,
+            3 => r#"National Army Museum · The battle for Italy"#,
+            _ => "",
+        },
+        3 => match index {
+            0 => r#"U.S. Army Center of Military History · The War Against Germany"#,
+            1 => r#"U.S. Army Center of Military History · The War Against Germany"#,
+            2 => r#"U.S. Army Center of Military History · The War Against Germany"#,
+            3 => r#"U.S. Army Center of Military History · The War Against Germany"#,
+            _ => "",
+        },
+        4 => match index {
+            0 => r#"Government of Luxembourg · The Second World War"#,
+            1 => r#"Government of Luxembourg · The Second World War"#,
+            2 => r#"Government of Luxembourg · The Second World War"#,
+            3 => r#"Government of Luxembourg · The Second World War"#,
+            _ => "",
+        },
+        5 => match index {
+            0 => r#"National Army Museum · Operation Market Garden"#,
+            1 => r#"Veterans Affairs Canada · The Battle of the Scheldt"#,
+            2 => r#"Veterans Affairs Canada · Liberation of the Netherlands"#,
+            3 => r#"Veterans Affairs Canada · Liberation of the Netherlands"#,
+            _ => "",
+        },
+        6 => match index {
+            0 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            1 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            2 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            3 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            _ => "",
+        },
+        7 => match index {
+            0 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            1 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            2 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            3 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            _ => "",
+        },
+        8 => match index {
+            0 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            1 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            2 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            3 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            _ => "",
+        },
+        9 => match index {
+            0 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            1 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            2 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            3 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            _ => "",
+        },
+        10 => match index {
+            0 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            1 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            2 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            3 => r#"U.S. Army Center of Military History · World War II campaign histories"#,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv fn campaign_chapter_source_url(country: u8, index: u64) -> str {
+    match country {
+        0 => match index {
+            0 => r#"https://history.army.mil/Publications/Publications-Catalog/Breakout-And-Pursuit/"#,
+            1 => r#"https://history.army.mil/Publications/Publications-Catalog/Breakout-And-Pursuit/"#,
+            2 => r#"https://history.army.mil/Publications/Publications-Catalog/Breakout-And-Pursuit/"#,
+            3 => r#"https://www.armyupress.army.mil/Staff-Rides/Virtual-Staff-Ride/The-Encirclement-of-Nancy/"#,
+            _ => "",
+        },
+        1 => match index {
+            0 => r#"https://www.veterans.gc.ca/en/remembrance/wars-and-conflicts/second-world-war/battle-of-the-scheldt?wbdisable=false"#,
+            1 => r#"https://www.veterans.gc.ca/en/remembrance/wars-and-conflicts/second-world-war/battle-of-the-scheldt?wbdisable=false"#,
+            2 => r#"https://achh.army.mil/history/book-wwii-bulge-garandchap-files-garandchap/"#,
+            3 => r#"https://history.army.mil/Portals/143/Images/Publications/Publication%20By%20Title%20Images/W%20PDF/CMH_Pub_12-3.pdf"#,
+            _ => "",
+        },
+        2 => match index {
+            0 => r#"https://www.nam.ac.uk/explore/italian-campaign"#,
+            1 => r#"https://www.nam.ac.uk/explore/italian-campaign"#,
+            2 => r#"https://www.nam.ac.uk/explore/italian-campaign"#,
+            3 => r#"https://www.nam.ac.uk/explore/italian-campaign"#,
+            _ => "",
+        },
+        3 => match index {
+            0 => r#"https://history.army.mil/Portals/143/Images/Publications/Publication%20By%20Title%20Images/W%20PDF/CMH_Pub_12-3.pdf"#,
+            1 => r#"https://history.army.mil/Portals/143/Images/Publications/Publication%20By%20Title%20Images/W%20PDF/CMH_Pub_12-3.pdf"#,
+            2 => r#"https://history.army.mil/Portals/143/Images/Publications/Publication%20By%20Title%20Images/W%20PDF/CMH_Pub_12-3.pdf"#,
+            3 => r#"https://history.army.mil/Portals/143/Images/Publications/Publication%20By%20Title%20Images/W%20PDF/CMH_Pub_12-3.pdf"#,
+            _ => "",
+        },
+        4 => match index {
+            0 => r#"https://luxembourg.public.lu/en/society-and-culture/history/second-world-war.html"#,
+            1 => r#"https://luxembourg.public.lu/en/society-and-culture/history/second-world-war.html"#,
+            2 => r#"https://luxembourg.public.lu/en/society-and-culture/history/second-world-war.html"#,
+            3 => r#"https://luxembourg.public.lu/en/society-and-culture/history/second-world-war.html"#,
+            _ => "",
+        },
+        5 => match index {
+            0 => r#"https://www.nam.ac.uk/explore/market-garden?os=f"#,
+            1 => r#"https://www.veterans.gc.ca/en/remembrance/wars-and-conflicts/second-world-war/battle-of-the-scheldt?wbdisable=false"#,
+            2 => r#"https://veterans.gc.ca/eng/remembrance/wars-and-conflicts/second-world-war/liberation-of-netherlands"#,
+            3 => r#"https://veterans.gc.ca/eng/remembrance/wars-and-conflicts/second-world-war/liberation-of-netherlands"#,
+            _ => "",
+        },
+        6 => match index {
+            0 => r#"https://history.army.mil/"#,
+            1 => r#"https://history.army.mil/"#,
+            2 => r#"https://history.army.mil/"#,
+            3 => r#"https://history.army.mil/"#,
+            _ => "",
+        },
+        7 => match index {
+            0 => r#"https://history.army.mil/"#,
+            1 => r#"https://history.army.mil/"#,
+            2 => r#"https://history.army.mil/"#,
+            3 => r#"https://history.army.mil/"#,
+            _ => "",
+        },
+        8 => match index {
+            0 => r#"https://history.army.mil/"#,
+            1 => r#"https://history.army.mil/"#,
+            2 => r#"https://history.army.mil/"#,
+            3 => r#"https://history.army.mil/"#,
+            _ => "",
+        },
+        9 => match index {
+            0 => r#"https://history.army.mil/"#,
+            1 => r#"https://history.army.mil/"#,
+            2 => r#"https://history.army.mil/"#,
+            3 => r#"https://history.army.mil/"#,
+            _ => "",
+        },
+        10 => match index {
+            0 => r#"https://history.army.mil/"#,
+            1 => r#"https://history.army.mil/"#,
+            2 => r#"https://history.army.mil/"#,
+            3 => r#"https://history.army.mil/"#,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv fn campaign_chapter_seasons(country: u8, index: u64) -> Vec<str> {
+    match country {
+        0 => match index {
+            0 => [r#"summer"#],
+            1 => [r#"summer"#],
+            2 => [r#"summer"#, r#"autumn"#],
+            3 => [r#"autumn"#],
+            _ => [],
+        },
+        1 => match index {
+            0 => [r#"autumn"#],
+            1 => [r#"autumn"#],
+            2 => [r#"winter"#],
+            3 => [r#"winter"#],
+            _ => [],
+        },
+        2 => match index {
+            0 => [r#"summer"#],
+            1 => [r#"summer"#, r#"autumn"#],
+            2 => [r#"autumn"#, r#"winter"#],
+            3 => [r#"spring"#],
+            _ => [],
+        },
+        3 => match index {
+            0 => [r#"autumn"#],
+            1 => [r#"autumn"#, r#"winter"#],
+            2 => [r#"winter"#, r#"spring"#],
+            3 => [r#"spring"#],
+            _ => [],
+        },
+        4 => match index {
+            0 => [r#"autumn"#],
+            1 => [r#"autumn"#],
+            2 => [r#"winter"#],
+            3 => [r#"winter"#],
+            _ => [],
+        },
+        5 => match index {
+            0 => [r#"autumn"#],
+            1 => [r#"autumn"#],
+            2 => [r#"winter"#],
+            3 => [r#"spring"#],
+            _ => [],
+        },
+        6 => match index {
+            0 => [r#"autumn"#],
+            1 => [r#"autumn"#],
+            2 => [r#"spring"#],
+            3 => [r#"spring"#],
+            _ => [],
+        },
+        7 => match index {
+            0 => [r#"autumn"#],
+            1 => [r#"autumn"#],
+            2 => [r#"spring"#],
+            3 => [r#"spring"#],
+            _ => [],
+        },
+        8 => match index {
+            0 => [r#"autumn"#],
+            1 => [r#"autumn"#],
+            2 => [r#"spring"#],
+            3 => [r#"spring"#],
+            _ => [],
+        },
+        9 => match index {
+            0 => [r#"autumn"#],
+            1 => [r#"summer"#],
+            2 => [r#"summer"#],
+            3 => [r#"autumn"#, r#"spring"#],
+            _ => [],
+        },
+        10 => match index {
+            0 => [r#"summer"#],
+            1 => [r#"autumn"#],
+            2 => [r#"autumn"#],
+            3 => [r#"spring"#],
+            _ => [],
+        },
+        _ => [],
+    }
+}
+
+priv fn campaign_sector_count(country: u8) -> u64 {
+    match country {
+        0 => 6,
+        1 => 6,
+        2 => 6,
+        3 => 6,
+        4 => 6,
+        5 => 6,
+        6 => 6,
+        7 => 6,
+        8 => 6,
+        9 => 6,
+        10 => 6,
+        _ => 0,
+    }
+}
+
+priv fn campaign_chapter_count(country: u8) -> u64 {
+    match country {
+        0 => 4,
+        1 => 4,
+        2 => 4,
+        3 => 4,
+        4 => 4,
+        5 => 4,
+        6 => 4,
+        7 => 4,
+        8 => 4,
+        9 => 4,
+        10 => 4,
+        _ => 0,
+    }
+}
+
+priv fn operation_sector_count() -> u64 { 3 }
+priv fn operation_sector_title(index: u64) -> str {
+    match index {
+        0 => r#"Bridgehead"#,
+        1 => r#"Crossroads"#,
+        2 => r#"Rear guard"#,
+        _ => "",
+    }
+}
+priv fn operation_sector_waves(index: u64) -> u64 {
+    match index {
+        0 => 3,
+        1 => 4,
+        2 => 6,
+        _ => 0,
+    }
+}
+priv fn operation_sector_hold_seconds(index: u64) -> u64 {
+    match index {
+        0 => 10,
+        1 => 8,
+        2 => 0,
+        _ => 0,
+    }
+}
+
+priv fn assault_sector_count() -> u64 { 3 }
+priv fn assault_sector_title(index: u64) -> str {
+    match index {
+        0 => r#"Outpost"#,
+        1 => r#"Crossroads strongpoint"#,
+        2 => r#"Fortified line"#,
+        _ => "",
+    }
+}
+priv fn assault_sector_waves(index: u64) -> u64 {
+    match index {
+        0 => 1,
+        1 => 1,
+        2 => 1,
+        _ => 0,
+    }
+}
+priv fn assault_sector_hold_seconds(index: u64) -> u64 {
+    match index {
+        0 => 8,
+        1 => 10,
+        2 => 12,
+        _ => 0,
+    }
+}

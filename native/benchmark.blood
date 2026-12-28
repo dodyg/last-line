@@ -1,0 +1,13 @@
+namespace lastline
+
+@derive(std.Json)
+priv struct Timings {
+    first_frame_ms: f64 = 0.0
+    peak_bytes: u64 = 0
+    tick_ms: Vec<f64> = []
+    frame_ms: Vec<f64> = []
+}
+
+priv fn finish_benchmark(enabled: bool) needs { Desktop } {
+    if enabled { Desktop.close() }
+}

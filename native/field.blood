@@ -1,0 +1,882 @@
+namespace lastline
+
+priv fn overhead(grid: Grid) needs { Desktop } {
+    for i in 0..grid.kinds.len() {
+        let kind = grid.kinds[i]
+        let p = center(i, grid)
+        let x = p.x.to_f32()
+        let y = p.y.to_f32()
+        let color: u32 = match kind {
+            5 => 0x507e87
+            9 => 0x79a7aa
+            10 => 0xa4855c
+            6 => 0x78654a
+            15 => 0xb4986d
+            18 => 0x998553
+            7 => 0x504c3e
+            _ => if i % 3 == 0 { 0x788250 } else { 0x747f4b }
+        }
+        Desktop.rect(x - 12.0, y - 12.0, 24.0, 24.0, color)
+    }
+    for p in grid.scars {
+        Desktop.rect(p.x.to_f32() - 11.0, p.y.to_f32() - 8.0, 22.0, 16.0, 0x664f36)
+        Desktop.rect(p.x.to_f32() - 7.0, p.y.to_f32() - 6.0, 14.0, 12.0, 0x382a20)
+    }
+    for wreck in grid.wrecks {
+        let x = wreck.pos.x.to_f32()
+        let y = wreck.pos.y.to_f32()
+        Desktop.rect(x - 10.0, y - 15.0, 20.0, 30.0, 0x302924)
+        Desktop.rect(x - 6.0, y - 9.0, 12.0, 17.0, 0x75452d)
+    }
+    for i in 0..grid.kinds.len() {
+        let kind = grid.kinds[i]
+        let p = center(i, grid)
+        let x = p.x.to_f32()
+        let y = p.y.to_f32()
+        if kind == 7 { continue }
+        if fallen_tree(grid, i) {
+            Desktop.rect(x - 3.0, y - 3.0, 6.0, 6.0, 0xba8854)
+            Desktop.rect(x + 3.0, y, 15.0, 4.0, 0x4b3422)
+        } else if tree_kind(kind) || kind == 20 {
+            Desktop.rect(x - 6.0, y - 6.0, 19.0, 20.0, 0x414d30)
+            Desktop.rect(x - 10.0, y - 10.0, 18.0, 16.0, 0x344b2f)
+            Desktop.rect(x - 9.0, y - 10.0, 12.0, 9.0, 0x527039)
+        } else if grid.blocked[i] != 0 || kind == 23 {
+            Desktop.rect(x - 12.0, y - 3.0, 24.0, 6.0, 0x473f31)
+            Desktop.rect(x - 12.0, y - 5.0, 24.0, 3.0, 0xc2ad83)
+        }
+    }
+    for building in grid.buildings { draw_building(building) }
+}
+
+priv fn markings(grid: Grid, raised: bool) needs { Desktop } {
+    for i in 0..grid.cols {
+        let x = i.to_f64() * 24.0 + 6.5
+        Desktop.rect(i.to_f32() * 24.0, projected(grid, Point { x, y: height(grid) - 160.0 }, raised).y.to_f32(), 13.0, 2.0, 0xffdd8a)
+        Desktop.rect(i.to_f32() * 24.0, projected(grid, Point { x, y: height(grid) - 56.0 }, raised).y.to_f32(), 13.0, 2.0, 0xff9574)
+    }
+}
+
+priv fn draw_soldier(grid: Grid, raised: bool, zoom: f32, unit: Soldier, selected: bool, enemy: bool) needs { Desktop } {
+    if unit.health <= 0.0 { return }
+    let x = unit.pos.x.to_f32()
+    let y = projected(grid, unit.pos, raised).y.to_f32()
+    if !raised && unit.firing_at is .Some(target) {
+        let end_y = projected(grid, target, raised).y.to_f32()
+        for step in 1..24 {
+            let f = step.to_f32() / 24.0
+            Desktop.rect(x + (target.x.to_f32() - x) * f, y + (end_y - y) * f, 3.0, 2.0, 0xffdd87)
+        }
+    }
+    let stroke = 1.5 / std.f32.sqrt(zoom)
+    if selected {
+        for i in 0..2 {
+            let edge = i.to_f32() * 23.0 - 12.0
+            Desktop.rect(x + edge, y - 15.0, stroke, 24.0, 0xffda72)
+            Desktop.rect(x - 12.0, y + edge - 3.0, 24.0, stroke, 0xffda72)
+        }
+        let last = projected(grid, unit.pos, raised)
+        for j in 0..unit.route.len() {
+            let next = projected(grid, unit.route[unit.route.len() - j - 1], raised)
+            for k in 1..5 {
+                let f = k.to_f64() / 4.0
+                Desktop.rect((last.x + (next.x - last.x) * f).to_f32() - 1.0,
+                    (last.y + (next.y - last.y) * f).to_f32() - 1.0, stroke * 2.0, stroke * 2.0,
+                    if unit.running { 0x97f3df } else { 0xffda72 })
+            }
+            last = next
+        }
+        if !unit.route.is_empty() {
+            Desktop.rect(last.x.to_f32() - 4.0, last.y.to_f32() - 4.0, 8.0, 8.0, 0xffda72)
+        }
+    }
+    if !enemy && !selected && !unit.pinned {
+        let size = 1.0 / zoom
+        for j in 0..5 {
+            let half = if j < 3 { j.to_f32() } else { 4.0 - j.to_f32() }
+            Desktop.rect(x - (half + 1.0) * size, y - (13.0 - j.to_f32()) * size, (2.0 * half + 3.0) * size, size, 0x17201a)
+            Desktop.rect(x - half * size, y - (13.0 - j.to_f32()) * size, (2.0 * half + 1.0) * size, size, 0x9bce83)
+        }
+    }
+    if unit.pinned { Desktop.rect(x - 6.0, y - 19.0, 12.0, 3.0, 0xff8042) }
+    if !raised {
+        Desktop.rect(x - 8.0, y - 8.0, 18.0, 19.0, 0x272c23)
+        let coat: u32 = if enemy { 0x9d4940 } else { 0x496355 }
+        Desktop.rect(x - 7.0, y - 7.0, 14.0, 15.0, coat)
+        Desktop.rect(x - 4.0, y - 5.0, 8.0, 8.0, 0xbeb892)
+        Desktop.rect(x + 5.0, if enemy { y } else { y - 17.0 }, 3.0, 17.0, 0x302620)
+    }
+    let maximum = if enemy { enemy_health(unit.role) } else { army_role(unit.specialty).health }
+    if !selected && unit.health >= maximum && !unit.pinned { return }
+    let bar_y = if raised && is_vehicle_role(unit.role) { y + 26.0 } else { y + 13.0 }
+    let half = (if is_vehicle_role(unit.role) { 13.0 } else { 9.0 }) / std.f32.sqrt(zoom)
+    let border = 1.0 / zoom
+    Desktop.rect(x - half - border, bar_y - border, 2.0 * (half + border), stroke * 2.0 + 2.0 * border, 0x242923)
+    Desktop.rect(x - half, bar_y, 2.0 * half * std.num.min(1.0, unit.health / maximum).to_f32(), stroke * 2.0,
+        if enemy { 0xff8762 } else { 0xb9e391 })
+}
+
+priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.Malformed, std.json.Bad, std.sys.IoError } {
+    let bytes = Vec.filled<u8>(65536, 0)
+    let size = Desktop.load_sector(1, mut bytes.items.slice_mut(0, 65536))
+    if size == 0 { return 1 }
+    let json = std.text.from_utf8_slice(bytes.view_of()[0..size])?
+    let fixture = std.json.decode<Sector>(json)?
+    if !valid_grid(fixture.grid, 1) { return 1 }
+    let first_size = if fixture.grid.cols == 80 { "large" } else if fixture.grid.cols == 60 { "medium" } else { "small" }
+    let sector = fixture.clone()
+    sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    prepare(mut sector)
+    let battle = Battle { rng: sector.initial.seed }
+    let selected: Vec<u64> = []
+    let saved_routes: Vec<Vec<Point>> = []
+    let saved_running: Vec<bool> = []
+    let camera = sector_camera(sector.grid)
+    let scene = Scene {}
+    Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+    let menu_open = !gate
+    let menu_country: u8 = 0
+    let menu_mode: u8 = 0
+    let resumed = false
+    if !gate {
+        if load_snapshot(save) is .Some(snapshot) {
+            sector = snapshot.sector
+            battle = snapshot.battle
+            d = snapshot.defense
+            camera = sector_camera(sector.grid)
+            Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+            menu_open = false
+            resumed = true
+        }
+    }
+    let prefs = if gate { default_prefs() } else { load_prefs(save) }
+    let best = if gate { BestRecord {} } else { load_best(save) }
+    let deployed = if gate { false } else { load_deployed(save) }
+    let defeat_recorded = false
+    scene.weather_motion = prefs.weatherEffects
+    scene.ambient = prefs.particles && !prefs.reducedMotion
+    scene.fade = prefs.fadeObstructions
+    let page: i32 = 0
+    let ui = ConsoleState {}
+    let menu_row: i32 = 0
+    let dropdown = false
+    let returning = false
+    let replace_run = false
+    let last = Desktop.ms()
+    let last_save = last
+    let last_right = -10000.0
+    let right_x: f64 = 0.0
+    let right_y: f64 = 0.0
+    let remainder: f64 = 0.0
+    let paused = false
+    let fast = false
+    let planning = false
+    let dirty = false
+    let saved_tick: u64 = 0
+    let note = ""
+    let note_until: f64 = 0.0
+    if resumed {
+        note = "Run resumed"
+        note_until = last + 2400.0
+    }
+    let gate_phase: u64 = 0
+    let gate_frames: u64 = 0
+    let gate_boosts: u64 = 0
+    let gate_collapsed: u64 = 0
+    let gate_losses: u64 = 0
+    let gate_plan_tick: u64 = 0
+    let gate_plan_origin = if sector.initial.units.is_empty() { Point { x: 0.0, y: 0.0 } } else { sector.initial.units[0].pos }
+    let gate_route_staged = false
+    let gate_staged_frozen = false
+    let gate_moved = false
+    loop {
+        let status = Desktop.frame()
+        if status < 0 { return 1 }
+        if status == 0 {
+            if gate { return 2 }
+            if dirty {
+                save_current(save, d, battle, sector)
+            }
+            return 0
+        }
+        let now = Desktop.ms()
+        if gate && !Desktop.gpu_ready() { return 2 }
+        let speaker: u64 = 0
+        let accepted = false
+        let menu_input = menu_open
+        if menu_open {
+            let menu_key = if replace_run { 13 } else { Desktop.action() }
+            replace_run = false
+            last = now
+            if menu_key == 1400 { dropdown = !dropdown }
+            else if menu_key == 1800 { menu_row = std.num.max(0, menu_row - 1) }
+            else if menu_key == 1801 { menu_row = std.num.min(2, menu_row + 1) }
+            else if menu_key >= 1410 && menu_key < 1421 {
+                menu_country = (menu_key - 1410).to_u8()
+                dropdown = false
+            } else if menu_key == 91 {
+                menu_country = if menu_country == 0 { 10 } else { menu_country - 1 }
+            } else if menu_key == 93 {
+                menu_country = (menu_country + 1) % 11
+            } else if menu_key == 49 {
+                menu_mode = 0
+            } else if menu_key == 50 {
+                menu_mode = 1
+            } else if menu_key == 51 {
+                menu_mode = 2
+            } else if menu_key == 27 {
+                if dropdown { dropdown = false }
+                else if returning { menu_open = false; page = 1450; continue }
+                else { return 0 }
+            } else if menu_key == 13 || menu_key == 98 {
+                if returning {
+                    menu_open = false
+                    page = 110
+                    ui.return_page = 1450
+                    returning = false
+                    continue
+                }
+                menu_open = false
+                ui = ConsoleState {}
+                paused = false
+                fast = false
+                remainder = 0.0
+                page = 1450
+                last_save = now
+                let seed = Desktop.campaign_seed()
+                if seed == 11 && menu_country == 0 && menu_mode == 0 {
+                    sector = fixture.clone()
+                    sector.grid = generate_terrain_grid(sector.initial.seed, true, "france", first_size, "summer")
+                    prepare(mut sector)
+                } else {
+                    sector = opening_sector(fixture, menu_country, menu_mode, seed)
+                    prepare(mut sector)
+                }
+                d = Defense { points: sector.initial.points, integrity: sector.initial.integrity,
+                    campaign: Campaign { country: menu_country, run_mode: menu_mode, base_seed: seed } }
+                battle = Battle { rng: sector.initial.seed }
+                campaign_start(mut battle, mut sector, mut d)
+                camera = sector_camera(sector.grid)
+                Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+                scene.seed = 0
+                scene.effects.clear()
+                selected.clear()
+                saved_routes.clear()
+                saved_running.clear()
+                planning = false
+                dirty = true
+                resumed = false
+                defeat_recorded = false
+                saved_tick = 0
+                last_save = now
+                if menu_mode == 0 {
+                    note = "${campaign_story_title(menu_country)} - ${campaign_sector_label_for(menu_country, sector.initial.seed)}"
+                } else {
+                    note = operation_orders(d, sector)
+                }
+                note_until = now + 5000.0
+            }
+            if menu_open {
+                if menu_key == 91 || menu_key == 93 { menu_row = std.num.min(2, menu_country.to_i32() / 2) }
+                if menu_key >= 49 && menu_key <= 51 { dropdown = false }
+                prepare_scene(mut scene, sector, d.campaign)
+                if scene.enabled { draw_models(mut scene, sector, battle) }
+                if !scene.enabled { overhead(sector.grid) }
+                draw_menu(menu_country, menu_mode, menu_row, dropdown, returning)
+                Desktop.present()
+                continue
+            }
+        }
+        if gate && !battle.active && d.integrity > 0 && !captured(d, sector) &&
+            (d.cleared == 4 || d.cleared == 11) && d.integrity < 100 {
+            d.integrity = 100
+            gate_boosts += 1
+        }
+        let scripted = if gate {
+            gate_policy(gate_phase, scene.enabled && Desktop.gpu_ready(), battle, d, sector,
+                selected.view_of(), planning)
+        } else { GateInput {} }
+        if gate && scripted.finished {
+            let survivors = sector.initial.units.len()
+            let report = gate_report(battle.tick, d, gate_collapsed, gate_losses, gate_boosts,
+                gate_frames, survivors)
+            std.sys.Stdio.write_out("$report\n")?
+            let problem = gate_verify(battle, d, sector, gate_collapsed, gate_losses,
+                gate_route_staged, gate_staged_frozen, gate_moved)
+            if problem != 0 { return problem }
+            std.sys.Stdio.write_out("Verified generated sector gate through wave 15 and north exit\n")?
+            return 0
+        }
+        if gate { gate_frames += 1 }
+        if gate && (gate_frames > 30000 || d.integrity == 0) { return 2 }
+        if gate && gate_phase == 6 && planning {
+            gate_route_staged = !sector.initial.units[0].route.is_empty()
+            gate_staged_frozen = battle.tick == gate_plan_tick
+        }
+        let key = if gate { scripted.key } else if menu_input { 0 } else { Desktop.action() }
+        if page == 1450 {
+            if key == 13 || key == 32 || key == 27 {
+                page = 0
+                last = now
+                paused = false
+                ui.scouting = false
+                note = ""
+            } else if key == 1451 || key == 1452 {
+                ui.detail = if ui.detail == key { 0 } else { key }
+            } else if key == 1453 {
+                page = 0
+                ui.scouting = true
+                paused = true
+            } else if key == 1454 {
+                menu_open = true
+                returning = true
+                menu_country = d.campaign.country
+                menu_mode = d.campaign.run_mode
+                menu_row = std.num.min(2, menu_country.to_i32() / 2)
+                continue
+            } else if key == 110 || key == 111 {
+                ui.return_page = page
+                if key == 110 { menu_country = d.campaign.country; menu_mode = d.campaign.run_mode; returning = false }
+                page = key
+            }
+            key = 0
+        } else if ui.scouting && (key == 27 || key == 13 || key == 32 || key == 1450) {
+            ui.scouting = false
+            page = 1450
+            key = 0
+        }
+        if key != 0 && key != 27 && (key < 1510 || key > 1512) { ui.tools = 0 }
+        if page != 0 {
+            if page == 110 && key == 13 {
+                if ui.return_page == 1450 && !returning {
+                    replace_run = true
+                    menu_open = true
+                    continue
+                }
+                clear_save(save)
+                return 2
+            }
+            if key == 27 || key == page {
+                page = ui.return_page
+                ui.return_page = 0
+            } else if page == 111 && (key == 119 || key == 97 || key == 103 || key == 115 || key == 122 || key == 109 || key == 118) {
+                if key == 109 { prefs.muted = !prefs.muted }
+                if key == 118 { prefs.volume = if prefs.volume >= 0.99 { 0.0 } else { std.num.min(1.0, prefs.volume + 0.2) } }
+                if key == 119 { prefs.weatherEffects = !prefs.weatherEffects }
+                if key == 97 { prefs.fadeObstructions = !prefs.fadeObstructions }
+                if key == 103 { prefs.edgeScrolling = !prefs.edgeScrolling }
+                if key == 115 { prefs.panSpeed = if prefs.panSpeed >= 2.0 { 0.5 } else { prefs.panSpeed + 0.5 } }
+                if key == 122 { prefs.zoomSensitivity = if prefs.zoomSensitivity >= 2.0 { 0.5 } else { prefs.zoomSensitivity + 0.5 } }
+                scene.weather_motion = prefs.weatherEffects
+                scene.fade = prefs.fadeObstructions
+                if !save_prefs(save, prefs) {
+                    note = "Settings could not be saved"
+                    note_until = now + 2400.0
+                }
+            }
+            key = 0
+        } else if key == 110 || key == 104 || key == 111 || key == 1454 || key == 1802 || (key == 32 && !planning) {
+            page = if key == 1454 || key == 1802 || key == 32 { 1450 } else { key }
+            ui.placing = 0
+            key = 0
+        } else if key == 9 || (key >= 1500 && key <= 1502) {
+            ui.tab = if key == 9 { 1500 + (ui.tab - 1499) % 3 } else { key }
+            ui.offset = 0
+            ui.placing = 0
+        } else if key == 1503 { ui.grouped = !ui.grouped; ui.offset = 0 }
+        else if key == 1800 && ui.offset > 0 { ui.offset -= 1 }
+        else if key == 1801 {
+            let size = if ui.tab == 1500 { sector.initial.units.len() } else if ui.tab == 1501 { army_count() } else { support_count() }
+            if ui.offset + (if ui.tab == 1500 { 6 } else { 13 }) < size { ui.offset += 1 }
+        } else if key >= 1510 && key <= 1512 {
+            ui.tools = if ui.tools == key { 0 } else { key }
+        } else if key >= 2000 && key < 2028 {
+            let index = (key - 2000).to_u64()
+            ui.placing = 0
+            if index < sector.initial.units.len() && sector.initial.units[index].health > 0.0 {
+                let next = choose_selection(selected.view_of(), .Some(sector.initial.units[index].id), Desktop.shift())
+                selected = next
+                let id = sector.initial.units[index].id
+                if selected_id(selected.view_of(), id) { speaker = id }
+                key = 120
+            }
+        } else if (key == 1532 || key == 1535) && !planning && !paused {
+            ui.placing = key
+            key = 0
+        } else if key == 2212 && !planning && !paused {
+            ui.placing = 0
+        } else if key >= 2100 && key < 2300 && !planning && !paused {
+            ui.placing = key
+        } else if ui.placing != 0 && (key == 27 || key == 2) {
+            ui.placing = 0
+            key = 0
+        } else if ui.placing != 0 && key == 1 {
+            key = ui.placing
+            ui.placing = 0
+        } else if key == 27 && ui.tools != 0 {
+            ui.tools = 0
+            key = 0
+        }
+        if key == 27 {
+            if planning {
+                for i in 0..sector.initial.units.len() {
+                    if i < saved_routes.len() {
+                        sector.initial.units[i].route = saved_routes[i].clone()
+                    }
+                    if i < saved_running.len() {
+                        sector.initial.units[i].running = saved_running[i]
+                    }
+                }
+                saved_routes.clear()
+                saved_running.clear()
+                planning = false
+                note = "Orders discarded"
+                note_until = now + 1800.0
+            } else {
+                if gate { return 2 }
+                if dirty {
+                    save_current(save, d, battle, sector)
+                }
+                return 0
+            }
+        }
+        if key == 1001 && !planning {
+            if save_current(save, d, battle, sector) {
+                note = "Saved"
+            } else {
+                note = "Save failed"
+            }
+            note_until = now + 1800.0
+            dirty = false
+        }
+        if key == 1002 {
+            if load_snapshot(save) is .Some(snapshot) {
+                sector = snapshot.sector
+                camera = sector_camera(sector.grid)
+                scene.seed = 0
+                scene.effects.clear()
+                battle = snapshot.battle
+                d = snapshot.defense
+                saved_tick = battle.tick
+                selected.clear()
+                saved_routes.clear()
+                saved_running.clear()
+                planning = false
+                remainder = 0.0
+                dirty = false
+                note = "Loaded"
+                defeat_recorded = false
+            } else {
+                note = "No valid save"
+            }
+            note_until = now + 1800.0
+        }
+        if key == 32 && !planning { paused = !paused }
+        if paused || key == 112 || key == 1002 { ui.placing = 0 }
+        let running = d.integrity > 0 && !paused && page == 0
+        if key == 112 && d.integrity > 0 {
+            if planning {
+                planning = false
+                saved_routes.clear()
+                saved_running.clear()
+                note = "Orders active"
+            } else {
+                planning = true
+                saved_routes.clear()
+                saved_running.clear()
+                for unit in sector.initial.units {
+                    saved_routes.push(unit.route.clone())
+                    saved_running.push(unit.running)
+                }
+                note = "Planning"
+                if gate { gate_plan_tick = battle.tick }
+            }
+            note_until = now + 1800.0
+        }
+        if key == 99 && running && !planning && !battle.active && !captured(d, sector) && !d.campaign.victory {
+            if begin(mut battle, mut d, sector) {
+                dirty = true
+            } else {
+                note = "Wave unavailable"
+                note_until = now + 1800.0
+            }
+        }
+        if key == 102 { fast = !fast }
+        if key == 101 && d.campaign.victory {
+            if continue_endless(mut d) {
+                note = "Endless defense begins"
+                note_until = now + 2400.0
+                dirty = true
+            }
+        }
+        let supply_used = false
+        if supply_waiting(d) {
+            if key == 49 && claim_sector_supply_points(mut d) {
+                note = "Field supplies: +8 points"
+                note_until = now + 2400.0
+                dirty = true
+                supply_used = true
+            } else if key == 50 && claim_supply_medical_auto(mut battle, mut sector, mut d) {
+                note = "Medical resupply: most wounded soldier healed"
+                note_until = now + 2400.0
+                dirty = true
+                supply_used = true
+            }
+        }
+        if !supply_used && route_waiting(d, sector, battle) && (key == 49 || key == 50 || key == 51) {
+            let choices = campaign_route_choices(d.campaign.country, d.campaign.base_seed, battle.map_number + 1, d.campaign.maps_cleared + 1)
+            let index = (key - 49).to_u64()
+            if index < choices.len() && choose_route(mut d, sector, battle, choices[index].seed) {
+                note = "Route chosen: ${campaign_sector_label(d.campaign.country, choices[index].sector)}"
+                note_until = now + 2400.0
+                dirty = true
+            }
+        }
+        let pointer = if gate { scripted.pointer } else { Point { x: Desktop.x(), y: Desktop.y() } }
+        if key == 1521 {
+            selected.clear()
+            for u in sector.initial.units { if u.aboard == 0 && u.health > 0.0 { selected.push(u.id) } }
+        }
+        if key == 108 && running && !planning {
+            let on = for u in sector.initial.units {
+                if is_vehicle_role(u.role) && selected_id(selected.view_of(), u.id) && !u.headlights_on { break true }
+            } else { false }
+            for u in mut sector.initial.units {
+                if is_vehicle_role(u.role) && selected_id(selected.view_of(), u.id) {
+                    u.headlights_on = on
+                    dirty = true
+                    note = if on { "Headlights on" } else { "Headlights off" }
+                    note_until = now + 1600.0
+                }
+            }
+        }
+        if key == 1520 && running {
+            for u in mut sector.initial.units {
+                if selected_id(selected.view_of(), u.id) {
+                    u.route.clear()
+                    u.running = false
+                    dirty = true
+                }
+            }
+        }
+        if key == 109 {
+            camera = sector_camera(sector.grid)
+            scene.enabled = !scene.enabled
+            note = if scene.enabled { "3D view" } else { "Tactical map" }
+            note_until = now + 1400.0
+        }
+        if key == 116 { scene.show_range = !scene.show_range }
+        if key == 120 {
+            for u in sector.initial.units {
+                if u.health > 0.0 && selected_id(selected.view_of(), u.id) {
+                    let p = projected(sector.grid, u.pos, scene.enabled)
+                    camera.zoom = std.num.max(1.0, camera.zoom)
+                    camera.x = p.x - 560.0 / camera.zoom
+                    camera.y = p.y - 360.0 / camera.zoom
+                    break
+                }
+            }
+        }
+        if page == 0 { update_camera(mut camera, now - last, key, pointer, prefs) }
+        let inside = pointer.x >= 0.0 && pointer.x < 1120.0 && pointer.y >= 0.0 && pointer.y < 720.0
+        if key == 118 { scene.enabled = !scene.enabled }
+        if key == 119 {
+            scene.weather_motion = !scene.weather_motion
+            prefs.weatherEffects = scene.weather_motion
+            note = if scene.weather_motion { "Weather motion on" } else { "Weather motion off" }
+            note_until = now + 1800.0
+        }
+        // The gate script drives simulation coordinates directly so its results
+        // stay identical to the headless check whatever the camera fits.
+        let world_pointer = if gate { pointer } else { world(camera, pointer) }
+        let pos = pick_ground(sector.grid, world_pointer, scene.enabled && Desktop.gpu_ready())
+        if pos.x < 0.0 || pos.x >= width(sector.grid) || pos.y < 0.0 || pos.y >= height(sector.grid) { inside = false }
+        if key == 1 && inside && running {
+            let clicked: Option<u64> = .None
+            for unit in sector.initial.units {
+                if unit.aboard == 0 && unit.health > 0.0 && distance2(unit.pos, pos) < 400.0 { clicked = .Some(unit.id) }
+            }
+            let next = choose_selection(selected.view_of(), clicked,
+                if gate { scripted.shift } else { Desktop.shift() })
+            selected = next
+            if clicked is .Some(id) { if selected_id(selected.view_of(), id) { speaker = id } }
+        }
+        if key == 1803 && running {
+            let a = world(camera, Point { x: Desktop.box_x(), y: Desktop.box_y() })
+            let z = world(camera, pointer)
+            if !Desktop.shift() { selected.clear() }
+            for u in sector.initial.units {
+                let p = projected(sector.grid, u.pos, scene.enabled)
+                if u.aboard == 0 && u.health > 0.0 && p.x >= std.num.min(a.x, z.x) && p.x <= std.num.max(a.x, z.x) &&
+                    p.y >= std.num.min(a.y, z.y) && p.y <= std.num.max(a.y, z.y) && !selected_id(selected.view_of(), u.id) {
+                    selected.push(u.id)
+                }
+            }
+        }
+        if key >= 1530 && key <= 1544 && running && !planning && (inside || (key != 1532 && key != 1535)) {
+            ui.placing = 0
+            if key >= 1534 && key <= 1538 {
+                for i in 0..sector.initial.units.len() {
+                    let id = sector.initial.units[i].id
+                    if sector.initial.units[i].health <= 0.0 || !selected_id(selected.view_of(), id) { continue }
+                    if key == 1537 || key == 1538 {
+                        note = request_delivery(mut sector.initial.units, i, if key == 1537 { 2 } else { 3 }, battle.tick)
+                    } else if key == 1536 {
+                        let order = first_mine(sector.grid, id)
+                        note = cancel_mine(mut sector, mut d, order)
+                    } else {
+                        note = role_command(mut sector.initial.units[i], mut d, sector.grid, pos)
+                    }
+                    break
+                }
+            } else {
+                note = transport_command(mut sector.initial.units, sector.grid, selected.view_of(), key, pos)
+                if key == 1530 {
+                    let jeep = for u in sector.initial.units {
+                        if u.aboard != 0 && selected_id(selected.view_of(), u.id) { break u.aboard }
+                    } else { 0 }
+                    if jeep != 0 { selected.clear(); selected.push(jeep) }
+                }
+            }
+            note_until = now + 2500.0
+            dirty = true
+        }
+        if key >= 2200 && key < 2300 && (inside || key == 2212) && running && !planning && ui.placing == 0 {
+            let ready = support_wait((key - 2200).to_u64(), d.support) == 0
+            note = support_apply((key - 2200).to_u64(), pos, mut d, mut sector, mut battle)
+            accepted = key >= 2209 && ready && support_wait((key - 2200).to_u64(), d.support) > 0
+            note_until = now + 2500.0
+            dirty = true
+        }
+        if (key == 114 || (key >= 2100 && key < 2200 && ui.placing == 0)) && inside && running && !planning {
+            let role = if key == 114 { 0 } else { (key - 2100).to_u64() }
+            if sector.initial.units.len() + battle.crossed.len() + battle.recovering.len() < roster_limit(sector.grid) && army_deploy(mut sector, mut d, pos, role) is .Some(id) {
+                selected.clear()
+                selected.push(id)
+                ui.tab = 1500
+                ui.offset = std.num.max(6, sector.initial.units.len()) - 6
+                dirty = true
+            } else {
+                note = "Check deployment zone, points and squad capacity"
+                note_until = now + 2200.0
+            }
+        }
+        if key == 2 && inside && running {
+            let double = is_double_right(now, last_right, pos.x, pos.y, right_x, right_y)
+            if snap(sector.grid, pos, 2) is .Some(goal) {
+                let crossing = captured(d, sector)
+                for unit in mut sector.initial.units {
+                    if selected_id(selected.view_of(), unit.id) && unit.aboard == 0 && unit.health > 0.0 && !unit.pinned {
+                        if unit.stops.len() >= 2 && !crossing {
+                            note = "Clear the Jeep route before moving"
+                            note_until = now + 1800.0
+                            continue
+                        }
+                        if !gate && Desktop.shift() && !unit.route.is_empty() {
+                            if !queue_waypoint(mut unit.route, sector.grid, goal) { continue }
+                        } else {
+                            unit.route = route(sector.grid, unit.pos, goal)
+                        }
+                        unit.running = double && !unit.crawling && unit.stamina > 0.0
+                        dirty = true
+                    }
+                }
+            }
+            last_right = now
+            right_x = pos.x
+            right_y = pos.y
+        }
+        let steps = advance(mut remainder, now - last, fast, !running || planning)
+        last = now
+        let was_active = battle.active
+        let before = battle.map_number
+        let crossed = battle.crossed.len()
+        for _ in 0..steps {
+            visual_step(mut scene, mut battle, mut d, mut sector)
+            cross_north(mut battle, mut sector, mut d)
+        }
+        if scene.notice.len() > 0 {
+            note = scene.notice.clone()
+            note_until = now + 3500.0
+            scene.notice = ""
+        }
+        if gate && gate_phase >= 6 && !planning && d.integrity > 0 && battle.map_number == 1 {
+            let unit = sector.initial.units[0]
+            if unit.health > 0.0 && distance2(unit.pos, gate_plan_origin) > 1.0 { gate_moved = true }
+        }
+        if before != battle.map_number || crossed != battle.crossed.len() {
+            dirty = true
+            selected.clear()
+            if before != battle.map_number {
+                scene.effects.clear()
+                camera = sector_camera(sector.grid)
+                Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
+                if d.campaign.victory {
+                    note = "${campaign_story_title(d.campaign.country)} - campaign complete. [E] continue endless"
+                } else {
+                    let chapter = campaign_chapter_index(d.campaign.country, d.campaign.maps_cleared, campaign_goal(d.campaign))
+                    note = "${campaign_sector_label_for(d.campaign.country, sector.initial.seed)} - ${campaign_chapter_title(d.campaign.country, chapter)}"
+                }
+                note_until = now + 5000.0
+            }
+        }
+        if gate && battle.map_number == 1 {
+            let dead: u64 = 0
+            for unit in sector.initial.units { if unit.health <= 0.0 { dead += 1 } }
+            if dead > gate_losses { gate_losses = dead }
+            let ruined: u64 = 0
+            for site in sector.grid.buildings { if site.destroyed { ruined += 1 } }
+            if ruined > gate_collapsed { gate_collapsed = ruined }
+        }
+        if !selected.is_empty() {
+            let live: Vec<u64> = []
+            for u in sector.initial.units { if u.health > 0.0 && selected_id(selected.view_of(), u.id) { live.push(u.id) } }
+            selected = move live
+        }
+        if !gate && !deployed && battle.map_number == 1 && battle.active {
+            deployed = true
+            if !mark_deployed(save) {
+                note = "Could not save deployment progress"
+                note_until = now + 2400.0
+            }
+        }
+        if !gate && !defeat_recorded && d.integrity == 0 {
+            defeat_recorded = true
+            let previous = best.bestScore
+            if record_best(save, d.score, false) {
+                if d.score > previous {
+                    best.bestScore = d.score
+                    note = "New best score ${best.bestScore}"
+                    note_until = now + 2400.0
+                }
+            } else {
+                note = "Could not save best score"
+                note_until = now + 2400.0
+            }
+        }
+        if was_active != battle.active { dirty = true }
+        if battle.active && battle.tick >= saved_tick + 30 {
+            dirty = true
+            saved_tick = battle.tick
+        }
+        if dirty && !planning && !gate && now - last_save >= 500.0 {
+            if save_current(save, d, battle, sector) {
+                dirty = false
+            } else {
+                note = "Save failed"
+                note_until = now + 1600.0
+            }
+            last_save = now
+        }
+        sound_frame(battle, sector, d, prefs, gate || paused || page != 0 || planning, speaker, accepted)
+        let visible_note = if ui.placing == 1532 { "Place Jeep stop    /    Esc cancels" }
+            else if ui.placing == 1535 { "Mark visible ground to suppress    /    Esc cancels" }
+            else if ui.placing >= 2200 { "Choose a support target    /    Esc cancels" } else if ui.placing != 0 { "Click below the gold line to deploy    /    Esc cancels" } else if now < note_until { note } else { "" }
+        draw(mut scene, sector, battle, d, camera.zoom.to_f32(), selected.view_of(), planning, paused || page != 0, fast, visible_note)
+        if inside && (ui.placing == 1532 || ui.placing == 1535) && page == 0 {
+            support_ring(pos, sector.grid, scene.enabled, if ui.placing == 1532 { 48.0 } else { 55.0 }, 0xefbc62)
+        }
+        if inside && ui.placing >= 2200 && page == 0 {
+            support_preview((ui.placing - 2200).to_u64(), pos, sector.grid, scene.enabled)
+        }
+        sidebar(ui, sector, d, selected.view_of())
+        if page == 1450 { briefing(d, battle, sector, ui.detail) }
+        else if page != 0 { draw_panel(page, prefs) }
+        Desktop.present()
+        if gate && gate_phase < 8 { gate_phase += 1 }
+    }
+}
+
+priv fn draw(mut scene: Scene, sector: Sector, battle: Battle, d: Defense, zoom: f32, selected: [u64], planning: bool, paused: bool, fast: bool, note: str) needs { Desktop } {
+    prepare_scene(mut scene, sector, d.campaign)
+    if scene.enabled && scene.fade {
+        for u in sector.initial.units {
+            if u.health > 0.0 && selected_id(selected, u.id) {
+                Desktop.focus(u.pos.x.to_f32(), u.pos.y.to_f32(), surface(sector.grid.elevation, u.pos).height.to_f32())
+                break
+            }
+        }
+    }
+    if scene.enabled { draw_models(mut scene, sector, battle) }
+    if !scene.enabled { overhead(sector.grid) }
+    support_draw(d, sector.grid, scene.enabled)
+    sapper_draw(battle, sector.grid, scene.enabled)
+    markings(sector.grid, scene.enabled)
+    if operation_mode(d.campaign) && d.integrity > 0 && !d.campaign.victory && !captured(d, sector) {
+        let target = projected(sector.grid, campaign_target(d.campaign), scene.enabled)
+        if operation_hold_seconds(d.campaign) > 0 {
+            for i in 0..72 {
+                let a = i.to_f64() * 0.0872664626
+                let p = projected(sector.grid, Point { x: d.campaign.target_x + 72.0 * std.f64.cos(a),
+                    y: d.campaign.target_y + 72.0 * std.f64.sin(a) }, scene.enabled)
+                Desktop.rect(p.x.to_f32() - 1.5, p.y.to_f32() - 1.5, 3.0, 3.0,
+                    if d.campaign.capture_ticks > 0 { 0x94ffce } else { 0xffd24a })
+            }
+        }
+        Desktop.rect(target.x.to_f32() - 4.0, target.y.to_f32() - 4.0, 8.0, 8.0, 0xffd24a)
+    }
+    if scene.show_range || planning {
+        for u in sector.initial.units {
+            if u.aboard != 0 || u.health <= 0.0 || !selected_id(selected, u.id) { continue }
+            let radius = weapon_range(u) * sector.grid.visibilityMult
+            for i in 0..144 {
+                let angle = i.to_f64() * 0.0436332313
+                let point = Point { x: u.pos.x + radius * std.f64.cos(angle), y: u.pos.y + radius * std.f64.sin(angle) }
+                if point.x < 0.0 || point.x >= width(sector.grid) || point.y < 0.0 || point.y >= height(sector.grid) { continue }
+                let pos = projected(sector.grid, point, scene.enabled)
+                Desktop.rect(pos.x.to_f32(), pos.y.to_f32(), 2.0, 2.0, 0xffdc91)
+            }
+            for enemy in battle.attackers {
+                if enemy.pos.y < 0.0 || !can_see(u, enemy, sector.grid, battle.tick) { continue }
+                let pos = projected(sector.grid, enemy.pos, scene.enabled)
+                Desktop.rect(pos.x.to_f32() - 5.0, pos.y.to_f32() - 16.0, 10.0, 3.0, 0xff6042)
+                if directional_cover(sector.grid, u.pos, enemy.pos) || landscape_cover(sector.grid, u.pos, enemy.pos) > 0.0 {
+                    let p = projected(sector.grid, u.pos, scene.enabled)
+                    Desktop.rect(p.x.to_f32() - 9.0, p.y.to_f32() + 19.0, 18.0, 3.0, 0x71ebd1)
+                }
+            }
+            break
+        }
+    }
+    if captured(d, sector) {
+        Desktop.rect(0.0, 56.0, width(sector.grid).to_f32(), 3.0, 0x94ffce)
+    }
+    for unit in sector.initial.units {
+        if unit.aboard != 0 { continue }
+        let chosen = selected_id(selected, unit.id)
+        if chosen && unit.health > 0.0 {
+            for stop in unit.stops { support_ring(stop, sector.grid, scene.enabled, 48.0, 0x94ffce) }
+        }
+        draw_soldier(sector.grid, scene.enabled, zoom, unit, chosen, false)
+    }
+    for enemy in battle.attackers {
+        draw_soldier(sector.grid, scene.enabled, zoom, enemy, false, true)
+        if enemy.report_until > battle.tick && enemy.health > 0.0 {
+            let p = projected(sector.grid, enemy.report_pos, scene.enabled)
+            Desktop.rect(p.x.to_f32() - 6.0, p.y.to_f32() - 1.0, 12.0, 2.0, 0xffbc49)
+            Desktop.rect(p.x.to_f32() - 1.0, p.y.to_f32() - 6.0, 2.0, 12.0, 0xffbc49)
+        }
+    }
+    for g in battle.grenades {
+        if !g.exploded { Desktop.rect(g.pos.x.to_f32() - 3.0, projected(sector.grid, g.pos, scene.enabled).y.to_f32() - 3.0, 6.0, 6.0, 0xffbc49) }
+    }
+    let speed = if planning { "PLANNING" } else if paused { "PAUSED" } else if fast { "2x" } else { "1x" }
+    let c = d.campaign
+    let hold = operation_hold_seconds(c)
+    let phase = if d.integrity == 0 { "DEFEAT" }
+        else if c.victory { "VICTORY" }
+        else if captured(d, sector) { "MOVE NORTH  ${battle.crossed.len()} ACROSS" }
+        else if operation_mode(c) && d.cleared >= wave_goal(d, sector) && hold > 0 && !battle.active {
+            "HOLD ${d.campaign.capture_ticks / 30}s/${hold}s"
+        } else if battle.active {
+            if c.endless {
+                if battle.wave_label.len() > 0 { battle.wave_label.clone() } else { "ENDLESS" }
+            } else if c.run_mode == 2 { operation_title(c) }
+            else if d.cleared < sector.waves.len() { sector.waves[d.cleared].label.clone() }
+            else if battle.wave_label.len() > 0 { battle.wave_label.clone() }
+            else { "WAVE" }
+        } else { "Prep ${(d.prep_ticks + 29) / 30}s" }
+    command_strip(battle, d, sector, phase, speed, fast, note, scene.preview_season)
+}
+

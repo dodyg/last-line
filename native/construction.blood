@@ -1,0 +1,196 @@
+namespace lastline
+
+priv fn work_health(kind: u64) -> f64 {
+    match kind {
+        1 => 90.0
+        3 => 180.0
+        4 => 260.0
+        _ => 0.0
+    }
+}
+
+priv fn remove_work(mut grid: Grid, i: u64) {
+    // Preserve the order in which each engineer received their mine orders.
+    for j in (i + 1)..grid.works.len() { grid.works[j - 1] = grid.works[j] }
+    let _removed = grid.works.pop() ?? FieldWork {}
+}
+
+priv fn work_spacing(a: u64, b: u64, pending: bool) -> f64 {
+    if a >= 7 {
+        if b >= 7 { return if a != b { 0.0 } else if a == 7 { 36.0 } else { 52.0 } }
+        if pending && b != 2 { return 0.0 }
+        return match b {
+            1 => 18.0
+            2 => 28.0
+            3 => 62.0
+            4 => 34.0
+            6 => 28.0
+            _ => 0.0
+        }
+    }
+    if a > b { return work_spacing(b, a, pending) }
+    if (a == 2 && b == 3) || (a == 1 && b == 2) { return 0.0 }
+    if a == b {
+        return match a {
+            1 => 20.0
+            2 => 108.0
+            3 => 132.0
+            4 => 64.0
+            6 => 58.0
+            _ => 60.0
+        }
+    }
+    if pending {
+        if a == 4 || b == 4 { return 64.0 }
+        if a == 6 || b == 6 { return 58.0 }
+        if a == 5 || b == 5 { return 60.0 }
+        return 74.0
+    }
+    if b >= 7 { return if a == 2 { 28.0 } else if a == 4 { 34.0 } else { 0.0 } }
+    if a == 5 || b == 5 { return 0.0 }
+    let extent: f64 = if a == 1 { 12.0 } else if a == 2 { 28.0 } else if a == 3 { 62.0 } else { 24.0 }
+    extent + (if b == 3 { 62.0 } else if b == 4 { 24.0 } else { 18.0 })
+}
+
+priv fn placement_error(kind: u64, p: Point, grid: Grid) -> str {
+    let cell = index_at(p, grid)
+    let top = 3.0 * grid.cell.to_f64()
+    if kind == 5 {
+        if p.x < 24.0 || p.x > width(grid) - 24.0 || p.y < 24.0 || p.y > height(grid) - 24.0 { return "Place the bridge inside the field" }
+        if !support_water(grid.kinds[cell]) { return "Place bridge on river" }
+    } else {
+        let margin: f64 = if kind == 4 { 28.0 } else if kind == 6 { 22.0 } else if kind == 2 { 28.0 } else { 10.0 }
+        let half: f64 = if kind == 3 { 62.0 } else if kind == 2 { 44.0 } else if kind == 0 { 38.0 } else { margin }
+        let approach: f64 = if kind == 2 { 28.0 } else if kind == 4 { 24.0 } else if kind == 6 { 18.0 } else { 8.0 }
+        if p.x < half || p.x > width(grid) - half || p.y < top + approach || p.y > height(grid) - margin { return "Keep clear of the edge and enemy approach" }
+        if kind >= 7 && p.y > 604.0 { return "Lay mines ahead of the line" }
+        if kind != 1 && kind < 7 && grid.blocked[cell] != 0 { return "Choose open ground" }
+        if kind == 0 {
+            for i in 0..13 {
+                for j in 0..3 {
+                    let at = Point { x: p.x + 6.0 * i.to_f64() - 36.0, y: p.y + 8.0 * j.to_f64() - 8.0 }
+                    let k = index_at(at, grid)
+                    if grid.blocked[k] != 0 || support_water(grid.kinds[k]) || grid.kinds[k] == 10 { return "Place wire on open dry ground" }
+                }
+            }
+        }
+        if kind == 2 || kind == 4 {
+            let x: f64 = if kind == 2 { 44.0 } else { 21.0 }
+            let y: f64 = if kind == 2 { 28.0 } else { 21.0 }
+            let start = index_at(Point { x: p.x - x, y: p.y - y }, grid)
+            let end = index_at(Point { x: p.x + x - 0.001, y: p.y + y - 0.001 }, grid)
+            for row in (start / grid.cols)..=(end / grid.cols) {
+                for col in (start % grid.cols)..=(end % grid.cols) {
+                    if grid.blocked[row * grid.cols + col] != 0 { return "Build on open ground" }
+                }
+            }
+        }
+    }
+    let orders: u64 = 0
+    for site in grid.works {
+        if site.remaining > 0 { orders += 1 }
+        if kind == 0 || site.kind == 0 {
+            if kind >= 7 || (site.remaining == 0 && kind != site.kind) { continue }
+            let dx: f64 = if site.kind == kind { 74.0 } else { 56.0 }
+            if std.f64.abs(p.x - site.pos.x) < dx && std.f64.abs(p.y - site.pos.y) < (if site.remaining == 0 { 20.0 } else { 28.0 }) { return "Too close to wire or field works" }
+        } else {
+            let spacing = work_spacing(kind, site.kind, site.remaining > 0)
+            if distance2(p, site.pos) < spacing * spacing { return "Too close to another site" }
+        }
+    }
+    if orders >= 100 { return "Too many construction orders" }
+    ""
+}
+
+priv fn work_builder(sector: Sector, p: Point, mine: bool, ignore: u64) -> u64 {
+    let best: u64 = 0
+    let count: u64 = 101
+    let nearest: f64 = 1e20
+    for u in sector.initial.units {
+        if u.specialty != 6 || u.health <= 0.0 || u.aboard != 0 || (!mine && u.pinned) { continue }
+        let dist = distance2(p, u.pos)
+        if !mine && dist > 112.0 * 112.0 { continue }
+        let queue: u64 = 0
+        for w in sector.grid.works {
+            if w.remaining == 0 || w.builder != u.id || w.id == ignore { continue }
+            if !mine || w.kind < 7 { queue = 102; break }
+            queue += 1
+        }
+        if queue > count || (queue == count && (dist > nearest || (dist == nearest && u.id >= best))) { continue }
+        if mine {
+            let .Some(dest) = snap(sector.grid, p, 3) else { continue }
+            if route(sector.grid, u.pos, dest).is_empty() { continue }
+        }
+        best = u.id
+        nearest = dist
+        count = queue
+    }
+    best
+}
+
+priv fn first_mine(grid: Grid, builder: u64) -> u64 {
+    for w in grid.works {
+        if w.builder == builder && w.remaining > 0 && w.kind >= 7 { return w.id }
+    }
+    0
+}
+
+priv fn cancel_mine(mut sector: Sector, mut d: Defense, id: u64) -> str {
+    for i in 0..sector.grid.works.len() {
+        let site = sector.grid.works[i]
+        if site.id != id || site.remaining == 0 || site.kind < 7 { continue }
+        if first_mine(sector.grid, site.builder) == id {
+            for u in mut sector.initial.units {
+                if u.id == site.builder { u.route.clear(); u.running = false }
+            }
+        }
+        d.points += support_price(site.kind)
+        remove_work(mut sector.grid, i)
+        return "Mine order cancelled and refunded"
+    }
+    "No active mine order"
+}
+
+priv fn build_step(mut sector: Sector, mut d: Defense, i: u64) {
+    let site = sector.grid.works[i]
+    let mine = site.kind >= 7
+    let alive = false
+    let worker = sector.initial.units.len()
+    for j in 0..sector.initial.units.len() {
+        let u = sector.initial.units[j]
+        if u.specialty != 6 || u.health <= 0.0 { continue }
+        alive = true
+        if u.id != site.builder { continue }
+        if mine && (u.pinned || u.aboard != 0 || first_mine(sector.grid, u.id) != site.id) { return }
+        if !u.pinned && u.aboard == 0 && (mine || distance2(u.pos, site.pos) <= 112.0 * 112.0) { worker = j }
+    }
+    if !alive {
+        d.points += support_price(site.kind)
+        remove_work(mut sector.grid, i)
+        return
+    }
+    if worker == sector.initial.units.len() {
+        let replacement = work_builder(sector, site.pos, mine, site.id)
+        if replacement == 0 { return }
+        sector.grid.works[i].builder = replacement
+        if mine { return }
+    } else if mine {
+        let pos = sector.initial.units[worker].pos
+        let heading = !sector.initial.units[worker].route.is_empty() && distance2(sector.initial.units[worker].route[0], site.pos) <= 112.0 * 112.0
+        if distance2(pos, site.pos) > 112.0 * 112.0 {
+            if !heading && snap(sector.grid, site.pos, 3) is .Some(dest) {
+                sector.initial.units[worker].route = route(sector.grid, pos, dest)
+            }
+            return
+        }
+        if heading {
+            sector.initial.units[worker].route.clear()
+            sector.initial.units[worker].running = false
+        }
+    }
+    sector.grid.works[i].remaining -= 1
+    if sector.grid.works[i].remaining == 0 {
+        sector.grid.works[i].health = work_health(site.kind)
+        support_finish(site, mut sector.grid)
+    }
+}

@@ -35,7 +35,7 @@
         "cooldownSeconds": 3,
         "seekRange": 190
       },
-      "blurb": "Carries medical supplies and treats the nearest wounded soldier. Cannot revive or shoot in this game."
+      "blurb": "Carries medical supplies and treats the nearest wounded soldier. Cannot revive, treat vehicles, or shoot in this game."
     },
     "supply_officer": {
       "label": "Supply Officer",
@@ -45,7 +45,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.84,
       "threat": 2,
-      "blurb": "Carries an M1 Garand and ammunition supplies. Refills hand grenades, bazooka rockets, mortar bombs, rifle grenades and flamethrower fuel. Serves requests in order."
+      "blurb": "Carries an M1 Garand, a finite stock of field supply crates, and ammunition supplies. Refills hand grenades, bazooka rockets, mortar bombs, rifle grenades and flamethrower fuel. Serves requests in order. During lulls, hands out cigarettes, coffee, ponchos, food and chocolate to restore morale and stamina."
     },
     "at": {
       "label": "Anti-Tank",
@@ -56,7 +56,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.88,
       "threat": 3,
-      "blurb": "Carries an M1A1 Bazooka with four rockets and an M1 Garand for use when rockets run out. A Supply Officer refill restores bazooka fire. Slow rockets with splash are the answer to vehicles."
+      "blurb": "Carries an M1A1 Bazooka with four rockets and an M1 Garand. Automatically uses the Garand against infantry and saves rockets for vehicles. A Supply Officer refill restores bazooka fire. Slow rockets with splash are the answer to vehicles."
     },
     "sniper": {
       "label": "Sniper",
@@ -77,7 +77,7 @@
       "initialAccuracySkill": 0.89,
       "threat": 1.4,
       "grenades": 4,
-      "blurb": "Carries a STEN Submachine Gun for close-range burst fire. Builds sandbags, trenches, bunkers, mortar pits, barbed wire and pontoon bridges, and lays mines."
+      "blurb": "Carries a STEN Submachine Gun for close-range burst fire. Builds sandbags, trenches, weather shelters, bunkers, mortar pits, barbed wire and pontoon bridges, and lays mines."
     },
     "radio_engineer": {
       "label": "Combat Radio Engineer",
@@ -108,7 +108,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.78,
       "threat": 3.2,
-      "blurb": "Operates a U.S. M2 60 mm mortar with six bombs, switching to an M1 Garand when empty. A Supply Officer refill restores mortar fire. Fires an inaccurate bomb every 16 seconds while stationary. A mortar pit improves protection and reload time. Blast can hit friendlies."
+      "blurb": "Operates a U.S. M2 60 mm mortar with six bombs, switching to an M1 Garand when empty. A Supply Officer refill restores mortar fire. Fires an inaccurate bomb every 16 seconds while stationary. A mortar pit improves protection and reload time. Automatic fire avoids targets with friendlies in the blast area."
     },
     "gun_truck": {
       "label": "Machine Gun Truck",
@@ -120,6 +120,16 @@
       "threat": 3.6,
       "blurb": "An open-bed U.S. Army truck with a crew-served M1919 Browning machine gun. Travels twice as fast on roads as on open ground. Dangerous against infantry, but vulnerable to all fire."
     },
+    "jeep_transport": {
+      "label": "Jeep Transport",
+      "health": 135,
+      "speed": 60,
+      "weapon": null,
+      "radius": 12,
+      "initialAccuracySkill": 0.8,
+      "threat": 1.6,
+      "blurb": "A fast open-top U.S. Army Jeep carrying up to four infantry across the battlefield. Select the Jeep and choose Load nearby infantry, or select infantry within 80px and choose Board Jeep. Unload passengers sends everyone out together."
+    },
     "scout": {
       "label": "Scout",
       "health": 75,
@@ -128,7 +138,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.88,
       "threat": 1.5,
-      "blurb": "Fast reconnaissance infantry. Spots concealed enemies within 420 and halves mortar scatter on observed targets. Can patrol; smoke and solid obstacles block observation."
+      "blurb": "Fast reconnaissance infantry. Spots concealed enemies within 420 and halves mortar scatter on observed targets. An Observation Post guides mortar and sniper target selection. Can patrol; smoke and solid obstacles block observation."
     },
     "heavy_mg": {
       "label": "Heavy Machine Gun Crew",
@@ -148,7 +158,7 @@
       "radius": 9,
       "initialAccuracySkill": 0.9,
       "threat": 2,
-      "blurb": "Thompson SMG and six grenades. Order into a hostile building to approach an entrance, clear occupants in close combat, then garrison. Vulnerable in the open.",
+      "blurb": "Thompson SMG, six grenades and smoke. Order into a hostile building to approach an entrance, clear occupants in close combat, then garrison. Vulnerable in the open.",
       "grenades": 6
     },
     "at_gun": {
@@ -170,7 +180,7 @@
       "initialAccuracySkill": 0.96,
       "threat": 2.6,
       "specialistAmmo": 6,
-      "blurb": "Six rifle grenades reach 340px and arc over cover. Slow reload; blast can hurt friendlies. Uses an M1 Garand when empty. Request ammunition from a Supply Officer to restore rifle grenades."
+      "blurb": "Six rifle grenades reach 340px and arc over cover. Automatically prefers clustered or sheltered targets and avoids automatic fire when friendlies are in the blast, though manual fire can still hurt them. Uses an M1 Garand when empty. Request ammunition from a Supply Officer to restore rifle grenades."
     },
     "flamethrower": {
       "label": "Flamethrower Operator",
@@ -181,7 +191,7 @@
       "initialAccuracySkill": 0.9,
       "threat": 3,
       "specialistAmmo": 12,
-      "blurb": "Twelve fuel bursts. Sweeps a short 110px cone, ignoring infantry cover protection and suppressing survivors. Solid obstacles and smoke block the stream. Slow and weak against armor. Uses an M1 Garand indoors or when empty; a Supply Officer refills fuel."
+      "blurb": "Twelve fuel bursts. Sweeps a short 110px cone, ignoring infantry cover protection and suppressing survivors. Automatically prefers infantry over vehicles. Solid obstacles and smoke block the stream. Slow and weak against armor. Uses an M1 Garand indoors or when empty; a Supply Officer refills fuel."
     }
   },
   "enemy": {

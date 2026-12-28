@@ -1,0 +1,922 @@
+namespace lastline
+
+// Campaign and operation progress. Stored in Defense so snapshots keep it,
+// and kept Copy-safe (numbers and booleans only) because Defense is Copy.
+@derive(Copy, std.Json)
+priv struct Campaign {
+    country: u8 = 0
+    run_mode: u8 = 0
+    base_seed: u32 = 11
+    maps_cleared: u64 = 0
+    next_route_seed: u32 = 0
+    route_chosen: bool = false
+    sector_supply_pending: bool = false
+    objective_done: bool = false
+    capture_ticks: u64 = 0
+    endless: bool = false
+    endless_cleared: u64 = 0
+    victory: bool = false
+    target_x: f64 = 0.0
+    target_y: f64 = 0.0
+    target_bridge: bool = false
+}
+
+@derive(Copy)
+priv struct CampaignRoute {
+    seed: u32 = 0
+    sector: u64 = 0
+}
+
+priv struct WaveBuild {
+    roles: Vec<u64> = []
+    label: str = ""
+    interval: f64 = 1.0
+}
+
+// Reference tuning from src/content/config.ts (crossing, weather, endless).
+priv fn campaign_map_count() -> u64 { 100 }
+priv fn operation_map_count() -> u64 { 3 }
+priv fn arrival_prep_ticks() -> u64 { 900 }
+priv fn sector_supply_points() -> u64 { 8 }
+priv fn sector_supply_heal() -> f64 { 35.0 }
+priv fn weather_change_ticks() -> u64 { 9000 }
+priv fn weather_change_seconds() -> u64 { 300 }
+priv fn endless_count_growth() -> f64 { 1.12 }
+priv fn endless_max_count() -> u64 { 14 }
+priv fn endless_min_interval() -> f64 { 0.8 }
+priv fn endless_interval_decay() -> f64 { 0.97 }
+priv fn endless_vehicle_every() -> u64 { 2 }
+priv fn veteran_mortar_wave() -> u64 { 3 }
+priv fn sapper_first_wave() -> u64 { 8 }
+
+priv fn campaign_country_code(id: u8) -> str {
+    if id == 0 { "france" } else if id == 1 { "belgium" } else if id == 2 { "italy" }
+    else if id == 3 { "germany" } else if id == 4 { "luxembourg" } else if id == 5 { "netherlands" }
+    else if id == 6 { "morocco" } else if id == 7 { "algeria" } else if id == 8 { "tunisia" }
+    else if id == 9 { "libya" } else if id == 10 { "egypt" } else { "" }
+}
+
+priv fn campaign_country_index(code: str) -> u8 {
+    for id in 0..16u8 {
+        if campaign_country_code(id) == code { return id }
+    }
+    255u8
+}
+
+priv fn campaign_goal(c: Campaign) -> u64 {
+    if c.run_mode == 0 { campaign_map_count() } else { operation_map_count() }
+}
+
+priv fn campaign_country(c: Campaign) -> str { campaign_country_code(c.country) }
+
+priv fn campaign_season(country: u8, maps_cleared: u64, goal: u64) -> str {
+    let count = campaign_chapter_count(country)
+    if count == 0 { return "summer" }
+    let span = std.num.max(1, goal)
+    let index = std.num.min(count - 1, maps_cleared * count / span)
+    let start = (index * goal + count - 1) / count
+    let end0 = (index + 1) * goal / count
+    let end = if end0 * count < (index + 1) * goal { end0 + 1 } else { end0 }
+    let progress = std.num.max(0, maps_cleared - start).to_f64() / std.num.max(1, end - start).to_f64()
+    let seasons = campaign_chapter_seasons(country, index)
+    if seasons.is_empty() { return "summer" }
+    seasons[std.num.min(seasons.len() - 1, (progress * seasons.len().to_f64()).to_u64())].clone()
+}
+
+priv fn campaign_chapter_index(country: u8, maps_cleared: u64, goal: u64) -> u64 {
+    let count = campaign_chapter_count(country)
+    if count == 0 { return 0 }
+    std.num.min(count - 1, maps_cleared * count / std.num.max(1, goal))
+}
+
+priv fn campaign_sector_index(country: u8, seed: u32) -> u64 {
+    let count = campaign_sector_count(country)
+    if count == 0 { return 0 }
+    derive_rng(seed, 0x43414d50).to_u64() % count
+}
+
+priv fn campaign_sector_label_for(country: u8, seed: u32) -> str {
+    campaign_sector_label(country, campaign_sector_index(country, seed))
+}
+
+@overflow(wrap)
+priv fn campaign_imul_u32(a: u32, b: u32) -> u32 { a * b }
+
+priv fn campaign_map_terrain_seed(base_seed: u32, map_number: u64) -> u32 {
+    map_terrain_seed(base_seed, map_number)
+}
+
+priv fn campaign_candidate_seed(base_seed: u32, next_sector_index: u64, slot: u64) -> u32 {
+    let a = campaign_imul_u32((next_sector_index + 1).to_u32(), 0x7f4a7c15)
+    let b = campaign_imul_u32(slot.to_u32(), 0x9e3779b1)
+    let salt: u32 = (base_seed ^ a) ^ b
+    derive_rng(salt, 0x524f5554)
+}
+
+// Three deterministic routes for the next campaign sector. The first route
+// keeps the default next-map seed so progression matches older saves.
+priv fn campaign_route_choices(country: u8, base_seed: u32, next_map: u64, next_sector_index: u64) -> Vec<CampaignRoute> {
+    let choices: Vec<CampaignRoute> = []
+    let wanted = std.num.min(3, std.num.max(1, campaign_sector_count(country)))
+    if wanted == 0 { return choices }
+    let first = campaign_map_terrain_seed(base_seed, next_map)
+    choices.push(CampaignRoute { seed: first, sector: campaign_sector_index(country, first) })
+    let slot: u64 = 1
+    while choices.len() < wanted && slot <= 128 {
+        let seed = campaign_candidate_seed(base_seed, next_sector_index, slot)
+        let sector = campaign_sector_index(country, seed)
+        let duplicate = false
+        let label = campaign_sector_label(country, sector)
+        for other in choices {
+            if other.seed == seed || campaign_sector_label(country, other.sector) == label {
+                duplicate = true
+            }
+        }
+        if !duplicate { choices.push(CampaignRoute { seed, sector }) }
+        slot += 1
+    }
+    choices
+}
+
+priv fn campaign_route_index(choices: Vec<CampaignRoute>, seed: u32) -> u64 {
+    for i in 0..choices.len() {
+        if choices[i].seed == seed { return i }
+    }
+    0
+}
+
+// ------------------------------------------------------------- operations
+
+priv fn operation_index(maps_cleared: u64) -> u64 {
+    std.num.min(maps_cleared, operation_sector_count() - 1)
+}
+
+priv fn operation_waves(c: Campaign) -> u64 {
+    let index = operation_index(c.maps_cleared)
+    if c.run_mode == 2 { assault_sector_waves(index) } else { operation_sector_waves(index) }
+}
+
+priv fn operation_hold_seconds(c: Campaign) -> u64 {
+    let index = operation_index(c.maps_cleared)
+    if c.run_mode == 2 { assault_sector_hold_seconds(index) } else { operation_sector_hold_seconds(index) }
+}
+
+priv fn operation_title(c: Campaign) -> str {
+    let index = operation_index(c.maps_cleared)
+    if c.run_mode == 2 { assault_sector_title(index) } else { operation_sector_title(index) }
+}
+
+priv fn operation_mode(c: Campaign) -> bool { c.run_mode == 1 || c.run_mode == 2 }
+
+priv fn wave_goal(d: Defense, sector: Sector) -> u64 {
+    if operation_mode(d.campaign) {
+        let waves = operation_waves(d.campaign)
+        if waves > 0 { return waves }
+    }
+    sector.waves.len()
+}
+
+// Authored wave count the forecast counts toward the final plan. Campaign
+// sectors have fifteen waves; operation and assault sectors use their own
+// shorter table.
+priv fn authored_waves(d: Defense) -> u64 {
+    if operation_mode(d.campaign) { return operation_waves(d.campaign) }
+    15
+}
+
+priv fn sector_grid_size(grid: Grid) -> str {
+    if grid.cols == 80 { "large" } else if grid.cols == 60 { "medium" } else { "small" }
+}
+
+// Reference operation target: the first bridge of the opening operation
+// sector, otherwise the centre of the northern third, scored toward road cells
+// and junctions. Stored in Campaign once per sector so ticks do not rebuild it.
+priv fn operation_find_target(c: Campaign, sector: Sector) -> Point {
+    let width_f = width(sector.grid)
+    let height_f = height(sector.grid)
+    let has_bridge = c.maps_cleared == 0
+    let bridges = if has_bridge {
+        generate_zone_bridges(sector.initial.seed, campaign_country_code(c.country), sector_grid_size(sector.grid))
+    } else { [] }
+    let beam = !bridges.is_empty()
+    let desired = if beam { Point { x: bridges[0].x, y: bridges[0].y } }
+        else { Point { x: width_f * 0.5, y: height_f / 3.0 } }
+    let target = Point { x: 36.0, y: 36.0 }
+    let best: f64 = 1e30
+    let cell = sector.grid.cell.to_f64()
+    let rows = sector.grid.rows
+    let cols = sector.grid.cols
+    for row in 3..(rows - 3) {
+        for col in 1..(cols - 1) {
+            let index = row * cols + col
+            if sector.grid.blocked[index] != 0 { continue }
+            let inside = false
+            for site in sector.grid.buildings {
+                let site_col = (site.pos.x / cell).to_u64()
+                let site_row = (site.pos.y / cell).to_u64()
+                if col >= site_col && col < site_col + site.cols && row >= site_row && row < site_row + site.rows {
+                    inside = true
+                }
+            }
+            if inside { continue }
+            let pos = Point { x: (col.to_f64() + 0.5) * cell, y: (row.to_f64() + 0.5) * cell }
+            let kind = sector.grid.kinds[index]
+            let road = kind == 15 || kind == 10
+            let neighbors: u64 = 0
+            if sector.grid.kinds[index - 1] == 15 || sector.grid.kinds[index - 1] == 10 { neighbors += 1 }
+            if sector.grid.kinds[index + 1] == 15 || sector.grid.kinds[index + 1] == 10 { neighbors += 1 }
+            if sector.grid.kinds[index - cols] == 15 || sector.grid.kinds[index - cols] == 10 { neighbors += 1 }
+            if sector.grid.kinds[index + cols] == 15 || sector.grid.kinds[index + cols] == 10 { neighbors += 1 }
+            let junction = !beam && neighbors >= 3
+            let dx = pos.x - desired.x
+            let dy = pos.y - desired.y
+            let cost = std.f64.sqrt(dx * dx + dy * dy) + (if road { 0.0 } else { width_f * 2.0 }) -
+                (if junction { width_f } else { 0.0 })
+            if cost < best {
+                target = pos
+                best = cost
+            }
+        }
+    }
+    target
+}
+
+priv fn operation_has_bridge(c: Campaign, sector: Sector) -> bool {
+    if c.maps_cleared != 0 { return false }
+    let bridges = generate_zone_bridges(sector.initial.seed, campaign_country_code(c.country), sector_grid_size(sector.grid))
+    !bridges.is_empty()
+}
+
+priv fn campaign_set_target(mut d: Defense, sector: Sector) {
+    if !operation_mode(d.campaign) { return }
+    let point = operation_find_target(d.campaign, sector)
+    d.campaign.target_x = point.x
+    d.campaign.target_y = point.y
+    d.campaign.target_bridge = operation_has_bridge(d.campaign, sector)
+}
+
+priv fn campaign_target(c: Campaign) -> Point {
+    Point { x: c.target_x, y: c.target_y }
+}
+
+// Operation and assault hold objective: one unpinned defender in the marked
+// radius, no living enemy inside it. A contested or empty position resets the
+// progress, as in the reference simulation.
+priv fn update_campaign_objective(mut d: Defense, b: Battle, sector: Sector) {
+    let c = d.campaign
+    if !operation_mode(c) || c.endless || c.objective_done || d.integrity == 0 { return }
+    if d.cleared < wave_goal(d, sector) { return }
+    let hold = operation_hold_seconds(c)
+    if hold == 0 { return }
+    let target = campaign_target(c)
+    let occupied = false
+    for unit in sector.initial.units {
+        if unit.health > 0.0 && !unit.pinned && distance2(unit.pos, target) <= 5184.0 { occupied = true }
+    }
+    let contested = false
+    for enemy in b.attackers {
+        if enemy.health > 0.0 && distance2(enemy.pos, target) <= 5184.0 { contested = true }
+    }
+    if occupied && !contested {
+        d.campaign.capture_ticks = std.num.min(hold * 30, d.campaign.capture_ticks + 1)
+        if d.campaign.capture_ticks >= hold * 30 { d.campaign.objective_done = true }
+    } else {
+        d.campaign.capture_ticks = 0
+    }
+}
+
+priv fn operation_orders(d: Defense, sector: Sector) -> str {
+    let c = d.campaign
+    if captured(d, sector) { return "Sector secured. Move every survivor through the north exit." }
+    let hold = operation_hold_seconds(c)
+    let waves = operation_waves(c)
+    let title = operation_title(c)
+    if d.cleared < waves && c.run_mode == 2 {
+        return "$title: attack the fortified position and eliminate its defenders."
+    }
+    if d.cleared >= waves && hold > 0 {
+        let place = if c.maps_cleared == 0 && c.target_bridge { "bridgehead" } else { "position" }
+        let elapsed = d.campaign.capture_ticks / 30
+        return "Occupy the marked $place with one unpinned soldier. Keep enemies out for ${hold}s ($elapsed/${hold}s)."
+    }
+    return if hold > 0 { "$title: repel $waves waves, then occupy the marked position." }
+        else { "$title: repel $waves waves, then extract every survivor north." }
+}
+
+priv fn dispatch_handover(run_mode: u8, arrival: u8, squad: u64, objective: str) -> str {
+    let strength = if squad == 1 { "1 soldier" } else { "$squad soldiers" }
+    if run_mode == 1 && arrival == 0 {
+        return "Headquarters assigns $strength to $objective"
+    }
+    if run_mode == 1 && arrival == 2 {
+        return "$strength withdrew before the position was secured. The next strongpoint must still be taken to earn progress."
+    }
+    if arrival == 0 { return "Headquarters assigns $strength to the first blocking position. Establish the line before the enemy arrives." }
+    if arrival == 1 { return "The previous sector is secure. $strength reached this position; the supply detail has caught up. Refit here before the next attack." }
+    if arrival == 2 { return "$strength evacuated the previous position before it was secured. Headquarters has ordered a fallback stand here. No campaign progress was earned; the current historical chapter continues." }
+    "Current assignment: $strength on the field. Review these orders before resuming the battle."
+}
+
+// ------------------------------------------------------ campaign actions
+
+@derive(Copy)
+priv struct AssaultSlot {
+    x: f64 = 0.0
+    y: f64 = 0.0
+    role: u64 = 0
+}
+
+// Garrison layouts for the three assault strongpoints, from the reference
+// setupAssault tables. Roles are native role codes.
+priv fn assault_layout(maps_cleared: u64) -> Vec<AssaultSlot> {
+    let slots: Vec<AssaultSlot> = []
+    let index = std.num.min(maps_cleared, 2)
+    if index == 0 {
+        slots.push(AssaultSlot { x: -90.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: 90.0, y: 0.0, role: 0 })
+        slots.push(AssaultSlot { x: -160.0, y: 45.0, role: 0 })
+        slots.push(AssaultSlot { x: -45.0, y: 55.0, role: 0 })
+        slots.push(AssaultSlot { x: 45.0, y: 55.0, role: 2 })
+        slots.push(AssaultSlot { x: 160.0, y: 45.0, role: 0 })
+        slots.push(AssaultSlot { x: -55.0, y: -65.0, role: 0 })
+        slots.push(AssaultSlot { x: 55.0, y: -65.0, role: 2 })
+    } else if index == 1 {
+        slots.push(AssaultSlot { x: -140.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: 0.0, y: 0.0, role: 0 })
+        slots.push(AssaultSlot { x: 140.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: -210.0, y: 55.0, role: 0 })
+        slots.push(AssaultSlot { x: -90.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: 0.0, y: 65.0, role: 0 })
+        slots.push(AssaultSlot { x: 90.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: 210.0, y: 55.0, role: 0 })
+        slots.push(AssaultSlot { x: -150.0, y: -75.0, role: 0 })
+        slots.push(AssaultSlot { x: -50.0, y: -75.0, role: 10 })
+        slots.push(AssaultSlot { x: 50.0, y: -75.0, role: 0 })
+        slots.push(AssaultSlot { x: 150.0, y: -75.0, role: 0 })
+    } else {
+        slots.push(AssaultSlot { x: -195.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: -65.0, y: 0.0, role: 0 })
+        slots.push(AssaultSlot { x: 65.0, y: 0.0, role: 1 })
+        slots.push(AssaultSlot { x: 195.0, y: 0.0, role: 0 })
+        slots.push(AssaultSlot { x: -250.0, y: 65.0, role: 0 })
+        slots.push(AssaultSlot { x: -150.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: -50.0, y: 65.0, role: 0 })
+        slots.push(AssaultSlot { x: 50.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: 150.0, y: 65.0, role: 0 })
+        slots.push(AssaultSlot { x: 250.0, y: 65.0, role: 2 })
+        slots.push(AssaultSlot { x: -200.0, y: -75.0, role: 0 })
+        slots.push(AssaultSlot { x: -120.0, y: -75.0, role: 10 })
+        slots.push(AssaultSlot { x: -40.0, y: -75.0, role: 0 })
+        slots.push(AssaultSlot { x: 40.0, y: -75.0, role: 4 })
+        slots.push(AssaultSlot { x: 120.0, y: -75.0, role: 7 })
+        slots.push(AssaultSlot { x: 200.0, y: -75.0, role: 0 })
+    }
+    slots
+}
+
+priv fn inside_building(grid: Grid, col: u64, row: u64) -> bool {
+    let cell = grid.cell.to_f64()
+    for site in grid.buildings {
+        let site_col = (site.pos.x / cell).to_u64()
+        let site_row = (site.pos.y / cell).to_u64()
+        if col >= site_col && col < site_col + site.cols && row >= site_row && row < site_row + site.rows {
+            return true
+        }
+    }
+    false
+}
+
+// Closest open cell centre to `desired` that stays off buildings and keeps
+// 24px spacing from already placed garrison posts.
+priv fn assault_place(grid: Grid, desired: Point, occupied: Vec<Point>) -> Option<Point> {
+    let cell = grid.cell.to_f64()
+    let rows = grid.rows
+    let cols = grid.cols
+    let best: Option<Point> = .None
+    let best_distance: f64 = 1e30
+    for row in 2..(rows - 2) {
+        for col in 1..(cols - 1) {
+            let index = row * cols + col
+            if grid.blocked[index] != 0 || inside_building(grid, col, row) { continue }
+            let candidate = Point { x: (col.to_f64() + 0.5) * cell, y: (row.to_f64() + 0.5) * cell }
+            let distance = std.f64.sqrt(distance2(candidate, desired))
+            if distance >= best_distance { continue }
+            if occupied.is_empty() {
+                best = .Some(candidate)
+                best_distance = distance
+                continue
+            }
+            let taken = for other in occupied {
+                if distance2(other, candidate) < 576.0 { break true }
+            } else { false }
+            if taken { continue }
+            best = .Some(candidate)
+            best_distance = distance
+        }
+    }
+    best
+}
+
+// Fortified strongpoint: place the assault garrison around the sector target
+// and start the fight without a wave queue.
+priv fn setup_assault(mut b: Battle, mut sector: Sector, mut d: Defense) {
+    if d.campaign.run_mode != 2 || d.campaign.endless || d.cleared > 0 || b.active || !b.attackers.is_empty() { return }
+    let target = campaign_target(d.campaign)
+    if target.x <= 0.0 && target.y <= 0.0 { return }
+    let slots = assault_layout(d.campaign.maps_cleared)
+    let occupied: Vec<Point> = []
+    for slot in slots {
+        let desired = Point { x: target.x + slot.x, y: target.y + slot.y }
+        let .Some(pos) = assault_place(sector.grid, desired, occupied) else { continue }
+        occupied.push(pos)
+        let id = sector.initial.nextEntityId
+        sector.initial.nextEntityId += 1
+        let enemy = Soldier { id, role: slot.role, pos, lane: pos.x, health: enemy_health(slot.role),
+            training: training(sector.initial.seed, id, enemy_skill(slot.role)) }
+        b.attackers.push(move enemy)
+    }
+    if b.attackers.is_empty() { return }
+    b.active = true
+    b.map_width = width(sector.grid)
+    b.wave_index = 0
+    b.plan = 0
+    b.plan_size = b.attackers.len()
+    b.wave_label = operation_title(d.campaign)
+    b.seed = sector.initial.seed
+    b.interval_ticks = 66.0
+    b.delay = 0
+    b.losses = 0
+    d.prep_ticks = 0
+}
+
+// Prepare operation and assault objectives as a run or sector begins.
+priv fn campaign_start(mut b: Battle, mut sector: Sector, mut d: Defense) {
+    if !operation_mode(d.campaign) { return }
+    campaign_set_target(mut d, sector)
+    if d.campaign.run_mode == 2 && !d.campaign.endless { setup_assault(mut b, mut sector, mut d) }
+}
+
+priv fn prep_seconds(cleared: u64, losses: u64, before_final: bool) -> u64 {
+    if before_final { 90 } else if cleared % 5 == 0 { 75 } else if losses >= 2 { 60 } else { 45 }
+}
+
+// After victory, keep the campaign running in endless mode.
+priv fn continue_endless(mut d: Defense) -> bool {
+    if !d.campaign.victory { return false }
+    d.campaign.endless = true
+    d.campaign.victory = false
+    d.campaign.objective_done = false
+    d.campaign.capture_ticks = 0
+    d.prep_ticks = prep_seconds(d.cleared, 0, false) * 30
+    true
+}
+
+priv fn route_waiting(d: Defense, sector: Sector, battle: Battle) -> bool {
+    let c = d.campaign
+    if c.run_mode != 0 || c.endless || c.victory || c.route_chosen { return false }
+    if d.integrity == 0 || battle.map_number != c.maps_cleared + 1 { return false }
+    if c.maps_cleared + 1 >= campaign_goal(c) { return false }
+    captured(d, sector)
+}
+
+priv fn choose_route(mut d: Defense, sector: Sector, battle: Battle, seed: u32) -> bool {
+    if !route_waiting(d, sector, battle) { return false }
+    let c = d.campaign
+    let choices = campaign_route_choices(c.country, c.base_seed, battle.map_number + 1, c.maps_cleared + 1)
+    for choice in choices {
+        if choice.seed == seed {
+            d.campaign.next_route_seed = seed
+            d.campaign.route_chosen = true
+            return true
+        }
+    }
+    false
+}
+
+priv fn claim_supply_medical_auto(mut b: Battle, mut sector: Sector, mut d: Defense) -> bool {
+    if !supply_waiting(d) { return false }
+    let target: u64 = 0
+    let lowest: f64 = 1.0
+    for unit in sector.initial.units {
+        let fraction = unit.health / army_role(unit.specialty).health
+        if fraction > 0.0 && fraction < lowest {
+            lowest = fraction
+            target = unit.id
+        }
+    }
+    for unit in b.recovering {
+        let fraction = unit.health / army_role(unit.specialty).health
+        if fraction > 0.0 && fraction < lowest {
+            lowest = fraction
+            target = unit.id
+        }
+    }
+    if target == 0 { return false }
+    claim_sector_supply_medical(mut b, mut sector, mut d, target)
+}
+
+priv fn supply_waiting(d: Defense) -> bool {
+    d.campaign.sector_supply_pending && d.integrity > 0 && !d.campaign.victory
+}
+
+priv fn claim_sector_supply_points(mut d: Defense) -> bool {
+    if !supply_waiting(d) { return false }
+    d.points += sector_supply_points()
+    d.campaign.sector_supply_pending = false
+    true
+}
+
+priv fn claim_sector_supply_medical(mut b: Battle, mut sector: Sector, mut d: Defense, unit_id: u64) -> bool {
+    if !supply_waiting(d) { return false }
+    for i in 0..sector.initial.units.len() {
+        if sector.initial.units[i].id != unit_id { continue }
+        let unit = sector.initial.units[i]
+        if unit.health <= 0.0 || unit.health >= army_role(unit.specialty).health { return false }
+        let healed = std.num.min(sector_supply_heal(), army_role(unit.specialty).health - unit.health)
+        if healed <= 0.0 { return false }
+        sector.initial.units[i].health += healed
+        d.campaign.sector_supply_pending = false
+        return true
+    }
+    for i in 0..b.recovering.len() {
+        if b.recovering[i].id != unit_id { continue }
+        let patient = b.recovering[i]
+        if patient.health <= 0.0 || patient.health >= army_role(patient.specialty).health { return false }
+        let healed = std.num.min(sector_supply_heal(), army_role(patient.specialty).health - patient.health)
+        if healed <= 0.0 { return false }
+        let treated = patient.clone()
+        treated.health += healed
+        let rest: Vec<Soldier> = []
+        for j in 0..b.recovering.len() { if j != i { rest.push(b.recovering[j].clone()) } }
+        b.recovering = rest
+        if treated.health > 25.0 {
+            let pos = arrival_point(sector.grid, sector.initial.units.len())
+            let arrival = arrival_soldier(treated, pos)
+            sector.initial.units.push(move arrival)
+        } else {
+            b.recovering.push(move treated)
+        }
+        d.campaign.sector_supply_pending = false
+        return true
+    }
+    false
+}
+
+// Test replays pin the opening seed. Interactive games supply a fresh run seed.
+priv fn campaign_initial_sector(fixture: Sector, country: u8, run_mode: u8) -> Sector {
+    opening_sector(fixture, country, run_mode, 11)
+}
+
+priv fn opening_sector(fixture: Sector, country: u8, run_mode: u8, seed: u32) -> Sector {
+    let starter = Campaign { country, run_mode, base_seed: seed }
+    let goal = campaign_goal(starter)
+    let season = campaign_season(country, 0, goal)
+    let code = campaign_country_code(country)
+    let sector = fixture.clone()
+    sector.grid = generate_terrain_grid(seed, true, code, gen_sector_size(code, seed), season)
+    sector.initial.seed = seed
+    sector.initial.points = 22
+    sector.initial.integrity = 20
+    let first = sector.grid.buildings.len() + 1
+    sector.initial.nextEntityId = first + 4
+    sector.initial.units = []
+    for i in 0..4u64 {
+        let id = first + i
+        let w = width(sector.grid)
+        let pos = Point { x: w / 2.0 + (i.to_f64() - 1.5) * 100.0 * w / 960.0,
+            y: height(sector.grid) - (if i == 0 || i == 3 { 120.0 } else { 100.0 }) }
+        if sector.grid.blocked[index_at(pos, sector.grid)] != 0 { pos = snap(sector.grid, pos, 4) ?? arrival_point(sector.grid, i) }
+        sector.initial.units.push(Soldier { id, pos, lane: pos.x, health: 100.0, cooldown: 15 })
+    }
+    sector
+}
+
+// ---------------------------------------------------------------- weather
+
+priv fn season_weather_cycle(country: str, season: str) -> Vec<str> {
+    if gen_is_north_africa(country) {
+        if season == "spring" { return ["clear", "lightRain", "lightFog", "fog"] }
+        if season == "summer" { return ["clear", "lightRain", "lightFog"] }
+        if season == "autumn" { return ["clear", "lightRain", "rain", "lightFog", "fog"] }
+        return ["clear", "lightFog", "fog", "heavyFog"]
+    }
+    if season == "spring" { return ["clear", "lightRain", "rain", "heavyRain", "lightFog", "fog", "heavyFog"] }
+    if season == "summer" { return ["clear", "lightRain", "rain", "heavyRain", "lightFog"] }
+    if season == "autumn" { return ["clear", "lightFog", "fog", "lightRain", "rain", "heavyRain", "heavyFog"] }
+    ["clear", "lightFog", "fog", "heavyFog", "lightSnow", "snow", "heavySnow"]
+}
+
+priv fn next_weather(country: str, season: str, current: str) -> str {
+    let cycle = season_weather_cycle(country, season)
+    let found: i64 = -1
+    for i in 0..cycle.len() {
+        if cycle[i] == current { found = i.to_i64() }
+    }
+    let next_index = if found < 0 { 0 } else { (found + 1).to_u64() % cycle.len() }
+    cycle[next_index].clone()
+}
+
+priv fn weather_from_grid(grid: Grid) -> str {
+    let m = grid.movementMult
+    if m == 1.0 { return "clear" }
+    if m == 0.95 { return "lightRain" }
+    if m == 0.85 { return "rain" }
+    if m == 0.7 { return "heavyRain" }
+    if m == 0.97 { return "lightFog" }
+    if m == 0.9 { return "fog" }
+    if m == 0.82 { return "heavyFog" }
+    if m == 0.92 { return "lightSnow" }
+    if m == 0.78 { return "snow" }
+    if m == 0.6 { return "heavySnow" }
+    "clear"
+}
+
+priv fn apply_weather(mut grid: Grid, weather: str) {
+    grid.rainIntensity = gen_weather_rain(weather)
+    grid.movementMult = gen_weather_movement(weather)
+    grid.visibilityMult = gen_weather_visibility(weather)
+}
+
+priv fn weather_fog(weather: str) -> f64 {
+    if weather == "lightFog" { 0.3 } else if weather == "fog" { 0.65 } else if weather == "heavyFog" { 1.0 }
+    else if weather == "lightSnow" { 0.06 } else if weather == "snow" { 0.2 } else if weather == "heavySnow" { 0.4 }
+    else { 0.0 }
+}
+
+priv fn weather_exposure_rate(weather: str) -> f64 {
+    if weather == "lightRain" { 0.15 } else if weather == "rain" { 0.35 } else if weather == "heavyRain" { 0.7 }
+    else if weather == "lightFog" { 0.08 } else if weather == "fog" { 0.15 } else if weather == "heavyFog" { 0.3 }
+    else if weather == "lightSnow" { 0.2 } else if weather == "snow" { 0.45 } else if weather == "heavySnow" { 0.9 }
+    else { 0.0 }
+}
+
+// Rotate the map's weather every 300 seconds, following the seasonal cycle.
+priv fn update_weather(mut grid: Grid, d: Defense, tick: u64) {
+    if tick <= grid.arrival_tick { return }
+    if (tick - grid.arrival_tick) % weather_change_ticks() != 0 { return }
+    let c = d.campaign
+    let country = campaign_country_code(c.country)
+    let season = campaign_season(c.country, c.maps_cleared, campaign_goal(c))
+    let next = next_weather(country, season, weather_from_grid(grid))
+    apply_weather(mut grid, next)
+}
+
+// Weather a map started with, advanced by whole change intervals.
+priv fn weather_after(grid: Grid, country: str, season: str, elapsed: u64) -> str {
+    let cycle = season_weather_cycle(country, season)
+    if cycle.is_empty() { return "clear" }
+    let current = weather_from_grid(grid)
+    let start_index: i64 = -1
+    for i in 0..cycle.len() {
+        if cycle[i] == current { start_index = i.to_i64() }
+    }
+    let changes = elapsed / weather_change_ticks()
+    let base = if start_index < 0 { 0 } else { start_index.to_u64() }
+    cycle[(base + changes) % cycle.len()].clone()
+}
+
+// ------------------------------------------------------------- wave plans
+
+// 0 recon, 1 infiltration, 2 combined, 3 diversion, 4 night, 5 siege, 6 final.
+priv fn wave_plan_base(index: u64) -> u64 {
+    let sequence: Vec<u64> = [0, 0, 2, 1, 3, 2, 5, 1, 3, 2, 1, 3, 5, 5, 6]
+    sequence[index % sequence.len()]
+}
+
+priv fn weather_adjusted_plan(base: u64, weather: str) -> u64 {
+    let visibility = gen_weather_visibility(weather)
+    if visibility <= 0.75 && base == 2 { return 1 }
+    if weather == "clear" && base == 1 { return 2 }
+    base
+}
+
+priv fn forecast_plan(d: Defense, sector: Sector, tick: u64) -> u64 {
+    let index = if d.campaign.endless { d.campaign.endless_cleared } else { d.cleared }
+    let base = wave_plan_base(index)
+    if !d.campaign.endless && index + 1 == authored_waves(d) { return 6 }
+    if (base == 1 || base == 2) && day_night_night(tick, sector.grid.day_night_start) { return 4 }
+    weather_adjusted_plan(base, weather_from_grid(sector.grid))
+}
+
+priv fn role_for_archetype(archetype: str) -> Option<u64> {
+    if archetype == "rifle" { return .Some(0) }
+    if archetype == "mg_team" { return .Some(1) }
+    if archetype == "assault" { return .Some(2) }
+    if archetype == "sapper" { return .Some(3) }
+    if archetype == "field_officer" { return .Some(4) }
+    if archetype == "troop_transport" { return .Some(5) }
+    if archetype == "gun_truck" { return .Some(6) }
+    if archetype == "at_infantry" { return .Some(7) }
+    if archetype == "vehicle" { return .Some(8) }
+    if archetype == "mortar_team" { return .Some(9) }
+    if archetype == "sharpshooter" { return .Some(10) }
+    if archetype == "infiltrator" { return .Some(11) }
+    if archetype == "observer" { return .Some(12) }
+    .None
+}
+
+// The authored wave table, with veteran mortar support from the third sector
+// on. Endless waves grow the final authored wave with bounded counts.
+priv fn build_wave(d: Defense, sector: Sector) -> WaveBuild {
+    if d.campaign.endless {
+        let number = 1 + d.campaign.endless_cleared
+        let growth = std.f64.pow(endless_count_growth(), (number - 1).to_f64())
+        let base = sector.waves[sector.waves.len() - 1]
+        let roles: Vec<u64> = []
+        for part in base.composition {
+            let .Some(role) = role_for_archetype(part.archetype) else { continue }
+            let count: u64 = if part.archetype == "vehicle" {
+                let scaled: i64 = (number / endless_vehicle_every()).to_i64() - 4
+                std.num.max(1, scaled).to_u64()
+            } else {
+                std.f64.ceil(part.count.to_f64() * growth).to_u64()
+            }
+            let capped = std.num.min(count, endless_max_count())
+            for _i in 0..capped { roles.push(role) }
+        }
+        let interval = std.num.max(endless_min_interval(),
+            base.spawnIntervalSeconds * std.f64.pow(endless_interval_decay(), (number - 1).to_f64()))
+        return WaveBuild { roles, label: "Endless ${number}", interval }
+    }
+    let roles: Vec<u64> = []
+    if d.cleared >= sector.waves.len() { return WaveBuild { roles, label: "", interval: 1.0 } }
+    let wave = sector.waves[d.cleared]
+    for part in wave.composition {
+        let .Some(role) = role_for_archetype(part.archetype) else {
+            return WaveBuild { roles: [], label: "", interval: 1.0 }
+        }
+        for _i in 0..part.count { roles.push(role) }
+    }
+    if d.campaign.maps_cleared >= 2 && d.cleared + 1 >= veteran_mortar_wave() {
+        let present = false
+        for role in roles { if role == 9 { present = true } }
+        if !present { roles.push(9) }
+    }
+    WaveBuild { roles, label: wave.label.clone(), interval: wave.spawnIntervalSeconds }
+}
+
+test "campaign seasons follow the story chapters" {
+    assert campaign_country_count() == 11
+    assert campaign_country_code(0) == "france" && campaign_country_index("egypt") == 10
+    assert campaign_goal(Campaign {}) == 100
+    assert campaign_goal(Campaign { run_mode: 1 }) == 3
+    assert campaign_chapter_count(0) == 4
+    assert campaign_season(0, 0, 100) == "summer"
+    assert campaign_season(0, 99, 100) == "autumn"
+    assert campaign_chapter_index(0, 50, 100) == 2
+    assert campaign_sector_label(0, campaign_sector_index(0, 11)) != ""
+    assert campaign_story_title(0) != campaign_story_aftermath(0)
+    assert campaign_story_note().contains("fictional")
+}
+
+test "campaign routes keep the default seed first and deduplicate labels" {
+    let first = campaign_route_choices(0, 11, 2, 1)
+    assert first.len() == 3
+    assert first[0].seed == map_terrain_seed(11, 2)
+    assert first[0].seed == 1013904237
+    for i in 0..3 {
+        for j in 0..3 {
+            if i != j {
+                assert first[i].seed != first[j].seed
+                assert campaign_sector_label(0, first[i].sector) != campaign_sector_label(0, first[j].sector)
+            }
+        }
+    }
+    for country in 0..11u8 {
+        let routes = campaign_route_choices(country, 2026, 3, 2)
+        assert routes.len() == 3
+    }
+}
+
+test "weather cycles follow seasons and regions" {
+    assert season_weather_cycle("france", "summer").len() == 5
+    assert season_weather_cycle("france", "winter").len() == 7
+    assert season_weather_cycle("libya", "summer").len() == 3
+    assert next_weather("france", "summer", "heavyRain") == "lightFog"
+    assert next_weather("france", "summer", "lightFog") == "clear"
+    assert next_weather("libya", "summer", "lightFog") == "clear"
+    let grid = Grid { cols: 4, rows: 4, cell: 24, kinds: [], blocked: [],
+        rainIntensity: 1.0, movementMult: 0.7, visibilityMult: 0.7 }
+    assert weather_from_grid(grid) == "heavyRain"
+    assert weather_after(grid, "france", "summer", 0) == "heavyRain"
+    assert weather_after(grid, "france", "summer", 9000) == "lightFog"
+    assert weather_after(grid, "france", "summer", 18000) == "clear"
+    assert weather_exposure_rate("heavyRain") == 0.7 && weather_exposure_rate("clear") == 0.0
+    let d = Defense {}
+    update_weather(mut grid, d, 9000)
+    assert weather_from_grid(grid) == "lightFog" && grid.visibilityMult == 0.88
+    update_weather(mut grid, d, 9001)
+    assert weather_from_grid(grid) == "lightFog"
+}
+
+test "wave plans forecast the reference plan sequence and weather shifts" {
+    let waves: Vec<Wave> = []
+    for i in 0..15 {
+        waves.push(Wave { label: "Wave $i", composition: [WavePart { archetype: "rifle", count: 1 }],
+            spawnIntervalSeconds: 2.0 })
+    }
+    let sector = Sector { grid: Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0),
+        rainIntensity: 1.0, movementMult: 0.7, visibilityMult: 0.7 },
+        initial: Deployment { units: [], points: 22, integrity: 20, nextEntityId: 21, seed: 11 },
+        waves: waves }
+    let d = Defense {}
+    d.cleared = 0
+    assert forecast_plan(d, sector, 0) == 0
+    d.cleared = 2
+    assert forecast_plan(d, sector, 0) == 1
+    let clear = sector.clone()
+    clear.grid.movementMult = 1.0
+    clear.grid.visibilityMult = 1.0
+    clear.grid.rainIntensity = 0.0
+    assert forecast_plan(d, clear, 0) == 2
+    clear.grid.movementMult = 0.9
+    clear.grid.visibilityMult = 0.68
+    assert forecast_plan(d, clear, 0) == 1
+    d.cleared = 4
+    assert forecast_plan(d, clear, 0) == 3
+    d.cleared = 14
+    assert forecast_plan(d, clear, 0) == 6
+    d.cleared = 3
+    clear.grid.day_night_start = 100
+    assert forecast_plan(d, clear, 100 + 5400) == 4
+}
+
+test "endless waves grow the final authored wave with capped counts" {
+    let sector = Sector { grid: Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) },
+        initial: Deployment { units: [], points: 22, integrity: 20, nextEntityId: 21, seed: 11 },
+        waves: [Wave { label: "A", composition: [WavePart { archetype: "rifle", count: 1 }], spawnIntervalSeconds: 2.0 },
+            Wave { label: "Last", composition: [WavePart { archetype: "vehicle", count: 2 },
+                WavePart { archetype: "rifle", count: 3 }, WavePart { archetype: "sapper", count: 1 }],
+                spawnIntervalSeconds: 1.0 }] }
+    let d = Defense {}
+    d.campaign.endless = true
+    d.campaign.endless_cleared = 0
+    let first = build_wave(d, sector)
+    assert first.label == "Endless 1" && first.interval == 1.0
+    let vehicle_count: u64 = 0
+    let rifle_count: u64 = 0
+    let sapper_count: u64 = 0
+    for role in first.roles {
+        if role == 8 { vehicle_count += 1 } else if role == 0 { rifle_count += 1 } else if role == 3 { sapper_count += 1 }
+    }
+    assert vehicle_count == 1 && rifle_count == 3 && sapper_count == 1
+    d.campaign.endless_cleared = 9
+    let tenth = build_wave(d, sector)
+    assert tenth.label == "Endless 10"
+    let rifles10: u64 = 0
+    let vehicles10: u64 = 0
+    for role in tenth.roles {
+        if role == 8 { vehicles10 += 1 } else if role == 0 { rifles10 += 1 }
+    }
+    assert vehicles10 == 1 && rifles10 == 9
+    assert tenth.interval < first.interval && tenth.interval >= 0.8
+}
+
+test "campaign stories cover every country, chapter and sector" {
+    assert campaign_story_note().len() > 20
+    for country in 0..11u8 {
+        assert campaign_country_name(country).len() > 0
+        assert campaign_country_description(country).len() > 0
+        assert campaign_story_title(country).len() > 0
+        assert campaign_story_premise(country).len() > 20
+        assert campaign_story_aftermath(country).len() > 20
+        let chapters = campaign_chapter_count(country)
+        assert chapters > 0
+        for ch in 0..chapters {
+            assert campaign_chapter_title(country, ch).len() > 0
+            assert campaign_chapter_period(country, ch).len() > 0
+            assert campaign_chapter_context(country, ch).len() > 20
+            assert campaign_chapter_orders(country, ch).len() > 10
+            assert campaign_chapter_source_title(country, ch).len() > 0
+            assert campaign_chapter_source_url(country, ch).len() > 8
+            assert !campaign_chapter_seasons(country, ch).is_empty()
+        }
+        let sectors = campaign_sector_count(country)
+        assert sectors >= 3
+        for s in 0..sectors {
+            assert campaign_sector_label(country, s).len() > 0
+            assert campaign_sector_language(country, s).len() > 0
+            assert campaign_sector_size(country, s) == "small" || campaign_sector_size(country, s) == "medium" ||
+                campaign_sector_size(country, s) == "large"
+        }
+    }
+}
+
+test "operation and assault sectors set waves, hold timers and targets" {
+    assert operation_sector_count() == 3
+    let operation = Campaign { run_mode: 1 }
+    assert operation_waves(operation) == 3
+    assert operation_hold_seconds(operation) == 10
+    assert operation_title(operation) == "Bridgehead"
+    operation.maps_cleared = 1
+    assert operation_waves(operation) == 4 && operation_hold_seconds(operation) == 8 && operation_title(operation) == "Crossroads"
+    operation.maps_cleared = 2
+    assert operation_waves(operation) == 6 && operation_hold_seconds(operation) == 0 && operation_title(operation) == "Rear guard"
+    let assault = Campaign { run_mode: 2, maps_cleared: 1 }
+    assert operation_waves(assault) == 1 && operation_hold_seconds(assault) == 10 && operation_title(assault) == "Crossroads strongpoint"
+    assault.maps_cleared = 2
+    assert operation_hold_seconds(assault) == 12 && operation_title(assault) == "Fortified line"
+    assert assault_layout(0).len() == 8 && assault_layout(1).len() == 12 && assault_layout(2).len() == 16
+}

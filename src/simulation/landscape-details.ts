@@ -1,4 +1,6 @@
 import { CONFIG } from '../content/config';
+import { battlefieldMetrics } from '../content/map-sizes';
+import { COUNTRY_VARIATIONS } from '../content/country-variations';
 import type { CampaignCountry, Vec2 } from './types';
 import { deriveRng, rngRange } from './rng';
 import { isBridgeAt, isRiverAt, TERRAIN_KIND, type GeneratedBuilding, type LandscapeLayout, type TerrainData } from './terrain';
@@ -58,14 +60,16 @@ export function planLots(data: TerrainData, reserved: Uint8Array): LandscapeLot[
       for (let r = row; r < row + lotRows; r++) for (let c = col; c < col + lotCols; c++) {
         const i = r * cols + c;
         if (c < 3 || c >= cols - 3 || r < CONFIG.terrain.protectedTopRows || r >= rows - CONFIG.terrain.protectedBottomRows
-          || r * cell >= CONFIG.deploymentZone.yMin - cell || reserved[i] || terrain.blocked[i] || used.has(i)
+          || r * cell >= battlefieldMetrics(terrain).deploymentZone.yMin - cell || reserved[i] || terrain.blocked[i] || used.has(i)
           || buildings.some((b) => c >= b.col && c < b.col + b.cols && r >= b.row && r < b.row + b.rows)
           || isRiverAt(data.zones, data.seed, (c + .5) * cell, (r + .5) * cell)) valid = false;
         cells.push(i);
       }
       if (!valid) continue;
       cells.forEach((i) => used.add(i));
-      lots.push({ building: index, use: building.kind === 'church' ? 'churchyard' : building.kind === 'barn' ? 'farmyard' : 'garden', col, row, cols: lotCols, rows: lotRows, entrance, path: [entrance, nearestRoadPoint(layout, entrance)] });
+      const use = building.kind === 'church' ? 'churchyard'
+        : building.kind === 'barn' || building.kind === 'windmill' || building.kind === 'caravanserai' ? 'farmyard' : 'garden';
+      lots.push({ building: index, use, col, row, cols: lotCols, rows: lotRows, entrance, path: [entrance, nearestRoadPoint(layout, entrance)] });
       return;
     }
   });
@@ -78,17 +82,18 @@ export function addDefensivePositions(data: TerrainData, reserved: Uint8Array, l
   if (!layout) return [];
   const { cell, cols, rows } = terrain;
   const rng = deriveRng(seed, 0x44454650);
+  const metrics = battlefieldMetrics(terrain);
   const targets: Vec2[] = [
     ...zones.bridges.map((bridge) => ({ x: bridge.x + (bridge.axis === 'vertical' ? cell * 3 : 0), y: bridge.y + bridge.halfLength + cell * 2 })),
-    { x: CONFIG.field.width * .18, y: CONFIG.deploymentZone.yMin - cell * 4 },
-    { x: CONFIG.field.width * .56, y: CONFIG.deploymentZone.yMin - cell * 5 },
+    { x: metrics.width * .18, y: metrics.deploymentZone.yMin - cell * 4 },
+    { x: metrics.width * .56, y: metrics.deploymentZone.yMin - cell * 5 },
   ];
   const positions: DefensivePosition[] = [];
   for (const target of targets.slice(0, 5)) {
     for (let attempt = 0; attempt < 160; attempt++) {
       const col = Math.floor((target.x + rngRange(rng, -168, 168)) / cell);
       const row = Math.floor((target.y + rngRange(rng, -96, 96)) / cell);
-      if (col < 5 || col >= cols - 6 || row < CONFIG.terrain.protectedTopRows + 2 || row >= Math.min(rows - CONFIG.terrain.protectedBottomRows - 2, CONFIG.deploymentZone.yMin / cell - 1)) continue;
+      if (col < 5 || col >= cols - 6 || row < CONFIG.terrain.protectedTopRows + 2 || row >= Math.min(rows - CONFIG.terrain.protectedBottomRows - 2, metrics.deploymentZone.yMin / cell - 1)) continue;
       if (positions.some((position) => Math.hypot(position.pos.x - (col + .5) * cell, position.pos.y - (row + .5) * cell) < cell * 5)) continue;
       const footprint: number[] = [];
       for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 3; dc++) footprint.push((row + dr) * cols + col + dc);
@@ -117,7 +122,7 @@ export function settlementScore(building: Pick<GeneratedBuilding, 'col' | 'row'>
 }
 
 export function regionalRelief(country?: CampaignCountry): number {
-  return country === 'netherlands' ? .2 : country === 'italy' ? 1.2 : country === 'luxembourg' ? 1.1 : 1;
+  return country === undefined ? 1 : COUNTRY_VARIATIONS[country].relief;
 }
 
 /** A road can graze a tributary without intersecting its centreline. Fit its entire wet run. */

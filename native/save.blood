@@ -1,0 +1,301 @@
+namespace lastline
+
+@derive(std.Json)
+priv struct Snapshot {
+    version: u32 = 1
+    defense: Defense
+    battle: Battle
+    sector: Sector
+}
+
+priv fn field_point(p: Point, grid: Grid) -> bool {
+    p.x >= 0.0 && p.y >= 0.0 && p.x < width(grid) && p.y < height(grid)
+}
+
+priv fn valid_orders(sector: Sector) -> bool {
+    if !valid_transport(sector.initial.units) { return false }
+    for u in sector.initial.units {
+        if !u.stops.is_empty() && u.next_stop >= u.stops.len() { return false }
+        for p in u.stops { if !field_point(p, sector.grid) { return false } }
+        if u.role_cooldown > 1350 || u.duty_stock < 0.0 || u.duty_stock > 40.0 { return false }
+        if !u.duty { continue }
+        if u.aboard != 0 || ability_name(u.specialty) == "" { return false }
+        if u.specialty == 3 && u.duty_stock > 12.0 { return false }
+        if u.specialty == 8 && (u.duty_ticks == 0 || u.duty_ticks > 360) { return false }
+        if u.specialty == 1 || u.specialty == 13 {
+            if u.duty_ticks == 0 || u.duty_ticks > 300 || !field_point(u.duty_target, sector.grid) { return false }
+        }
+    }
+    let pending: u64 = 0
+    for w in sector.grid.works {
+        if w.kind >= 9 || !field_point(w.pos, sector.grid) || w.id == 0 { return false }
+        if w.cut_ticks > 179 || (w.kind != 0 && w.cut_ticks != 0) { return false }
+        if w.remaining > 0 {
+            pending += 1
+            if pending > 100 || w.remaining > support_duration(w.kind) { return false }
+        } else if work_health(w.kind) > 0.0 && (w.health <= 0.0 || w.health > work_health(w.kind)) { return false }
+    }
+    true
+}
+
+priv fn usable(snapshot: Snapshot) -> bool {
+    let grid = snapshot.sector.grid
+    let d = snapshot.defense
+    let c = d.campaign
+    let waves = if operation_mode(c) { operation_waves(c) } else { snapshot.sector.waves.len() }
+    snapshot.version == 1 &&
+        valid_grid(grid, snapshot.battle.map_number) &&
+        campaign_country_index(campaign_country(c)) != 255 &&
+        c.run_mode <= 2 &&
+        c.maps_cleared <= campaign_goal(c) &&
+        d.cleared <= 1000000 &&
+        (c.endless || d.cleared <= waves) &&
+        snapshot.sector.initial.units.len() + snapshot.battle.crossed.len() + snapshot.battle.recovering.len() <= roster_limit(grid) &&
+        (snapshot.battle.crossed.is_empty() || captured(d, snapshot.sector)) &&
+        snapshot.battle.attackers.len() <= 26 &&
+        valid_demolition(snapshot.battle, grid) &&
+        (!snapshot.battle.active || (d.integrity > 0 && (c.endless || d.cleared < waves) &&
+            snapshot.battle.wave_index == d.cleared)) &&
+        d.integrity <= 20 && d.points <= 999
+}
+
+priv fn decode_snapshot(text: str) -> Option<Snapshot> {
+    let parsed: Option<Snapshot> = try {
+        .Some(std.json.decode<Snapshot>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if parsed is .Some(snapshot) && usable(snapshot) {
+        for i in 0..8 {
+            let site = support_site(snapshot.defense.support, i)
+            if site.kind >= 9 { continue }
+            site.id = snapshot.sector.initial.nextEntityId
+            snapshot.sector.initial.nextEntityId += 1
+            if site.remaining == 0 {
+                site.health = work_health(site.kind)
+                let cell = index_at(site.pos, snapshot.sector.grid)
+                if (site.health > 0.0 || site.kind == 6) && snapshot.sector.grid.kinds[cell] == 8 {
+                    snapshot.sector.grid.kinds[cell] = 0
+                }
+            }
+            snapshot.sector.grid.works.push(site)
+            support_store(mut snapshot.defense.support, i, FieldWork {})
+        }
+        if !valid_orders(snapshot.sector) { return .None }
+        let seed = snapshot.sector.initial.seed
+        if !restore_personnel(mut snapshot.sector.initial.units, seed) ||
+            !restore_personnel(mut snapshot.battle.recovering, seed) ||
+            !restore_personnel(mut snapshot.battle.crossed, seed) { return .None }
+        // Earlier version-one saves predate building maxHealth. Derive the
+        // baseline from current health so damage stages remain reproducible.
+        for i in 0..snapshot.sector.grid.buildings.len() {
+            if snapshot.sector.grid.buildings[i].maxHealth <= 0.0 {
+                snapshot.sector.grid.buildings[i].maxHealth = snapshot.sector.grid.buildings[i].health
+            }
+        }
+        // Earlier version-one saves scheduled preparation after the last wave.
+        if captured(snapshot.defense, snapshot.sector) { snapshot.defense.prep_ticks = 0 }
+        return .Some(snapshot)
+    }
+    .None
+}
+
+priv fn read_snapshot_file(path: str) -> Option<Snapshot> needs { std.sys.Fs } {
+    let present = std.sys.Fs.exists(path) ?? false
+    if !present { return .None }
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
+    decode_snapshot(text)
+}
+
+// Read the primary file first, then the last good backup if it is unreadable
+// or fails validation. Missing, corrupt or foreign saves never crash the game.
+priv fn load_snapshot(path: str) -> Option<Snapshot> needs { std.sys.Fs } {
+    if read_snapshot_file(path) is .Some(snapshot) { return .Some(snapshot) }
+    read_snapshot_file("$path.bak")
+}
+
+// Stage the UTF-8 JSON in a sibling temporary file before replacing the
+// previous save. `commit_file` keeps a backup and requests a durable move.
+priv fn save_current(path: str, d: Defense, battle: Battle, sector: Sector) -> bool needs { std.sys.Fs, Desktop } {
+    let snapshot = Snapshot {
+        defense: d,
+        battle: battle.clone(),
+        sector: sector.clone()
+    }
+    write_snapshot(path, snapshot)
+}
+
+priv fn clear_save(path: str) needs { Desktop } {
+    let main = std.bytes.of_str(path)
+    let _main = Desktop.remove_file(main.view_of())
+    let backup = std.bytes.of_str("$path.bak")
+    let _backup = Desktop.remove_file(backup.view_of())
+}
+
+priv fn write_durable_text(path: str, text: str) -> bool needs { std.sys.Fs, Desktop } {
+    let temp = "$path.tmp"
+    let staged = try {
+        std.sys.write_text(temp, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !staged { return false }
+    let from = std.bytes.of_str(temp)
+    let to = std.bytes.of_str(path)
+    Desktop.commit_file(from.view_of(), to.view_of()) != 0
+}
+
+priv fn write_snapshot(path: str, snapshot: Snapshot) -> bool needs { std.sys.Fs, Desktop } {
+    write_durable_text(path, std.json.encode(snapshot))
+}
+
+test "snapshot encoding preserves the first wave state" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let at = Point { x: 120.0, y: 150.0 }
+    record_track(mut grid, 19, Point { x: 115.0, y: 150.0 }, at)
+    record_wreck(mut grid, Soldier { id: 19, role: 8, pos: at, health: 0.0 }, 190)
+    let unit = Soldier { id: 17, pos: Point { x: 330.0, y: 600.0 }, health: 100.0, lane: 516.0 }
+    let initial = Deployment { units: [move unit], points: 22, integrity: 20, nextEntityId: 22, seed: 11 }
+    let enemy = Soldier { id: 22, pos: Point { x: 516.0, y: 54.7 }, health: 70.0, lane: 516.0 }
+    let battle = Battle { attackers: [move enemy], tick: 200, rng: 567894484, active: true }
+    let snapshot = Snapshot {
+        defense: Defense { points: 20, integrity: 20, prep_ticks: 0, clean_candidate: true },
+        battle: move battle,
+        sector: Sector { grid: move grid, initial: move initial,
+            waves: [Wave { label: "Last", composition: [WavePart { archetype: "rifle", count: 1 }], spawnIntervalSeconds: 2.0 }] }
+    }
+    let text = std.json.encode(snapshot)
+    snapshot.defense.cleared = 1
+    assert decode_snapshot(std.json.encode(snapshot)).is_none()
+    snapshot.battle.active = false
+    snapshot.defense.prep_ticks = 2250
+    let .Some(held) = decode_snapshot(std.json.encode(snapshot)) else {
+        assert false
+        return
+    }
+    assert held.defense.prep_ticks == 0 && captured(held.defense, held.sector)
+    let decoded = decode_snapshot(text).unwrap_or(Snapshot {
+        defense: Defense {}, battle: Battle { rng: 1 }, sector: Sector { grid: Grid {
+            cols: 1, rows: 1, cell: 1, kinds: [], blocked: [] }, initial: Deployment {
+            units: [], points: 0, integrity: 0, nextEntityId: 0, seed: 1 } }
+    })
+    assert decoded.battle.tick == 200 && decoded.battle.active
+    assert decoded.battle.attackers[0].id == 22
+    assert decoded.sector.initial.units[0].pos.x == 330.0
+    assert decoded.defense.points == 20
+    assert decoded.sector.grid.tracks[0].end.x == 120.0
+    assert decoded.sector.grid.scars[0].y == 150.0
+    assert decoded.sector.grid.wrecks[0].facing.x == 1.0
+}
+
+test "corrupt and foreign snapshots are rejected" {
+    assert decode_snapshot("not json").is_none()
+    assert decode_snapshot("{\"version\":2}").is_none()
+}
+
+// Shape of a version-one save written before the campaign layer existed.
+@derive(Copy, std.Json)
+priv struct LegacyDefense {
+    points: u64 = 22
+    integrity: u64 = 20
+    score: u64 = 0
+    cleared: u64 = 0
+    prep_ticks: u64 = 900
+    clean_streak: u64 = 0
+    clean_candidate: bool = false
+}
+
+@derive(std.Json)
+priv struct LegacySnapshot {
+    version: u32 = 1
+    defense: LegacyDefense
+    battle: Battle
+    sector: Sector
+}
+
+test "legacy saves without campaign state decode with campaign defaults" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let pos = Point { x: 300.0, y: 600.0 }
+    let legacy = LegacySnapshot {
+        defense: LegacyDefense {},
+        battle: Battle { rng: 11, tick: 200 },
+        sector: Sector { grid, initial: Deployment { units: [Soldier { id: 17, pos, health: 100.0 }],
+            points: 22, integrity: 20, nextEntityId: 18, seed: 11 },
+            waves: [Wave { label: "Last", composition: [WavePart { archetype: "rifle", count: 1 }], spawnIntervalSeconds: 2.0 }] }
+    }
+    let .Some(loaded) = decode_snapshot(std.json.encode(legacy)) else {
+        assert false
+        return
+    }
+    assert loaded.defense.campaign.country == 0 && loaded.defense.campaign.run_mode == 0
+    assert loaded.defense.campaign.base_seed == 11 && loaded.defense.campaign.maps_cleared == 0
+    assert !loaded.defense.campaign.endless && !loaded.defense.campaign.victory
+    assert loaded.sector.initial.units[0].training_waves == 0
+}
+
+test "campaign state survives snapshot encoding and endless waves stay valid" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    let pos = Point { x: 200.0, y: 600.0 }
+    let sector = Sector { grid: move grid,
+        initial: Deployment { units: [Soldier { id: 17, pos, health: 70.0 }], points: 22, integrity: 20,
+            nextEntityId: 18, seed: 11 },
+        waves: [Wave { label: "Last", composition: [WavePart { archetype: "rifle", count: 1 }],
+            spawnIntervalSeconds: 2.0 }] }
+    let d = Defense { cleared: 1, score: 120, campaign: Campaign { country: 3, run_mode: 1,
+        base_seed: 11, maps_cleared: 2, target_x: 200.0, target_y: 100.0, target_bridge: true,
+        objective_done: true, capture_ticks: 45, sector_supply_pending: true } }
+    let snapshot = Snapshot { defense: d, battle: Battle { rng: 7, tick: 500, map_number: 3 }, sector: move sector }
+    let .Some(loaded) = decode_snapshot(std.json.encode(snapshot)) else {
+        assert false
+        return
+    }
+    assert loaded.defense.campaign.country == 3 && loaded.defense.campaign.run_mode == 1
+    assert loaded.defense.campaign.maps_cleared == 2 && loaded.defense.campaign.base_seed == 11
+    assert loaded.defense.campaign.target_x == 200.0 && loaded.defense.campaign.target_y == 100.0
+    assert loaded.defense.campaign.target_bridge && loaded.defense.campaign.objective_done
+    assert loaded.defense.campaign.capture_ticks == 45 && loaded.defense.campaign.sector_supply_pending
+    // Endless waves may exceed the authored wave count.
+    loaded.defense.campaign.endless = true
+    loaded.defense.cleared = 17
+    loaded.battle.active = true
+    loaded.battle.wave_index = 17
+    assert decode_snapshot(std.json.encode(loaded)).is_some()
+    // A campaign cannot store progress past its goal.
+    loaded.defense.campaign.maps_cleared = 4
+    assert decode_snapshot(std.json.encode(loaded)).is_none()
+}
+
+
+// Headless check of the write, backup, reload and fallback paths.
+priv fn save_self_check(path: str, mut sector: Sector) -> u8 needs { Desktop, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    prepare(mut sector)
+    let d = Defense { points: sector.initial.points, integrity: sector.initial.integrity }
+    let b = Battle { rng: sector.initial.seed, tick: 10 }
+    d.prep_ticks = 1
+    if !save_current(path, d, b, sector) { return 1 }
+    let .Some(first) = load_snapshot(path) else { return 2 }
+    if first.battle.tick != 10 { return 3 }
+    for _ in 0..200 { step(mut b, mut d, mut sector) }
+    if !b.active || b.attackers.is_empty() { return 8 }
+    if !save_current(path, d, b, sector) { return 4 }
+    let .Some(combat) = load_snapshot(path) else { return 9 }
+    std.sys.write_text(path, "corrupted")?
+    let .Some(recovered) = load_snapshot(path) else { return 5 }
+    if recovered.battle.tick != 10 { return 6 }
+    for _ in 0..200 { step(mut recovered.battle, mut recovered.defense, mut recovered.sector) }
+    if std.json.encode(recovered) != std.json.encode(combat) { return 10 }
+    for _ in 0..60 {
+        step(mut b, mut d, mut sector)
+        step(mut combat.battle, mut combat.defense, mut combat.sector)
+    }
+    let uninterrupted = Snapshot { defense: d, battle: move b, sector: sector.clone() }
+    if std.json.encode(uninterrupted) != std.json.encode(combat) { return 11 }
+    clear_save(path)
+    if load_snapshot(path) is .Some(recovered) { return 7 }
+    std.sys.Stdio.write_out("Persistence round trip verified\n")?
+    0
+}

@@ -1,0 +1,224 @@
+namespace lastline
+
+priv fn rider(u: Soldier) -> bool {
+    u.health > 0.0 && !is_vehicle_role(u.role) && u.specialty != 15 && u.aboard == 0
+}
+
+priv fn valid_transport(team: Vec<Soldier>) -> bool {
+    for u in team {
+        if u.dropoff > 4 || u.stops.len() > 4 { return false }
+        if u.specialty == 11 {
+            let count: u64 = 0
+            for other in team { if other.aboard != 0 && other.aboard == u.id { count += 1 } }
+            if count > 4 || count != u.transport_passengers { return false }
+        } else if !u.stops.is_empty() { return false }
+        if u.aboard == 0 { continue }
+        if u.health <= 0.0 || is_vehicle_role(u.role) || u.specialty == 15 || u.specialty == 11 { return false }
+        let found = for jeep in team {
+            if jeep.id == u.aboard && jeep.specialty == 11 && jeep.health > 0.0 { break true }
+        } else { false }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn board_near(mut team: Vec<Soldier>, j: u64, selected: [u64], zone: u64) -> u64 {
+    if team[j].pinned || team[j].health <= 0.0 || team[j].specialty != 11 { return 0 }
+    let id = team[j].id
+    let center = if zone == 0 { team[j].pos } else { team[j].stops[zone - 1] }
+    let limit: f64 = if zone == 0 { 6400.0 } else { 2500.0 }
+    let count: u64 = 0
+    while team[j].transport_passengers < 4 {
+        let best = team.len()
+        let nearest = limit
+        for i in 0..team.len() {
+            let u = team[i]
+            if !rider(u) || u.building_site != 0 || u.order is .Some(_) { continue }
+            if zone != 0 && u.pickup_jeep != 0 && (u.pickup_jeep != id || u.pickup_stop != zone) { continue }
+            if zone == 0 && (u.pinned || (!selected.is_empty() && !selected_id(selected, u.id))) { continue }
+            if !team[j].stops.is_empty() && (u.dropoff == 0 || u.dropoff == zone || u.dropoff > team[j].stops.len()) { continue }
+            let dist = distance2(u.pos, center)
+            if dist > nearest || (dist == nearest && best < team.len() && u.id >= team[best].id) { continue }
+            nearest = dist
+            best = i
+        }
+        if best == team.len() { break }
+        if zone == 0 {
+            team[best].dispatch_to = 0
+            release_pickup(mut team[best])
+        }
+        team[best].aboard = id
+        team[best].pinned = false
+        team[best].suppression = 0.0
+        team[best].pos = team[j].pos
+        team[best].route.clear()
+        team[best].running = false
+        team[best].duty = false
+        team[best].deployment_init = false
+        team[best].target_id = 0
+        team[best].burst_remaining = 0
+        team[best].flash = 0
+        team[best].firing_at = .None
+        team[j].transport_passengers += 1
+        count += 1
+    }
+    count
+}
+
+priv fn unload(mut team: Vec<Soldier>, grid: Grid, j: u64, zone: u64) -> u64 {
+    let id = team[j].id
+    let p = if zone == 0 { team[j].pos } else { team[j].stops[zone - 1] }
+    let count: u64 = 0
+    for i in 0..team.len() {
+        if team[i].aboard != id || (zone != 0 && team[i].dropoff != zone) { continue }
+        let slot = p
+        for k in 0..8 {
+            let angle = ((count * 2 + k) % 8).to_f64() * 0.7853981634
+            let target = Point { x: p.x + 32.0 * std.f64.cos(angle), y: p.y + 32.0 * std.f64.sin(angle) }
+            if snap(grid, target, 0) is .Some(at) && distance2(at, p) <= 2304.0 {
+                let occupied = for u in team {
+                    if u.aboard == 0 && u.health > 0.0 && distance2(at, u.pos) < 169.0 { break true }
+                } else { false }
+                if !occupied { slot = at; break }
+            }
+        }
+        release_pickup(mut team[i])
+        team[i].pos = slot
+        team[i].aboard = 0
+        team[i].route.clear()
+        team[i].running = false
+        count += 1
+    }
+    team[j].transport_passengers -= count
+    count
+}
+
+priv fn sync_riders(mut team: Vec<Soldier>, grid: Grid) {
+    for j in 0..team.len() {
+        if team[j].specialty != 11 || team[j].transport_passengers == 0 { continue }
+        for k in 0..team.len() {
+            if team[k].aboard == team[j].id && team[k].health <= 0.0 {
+                team[k].aboard = 0
+                team[j].transport_passengers -= 1
+            }
+        }
+        if team[j].health <= 0.0 {
+            let _count = unload(mut team, grid, j, 0)
+            continue
+        }
+        let p = team[j].pos
+        let id = team[j].id
+        for u in mut team { if u.aboard == id { u.pos = p } }
+    }
+}
+
+priv fn clear_stops(mut u: Soldier) {
+    u.route.clear()
+    u.stops.clear()
+    u.next_stop = 0
+    u.transport_retry = 0
+}
+
+priv fn add_stop(mut jeep: Soldier, p: Point, grid: Grid) -> str {
+    if jeep.specialty != 11 || jeep.health <= 0.0 { return "Select a Jeep Transport" }
+    if jeep.stops.len() >= 4 { return "Clear route before placing new stops" }
+    if p.x < 4.0 || p.y < 4.0 || p.x > width(grid) - 4.0 || p.y > height(grid) - 4.0 { return "Choose a zone inside the field" }
+    let .Some(at) = snap(grid, p, 4) else { return "Choose passable ground" }
+    if jeep.stops.is_empty() { clear_stops(mut jeep) }
+    jeep.stops.push(at)
+    jeep.transport_retry = 0
+    if jeep.stops.len() == 1 { "D1 set. Add another stop to start the loop" } else { "Jeep route active" }
+}
+
+priv fn jeep_routes(mut team: Vec<Soldier>, grid: Grid, tick: u64) {
+    for j in 0..team.len() {
+        let n = team[j].stops.len()
+        if n < 2 || team[j].specialty != 11 || team[j].health <= 0.0 { continue }
+        if team[j].pinned { team[j].route.clear(); continue }
+        let p = team[j].pos
+        for k in 0..n {
+            if distance2(p, team[j].stops[k]) <= 2304.0 {
+                let _out = unload(mut team, grid, j, k + 1)
+                let _in = board_near(mut team, j, [], k + 1)
+            }
+        }
+        let next = team[j].next_stop % n
+        for k in 0..n {
+            if distance2(p, team[j].stops[next]) > 2304.0 { break }
+            next = (next + 1) % n
+        }
+        let goal = team[j].stops[next]
+        if next != team[j].next_stop {
+            team[j].next_stop = next
+            team[j].transport_retry = 0
+            team[j].route.clear()
+        }
+        if team[j].transport_retry > tick { continue }
+        let .Some(dest) = snap(grid, goal, 4) else {
+            team[j].route.clear()
+            team[j].transport_retry = tick + 30
+            continue
+        }
+        if distance2(dest, goal) > 2304.0 {
+            team[j].route.clear()
+            team[j].transport_retry = tick + 30
+            continue
+        }
+        if !team[j].route.is_empty() && distance2(team[j].route[0], dest) < 1.0 { continue }
+        team[j].transport_retry = 0
+        team[j].route = route_mode(grid, p, dest, true, 0)
+        if team[j].route.is_empty() { team[j].transport_retry = tick + 30 }
+    }
+}
+
+priv fn transport_command(mut team: Vec<Soldier>, grid: Grid, selected: [u64], key: i32, p: Point) -> str {
+    let chosen = team.len()
+    let max_stops: u64 = 0
+    for j in 0..team.len() {
+        if team[j].health <= 0.0 || team[j].specialty != 11 { continue }
+        max_stops = std.num.max(max_stops, team[j].stops.len())
+        if selected_id(selected, team[j].id) && chosen == team.len() { chosen = j }
+    }
+    if key >= 1540 && key <= 1544 {
+        let number = (key - 1540).to_u64()
+        if max_stops > 0 && number > max_stops { return "No route has that stop" }
+        for u in mut team {
+            if selected_id(selected, u.id) && rider(u) {
+                release_pickup(mut u)
+                u.dispatch_to = 0
+                u.dropoff = number
+            }
+        }
+        return if number == 0 { "Destination cleared" } else { "Destination D$number" }
+    }
+    if key == 1531 {
+        let count: u64 = 0
+        for j in 0..team.len() {
+            if team[j].specialty == 11 && selected_id(selected, team[j].id) { count += unload(mut team, grid, j, 0) }
+        }
+        return "Unloaded $count passengers"
+    }
+    if key == 1530 {
+        if chosen == team.len() {
+            let nearest: f64 = 6401.0
+            for j in 0..team.len() {
+                let jeep = team[j]
+                if jeep.specialty != 11 || jeep.pinned || jeep.health <= 0.0 || jeep.transport_passengers >= 4 { continue }
+                for u in team {
+                    if rider(u) && !u.pinned && selected_id(selected, u.id) && distance2(u.pos, jeep.pos) < nearest {
+                        nearest = distance2(u.pos, jeep.pos)
+                        chosen = j
+                    }
+                }
+            }
+        }
+        if chosen == team.len() { return "Bring infantry within 80 px of a Jeep" }
+        let count = if selected_id(selected, team[chosen].id) { board_near(mut team, chosen, [], 0) }
+            else { board_near(mut team, chosen, selected, 0) }
+        return if count == 0 { "Check range, seats, pinning and destination" } else { "Boarded $count passengers" }
+    }
+    if chosen == team.len() { return "Select a Jeep Transport" }
+    if key == 1532 { return add_stop(mut team[chosen], p, grid) }
+    clear_stops(mut team[chosen])
+    "Jeep route cleared"
+}

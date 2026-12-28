@@ -25,6 +25,8 @@ export class BattleRuntime {
   private stopped = false;
   private lost = false;
   private hoverPoint: { x: number; y: number } | null = null;
+  private readonly panKeys = new Set<string>();
+  private panFast = false;
 
   private cameraBlocked(): boolean {
     if (this.cameraTools.exclusive) return this.cameraTools.touring;
@@ -84,6 +86,16 @@ export class BattleRuntime {
       const speed = delta * .6 * this.controller.prefs.panSpeed;
       this.renderer.panByScreenPixels(dx * speed, dy * speed, bounds.width, bounds.height);
     }
+    if (this.cameraBlocked()) { this.panKeys.clear(); this.panFast = false; }
+    else if (this.panKeys.size > 0) {
+      const bounds = this.canvas.getBoundingClientRect();
+      const x = (this.panKeys.has('ArrowLeft') ? 1 : 0) - (this.panKeys.has('ArrowRight') ? 1 : 0);
+      const y = (this.panKeys.has('ArrowUp') ? 1 : 0) - (this.panKeys.has('ArrowDown') ? 1 : 0);
+      if (x || y) {
+        const speed = delta * .55 * this.controller.prefs.panSpeed * (this.panFast ? 1.8 : 1);
+        this.cameraTools.panBy(x * speed, y * speed, bounds.width, bounds.height);
+      }
+    }
     this.raf = requestAnimationFrame(this.onFrame);
   };
 
@@ -136,6 +148,8 @@ export class BattleRuntime {
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
     this.canvas.addEventListener('lostpointercapture', this.onLostCapture);
     this.canvas.addEventListener('pointerleave', this.onPointerLeave);
+    window.addEventListener('keydown', this.onPanKeyDown);
+    window.addEventListener('keyup', this.onPanKeyUp);
     window.addEventListener('blur', this.onBlur);
   }
 
@@ -146,6 +160,25 @@ export class BattleRuntime {
     this.lastRightPress = null;
     this.cameraTools.zoomBy(Math.exp(-event.deltaY * 0.001 * this.controller.prefs.zoomSensitivity));
   };
+  private onPanKeyDown = (event: KeyboardEvent): void => {
+    if (!this.canKeyboardPan(event)) return;
+    if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') { this.panFast = true; return; }
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) return;
+    event.preventDefault();
+    this.cameraTools.stopPan();
+    this.panKeys.add(event.code);
+  };
+  private onPanKeyUp = (event: KeyboardEvent): void => {
+    if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') { this.panFast = false; return; }
+    this.panKeys.delete(event.code);
+  };
+  private canKeyboardPan(event: KeyboardEvent): boolean {
+    if (event.defaultPrevented || !this.controller.battlefieldState || this.cameraBlocked()) return false;
+    const target = event.target as HTMLElement | null;
+    return !(target instanceof HTMLInputElement || target instanceof HTMLSelectElement
+      || target instanceof HTMLTextAreaElement || target?.isContentEditable === true);
+  }
+
   private onZoomKey = (event: KeyboardEvent): void => {
     if (this.cameraBlocked()) return;
     const keys = this.controller.prefs.keys;
@@ -167,7 +200,7 @@ export class BattleRuntime {
     if (event.button === 0) this.lastRightPress = null;
     this.cameraTools.stopPan();
     if (this.cameraTools.exclusive && event.button !== 0) return;
-    if ((event.ctrlKey || this.cameraTools.exclusive) && event.button === 0) {
+    if ((event.ctrlKey || event.metaKey || this.cameraTools.exclusive) && event.button === 0) {
       event.preventDefault();
       this.activePointer = event.pointerId;
       this.activeButton = event.button;
@@ -206,7 +239,7 @@ export class BattleRuntime {
     if (this.activePointer === event.pointerId && this.activeButton === 0) {
       // Allow Ctrl to be pressed after the mouse button, too. Cancel the
       // selection gesture before moving the camera so release cannot select.
-      if (!this.panDragging && event.ctrlKey) {
+      if (!this.panDragging && (event.ctrlKey || event.metaKey)) {
         this.controller.pointerCancel();
         this.panDragging = true;
         this.canvas.classList.add('pan-active');
@@ -249,7 +282,7 @@ export class BattleRuntime {
   private onPointerCancel = (event: PointerEvent): void => { if (this.activePointer === event.pointerId) this.clearGesture(); };
   private onLostCapture = (event: PointerEvent): void => { if (this.activePointer === event.pointerId) this.clearGesture(); };
   private onPointerLeave = (): void => { this.hoverPoint = null; this.tactics.point(); this.controller.pointerLeave(); };
-  private onBlur = (): void => { this.hoverPoint = null; this.clearGesture(); };
+  private onBlur = (): void => { this.hoverPoint = null; this.panKeys.clear(); this.panFast = false; this.clearGesture(); };
   private clearGesture(): void { this.activePointer = null; this.activeButton = null; this.panDragging = false; this.lastPanPoint = null; this.lastRightPress = null; this.canvas.classList.remove('pan-active'); this.controller.pointerCancel(); }
 
   worldToClient(pos: Vec2, height = 0): { x: number; y: number } | null { return this.renderer.simulationToClient(pos, height); }
@@ -264,6 +297,8 @@ export class BattleRuntime {
     this.observer?.disconnect();
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('keydown', this.onPanKeyDown);
+    window.removeEventListener('keyup', this.onPanKeyUp);
     this.canvas.removeEventListener('contextmenu', this.preventContextMenu);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('keydown', this.onZoomKey);

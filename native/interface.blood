@@ -1,0 +1,159 @@
+namespace lastline
+
+@derive(Copy)
+priv struct ConsoleState {
+    tab: i32 = 1500
+    offset: u64 = 0
+    grouped: bool = false
+    detail: i32 = 0
+    return_page: i32 = 0
+    placing: i32 = 0
+    scouting: bool = false
+    tools: i32 = 0
+}
+
+priv fn stat(x: i32, w: i32, title: str, value: str) needs { Desktop } {
+    Desktop.text(x, 14, w, -11, 0xb7c1ae, title)
+    let _height = Desktop.text(x, 31, w, -17, 0xf0efdf, value)
+}
+
+priv fn intelligence(b: Battle, d: Defense, sector: Sector) needs { Desktop } {
+    let wave = build_wave(d, sector)
+    let names: Vec<str> = ["German Rifle Infantry", "MG team", "Assault", "Sapper", "Field officer",
+        "Transport", "Gun truck", "Anti-tank", "Armour", "Mortar", "Sharpshooter", "Infiltrator", "Observer"]
+    let plans: Vec<str> = ["Reconnaissance", "Infiltration", "Combined assault", "Diversion", "Night raid", "Siege", "Desperate assault"]
+    let counts = Vec.filled<u64>(names.len(), 0)
+    for role in wave.roles { if role < counts.len() { counts[role] += 1 } }
+    let forces = ""
+    for i in 0..names.len() {
+        if counts[i] > 0 { forces = "$forces   ${counts[i]} ${names[i]}" }
+    }
+    let plan = if b.active { b.plan } else { forecast_plan(d, sector, b.tick) }
+    let caption = if b.active { "Now" } else { "Next" }
+    Desktop.text(18, 66, 206, -14, 0xefbc62, "$caption: ${wave.label}")
+    Desktop.text(226, 66, 170, 14, 0xf0efdf, plans[std.num.min(6, plan)])
+    Desktop.text(397, 67, 812, 12, 0xb7c1ae, forces)
+    if !b.active && d.prep_ticks > 0 {
+        let bonus = std.num.min(3, (d.prep_ticks + 299) / 300)
+        Desktop.text(1214, 68, 136, 12, 0x9bce83, "Early + clean  +1 pts")
+        Desktop.label(1351, 61, 149, 28, 99, "Call wave now  +$bonus pts")
+        let limit: u64 = if d.cleared == 0 { 900 } else if d.cleared + 1 == wave_goal(d, sector) { 2700 }
+            else if d.cleared % 5 == 0 { 2250 } else if b.losses >= 2 { 1800 } else { 1350 }
+        Desktop.panel(16, 93, std.num.min(1568, d.prep_ticks * 1568 / limit).to_i32(), 2, 0xefbc62)
+    }
+}
+
+priv fn weather_label(weather: str) -> str {
+    if weather == "clear" { "Clear" } else if weather == "lightRain" { "Light rain" }
+    else if weather == "rain" { "Steady rain" } else if weather == "heavyRain" { "Heavy rain" }
+    else if weather == "lightFog" { "Light fog" } else if weather == "fog" { "Steady fog" }
+    else if weather == "heavyFog" { "Heavy fog" } else if weather == "lightSnow" { "Light snowstorm" }
+    else if weather == "snow" { "Steady snowstorm" } else if weather == "heavySnow" { "Heavy snowstorm" }
+    else { "Clear" }
+}
+
+priv fn season_label(season: str) -> str {
+    if season == "spring" { "Spring" } else if season == "summer" { "Summer" }
+    else if season == "autumn" { "Autumn" } else if season == "winter" { "Winter" }
+    else { season.clone() }
+}
+
+priv fn command_strip(b: Battle, d: Defense, sector: Sector, phase: str, speed: str, fast: bool, note: str,
+    preview_season: str) needs { Desktop } {
+    let c = d.campaign
+    frame_panel(5, 5, 1590, 94)
+    Desktop.panel(16, 14, 2, 35, 0xefbc62)
+    Desktop.text(26, 12, 142, -15, 0xf1d99d, if operation_mode(c) { operation_title(c) } else { "Hold the line" })
+    let goal = wave_goal(d, sector)
+    let wave = if c.endless { "Endless ${c.endless_cleared + 1}" } else { "Wave ${std.num.min(goal, d.cleared + 1)} of $goal" }
+    Desktop.label(20, 32, 156, 19, 0, if b.active { wave } else { "$wave · $phase" })
+    stat(184, 61, "POINTS", "${d.points} pts")
+    stat(248, 51, "LINE", "${d.integrity}")
+    Desktop.label(300, 18, 78, 29, 32, if speed == "PAUSED" { "Resume" } else { "Pause" })
+    stat(391, 125, "SECTORS SECURED", "${c.maps_cleared}/${campaign_goal(c)}")
+    stat(523, 65, "SCORE", "${d.score}")
+    let location = campaign_sector_label_for(c.country, sector.initial.seed)
+    let season = if preview_season.len() > 0 { preview_season.clone() }
+        else { campaign_season(c.country, c.maps_cleared, campaign_goal(c)) }
+    let time = if day_night_night(b.tick, sector.grid.day_night_start) { "Night" } else { "Day" }
+    let water = for k in sector.grid.kinds { if k == 5 || k == 9 { break true } } else { false }
+    let terrain = if water { "river" } else { "Dry" }
+    Desktop.text(600, 14, 640, -11, 0xb7c1ae, "MAP ${b.map_number}")
+    Desktop.text(600, 31, 648, 14, 0xf0efdf, "${campaign_country_name(c.country)} · $location · ${season_label(season)} · ${weather_label(weather_from_grid(sector.grid))} · $terrain · $time")
+    Desktop.label(1260, 18, 104, 29, 1510, "Commands")
+    Desktop.label(1370, 18, 65, 29, 104, "Help")
+    Desktop.label(1441, 18, 82, 29, 111, "Settings")
+    Desktop.label(1529, 18, 56, 29, 1454, "Menu")
+    Desktop.panel(16, 55, 1568, 1, 0x424f41)
+    Desktop.label(1508, 61, 76, 28, 102, if fast { "2× speed" } else { "1× speed" })
+    if supply_waiting(d) {
+        Desktop.label(18, 61, 304, 30, 49, "1   Supplies    +8 pts")
+        Desktop.label(330, 61, 340, 30, 50, "2   Heal most wounded")
+    } else if route_waiting(d, sector, b) {
+        let choices = campaign_route_choices(c.country, c.base_seed, b.map_number + 1, c.maps_cleared + 1)
+        for i in 0..choices.len() {
+            Desktop.label(18 + i.to_i32() * 420, 61, 412, 30, 49 + i.to_i32(), "Route ${i + 1}    ${campaign_sector_label(c.country, choices[i].sector)}")
+        }
+    } else if captured(d, sector) || d.integrity == 0 || c.victory {
+        Desktop.text(18, 66, 870, -16, 0xefbc62, phase)
+    } else if operation_mode(c) && (d.cleared >= goal || c.run_mode == 2) {
+        Desktop.text(18, 66, 1050, 14, 0xefbc62, operation_orders(d, sector))
+    } else if !sector.waves.is_empty() { intelligence(b, d, sector) }
+    Desktop.label(12, 852, 109, 30, 112, if speed == "PLANNING" { "PLANNING" } else { "Plan" })
+    Desktop.label(128, 852, 78, 30, 1511, "Tactics")
+    Desktop.label(1160, 852, 72, 30, 109, "Map")
+    Desktop.label(1238, 852, 94, 30, 1512, "Camera")
+    Desktop.label(214, 855, 930, 23, -1, note)
+    if d.integrity == 0 || c.victory {
+        Desktop.shade()
+        frame_panel(552, 345, 496, 210)
+        Desktop.label(570, 368, 460, 43, -1, phase)
+        Desktop.label(570, 427, 460, 25, 0, "Score  ${d.score}      Sectors cleared  ${c.maps_cleared}")
+        Desktop.label(579, 482, 210, 42, 110, "N    New run")
+        if c.victory { Desktop.label(800, 482, 210, 42, 101, "E    Endless") }
+        else { Desktop.label(800, 482, 210, 42, 27, "Esc    Exit") }
+    }
+}
+
+priv fn draw_panel(page: i32, prefs: Preferences) needs { Desktop } {
+    Desktop.shade()
+    if page == 110 {
+        frame_panel(500, 330, 600, 240)
+        Desktop.label(510, 358, 580, 36, -1, "Start a new run?")
+        Desktop.label(510, 414, 580, 24, 0, "Your current save will be cleared.")
+        Desktop.label(530, 483, 260, 40, 13, "Enter   Clear save")
+        Desktop.label(810, 483, 260, 40, 27, "Esc   Keep playing")
+        return
+    }
+    frame_panel(479, 128, 642, 644)
+    Desktop.text(509, 154, 584, -23, 0xefbc62, if page == 111 { "Display and camera" } else { "Field manual" })
+    if page == 111 {
+        let weather = if prefs.weatherEffects { "On" } else { "Off" }
+        let fade = if prefs.fadeObstructions { "On" } else { "Off" }
+        let edge = if prefs.edgeScrolling { "On" } else { "Off" }
+        let sound = if prefs.muted { "Muted" } else { "On" }
+        Desktop.label(552, 216, 496, 40, 119, "W    Weather motion    $weather")
+        Desktop.label(552, 268, 496, 40, 97, "A    Fade obstructions    $fade")
+        Desktop.label(552, 320, 496, 40, 103, "G    Edge scrolling    $edge")
+        Desktop.label(552, 372, 496, 40, 115, "S    Pan speed    ${(prefs.panSpeed * 100.0).to_u64()}%")
+        Desktop.label(552, 424, 496, 40, 122, "Z    Zoom sensitivity    ${(prefs.zoomSensitivity * 100.0).to_u64()}%")
+        Desktop.label(552, 476, 496, 40, 109, "M    Sound    $sound")
+        Desktop.label(552, 528, 496, 40, 118, "V    Volume    ${(prefs.volume * 100.0).to_u64()}%")
+    } else {
+        let lines: Vec<str> = [
+            "Drag a box to select   /   Shift-click to add   /   Tab cycles panels",
+            "Right-click to move   /   Double right-click to run",
+            "Shift-right-click queues a waypoint   /   T toggles range",
+            "P stages or commits orders   /   Esc discards staged orders",
+            "R recruits at the pointer below the gold line   /   C calls a wave",
+            "Arrows or Ctrl-drag to pan   /   Wheel or +/- to zoom",
+            "X focuses selection   /   0 resets camera   /   V switches view",
+            "Space pauses   /   F changes speed   /   O opens settings",
+            "F5 saves   /   F9 loads   /   N starts over   /   Esc closes",
+            "F6 cycles buttons   /   Enter activates   /   F7 reads the screen",
+            "Touch: tap to select, drag a box or hold to move   /   L lights"
+        ]
+        for i in 0..lines.len() { Desktop.text(518, 218 + i.to_i32() * 42, 575, 16, 0xf0efdf, lines[i]) }
+    }
+    Desktop.label(680, 697, 240, 40, 27, "Esc    Back")
+}

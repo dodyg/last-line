@@ -6,7 +6,7 @@ import type { Command, CommandResult, SimState, Vec2 } from './types';
 export const formations = ['compact', 'line', 'column', 'wedge', 'spread'] as const;
 export type Formation = typeof formations[number];
 
-export function layout(centre: Vec2, count: number, shape: Formation): Vec2[] {
+export function layout(centre: Vec2, count: number, shape: Formation, field: { width: number; height: number } = CONFIG.field): Vec2[] {
   const slots: Vec2[] = [];
   if (shape === 'compact') return slots;
   const step = CONFIG.formation.spacing;
@@ -29,8 +29,8 @@ export function layout(centre: Vec2, count: number, shape: Formation): Vec2[] {
   }
   // Slide the entire shape in from the edge before snapping individual slots.
   const xs = slots.map(p => p.x), ys = slots.map(p => p.y);
-  const dx = Math.max(0, 6 - Math.min(...xs)) + Math.min(0, CONFIG.field.width - 6 - Math.max(...xs));
-  const dy = Math.max(0, 6 - Math.min(...ys)) + Math.min(0, CONFIG.field.height - 6 - Math.max(...ys));
+  const dx = Math.max(0, 6 - Math.min(...xs)) + Math.min(0, field.width - 6 - Math.max(...xs));
+  const dy = Math.max(0, 6 - Math.min(...ys)) + Math.min(0, field.height - 6 - Math.max(...ys));
   for (const p of slots) { p.x += dx; p.y += dy; }
   return slots;
 }

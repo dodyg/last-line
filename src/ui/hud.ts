@@ -4,13 +4,17 @@ import { SquadRoleGrouping } from './squad-role-grouping';
 import { fenceDemolitionError, FENCE_DEMOLITION_RANGE } from '../simulation/fence-demolition';
 import { ROLE_ABILITIES } from '../simulation/role-abilities';
 import { supportsAmbush } from '../simulation/ambush';
+import { COMFORT_LABELS } from '../simulation/comfort';
 import { CONFIG } from '../content/config';
+import { battlefieldMetrics } from '../content/map-sizes';
 import type { PreviewInfo } from '../game/render-contract';
 
+import { isVehicle } from '../simulation/combat';
 import { cellCenter } from '../simulation/terrain';
 import { campfireError } from '../simulation/campfires';
 
 import { satchelError } from '../simulation/satchels';
+import { friendlyRoleCount, recruitRoleCost } from '../simulation/recruit-build';
 
 import { isPatrolRole } from '../simulation/patrol';
 
@@ -26,7 +30,9 @@ import { fireOrdersForRole, type FireOrder, type FriendlyRole, type SimState, ty
 import { campaignGoal, sectorWaves, operationOrders } from '../content/operations';
 import type { UIMode } from '../game/controller';
 
+import { runDuration } from '../simulation/movement';
 import { SOLDIER_ATTRIBUTES, soldierAttributeMultiplier, soldierName, soldierRank } from '../simulation/soldiers';
+import { ServiceFile } from './personnel';
 
 import { contactBearing, latestNightContact } from '../simulation/perception';
 
@@ -105,6 +111,8 @@ export interface HudCallbacks {
 
   onSandbag(): void;
 
+  onShelter(): void;
+
   onTrench(): void;
 
   onBunker(): void;
@@ -138,15 +146,26 @@ export interface HudCallbacks {
 
   onStance(): void;
 
-  onCrawl(): void;
-
   onRun(): void;
 
   onPatrol(): void;
 
+  onDefend(): void;
+
   onHeadlights(): void;
 
+  onBoardTransport(): void;
+
+  onUnloadTransport(): void;
+
+  onJeepRoute(): void;
+
+  onClearJeepRoute(): void;
+
+  onJeepDropoff(dropoff: number): void;
+
   onSpecialization(specialization: Specialization): void;
+  onPromote(): void;
 
   onWeaponUpgrade(type: WeaponUpgradeType): void;
   onWeaponIssue(weaponId: string): void;
@@ -229,6 +248,8 @@ interface Elements {
   btnBarbedWire: HTMLButtonElement;
 
   btnSandbag: HTMLButtonElement;
+
+  btnShelter: HTMLButtonElement;
 
   btnTrench: HTMLButtonElement;
 
@@ -340,11 +361,10 @@ interface Elements {
 
   btnStance: HTMLButtonElement;
 
-  btnCrawl: HTMLButtonElement;
-
   btnRun: HTMLButtonElement;
 
   btnPatrol: HTMLButtonElement;
+  btnDefend: HTMLButtonElement;
 
   selCondition: HTMLElement;
   staminaRow: HTMLElement;
@@ -354,6 +374,18 @@ interface Elements {
   selStaminaText: HTMLElement;
 
   btnHeadlights: HTMLButtonElement;
+
+  btnBoardTransport: HTMLButtonElement;
+
+  btnUnloadTransport: HTMLButtonElement;
+
+  btnJeepRoute: HTMLButtonElement;
+
+  btnClearJeepRoute: HTMLButtonElement;
+
+  jeepDropoffControls: HTMLElement;
+
+  jeepDropoffSelect: HTMLSelectElement;
 
   specializationControls: HTMLElement;
 
@@ -405,17 +437,9 @@ const COMMAND_ICONS = {
 
     prone: '<circle cx="5" cy="14" r="2"/><path d="m7 14 6-2 4 2 3 4m-7-6 1-4m-6 6-3 4m10-4-1 5"/>',
 
+    crawling: '<circle cx="18" cy="7" r="2"/><path d="m15.5 9-5 2-3 4m3-4 3 4 5 1m-11-1-4 4m10-3-1 4"/>',
+
     mixed: '<circle cx="6" cy="7" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 10v6m0-3-3 4m3-4 3 4m9-7v7m0-4-4 3m4-3 3 3"/>',
-
-  },
-
-  crawl: {
-
-    on: '<circle cx="18" cy="7" r="2"/><path d="m15.5 9-5 2-3 4m3-4 3 4 5 1m-11-1-4 4m10-3-1 4"/>',
-
-    off: '<circle cx="18" cy="7" r="2"/><path d="m15.5 9-5 2-3 4m3-4 3 4 5 1m-11-1-4 4m10-3-1 4M3 3l18 18"/>',
-
-    mixed: '<circle cx="18" cy="7" r="2"/><path d="m15.5 9-5 2-3 4m3-4 3 4 5 1m-11-1-4 4m10-3-1 4M3 3l8 8"/>',
 
   },
 
@@ -470,6 +494,8 @@ const SPECIALIZATION_CHOICES: Record<FriendlyRole, Array<{ value: Specialization
   officer: [{ value: 'steadyAim', label: 'Steady aim (+12% accuracy)' }, { value: 'fastReload', label: 'Fast reload (−15%)' }, { value: 'forcedMarch', label: 'Forced march (+20% movement speed)' }, { value: 'camouflage', label: 'Camouflage (−25% enemy detection range)' }],
 
   gun_truck: [{ value: 'steadyAim', label: 'Steady aim (+12% accuracy)' }, { value: 'fastReload', label: 'Fast reload (−15%)' }, { value: 'suppressor', label: 'Suppressor (+50% suppression)' }, { value: 'forcedMarch', label: 'Forced march (+20% movement speed)' }],
+
+  jeep_transport: [{ value: 'forcedMarch', label: 'Forced march (+20% movement speed)' }, { value: 'camouflage', label: 'Camouflage (−25% enemy detection range)' }],
 
 };
 
@@ -560,7 +586,16 @@ export class Hud {
 
   private selectionKey = '';
 
-  private specializationRole = '';
+  private dropoffSelectionKey = '';
+
+  private dropoffOptionCount = -1;
+
+  private specializationOptionKey = '';
+  private readonly constructionRows = new Map<number, { row: HTMLDivElement; label: Text; button: HTMLButtonElement | null }>();
+  private constructionOrder = '';
+  private updateState: SimState | null = null;
+  private updateSignature = '';
+  private readonly serviceFile: ServiceFile;
   private readonly roleAbilityButton: HTMLButtonElement;
 
 
@@ -621,6 +656,8 @@ export class Hud {
       btnBarbedWire: required('btn-barbed-wire'),
 
       btnSandbag: required('btn-sandbag'),
+
+      btnShelter: required('btn-shelter'),
 
       btnTrench: required('btn-trench'),
 
@@ -740,11 +777,10 @@ export class Hud {
 
       btnLeaveBuilding: required('btn-leave-building'),
 
-      btnCrawl: required('btn-crawl'),
-
       btnRun: required('btn-run'),
 
       btnPatrol: required('btn-patrol'),
+      btnDefend: required('btn-defend'),
 
       selCondition: required('sel-condition'),
       staminaRow: required('stamina-row'),
@@ -754,6 +790,18 @@ export class Hud {
       selStaminaText: required('sel-stamina-text'),
 
       btnHeadlights: required('btn-headlights'),
+
+      btnBoardTransport: required('btn-board-transport') as HTMLButtonElement,
+
+      btnUnloadTransport: required('btn-unload-transport') as HTMLButtonElement,
+
+      btnJeepRoute: required('btn-jeep-route') as HTMLButtonElement,
+
+      btnClearJeepRoute: required('btn-clear-jeep-route') as HTMLButtonElement,
+
+      jeepDropoffControls: required('jeep-dropoff-controls'),
+
+      jeepDropoffSelect: required('jeep-dropoff-select') as HTMLSelectElement,
 
       specializationControls: required('specialization-controls'),
 
@@ -837,6 +885,8 @@ export class Hud {
 
     this.el.btnSandbag.addEventListener('click', () => this.cb.onSandbag());
 
+    this.el.btnShelter.addEventListener('click', () => this.cb.onShelter());
+
     this.el.btnTrench.addEventListener('click', () => this.cb.onTrench());
 
     this.el.btnBunker.addEventListener('click', () => this.cb.onBunker());
@@ -848,6 +898,12 @@ export class Hud {
     this.el.selMineQueue.addEventListener('click', (event) => {
       const button = (event.target as Element).closest<HTMLButtonElement>('button[data-mine-site]');
       if (button) this.cb.onCancelMine(Number(button.dataset.mineSite));
+    });
+    this.el.constructionStatus.addEventListener('click', (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest<HTMLButtonElement>('button[data-cancel-mine]');
+      if (button) this.cb.onCancelMine(Number(button.dataset.cancelMine));
     });
     this.el.btnMineAp.addEventListener('click', () => this.cb.onMine('ap'));
 
@@ -889,15 +945,25 @@ export class Hud {
 
     this.el.btnLeaveBuilding.addEventListener('click', () => this.cb.onLeaveBuilding());
 
-    this.el.btnCrawl.addEventListener('click', () => this.cb.onCrawl());
-
     this.el.btnRun.addEventListener('click', () => this.cb.onRun());
 
     this.el.btnPatrol.addEventListener('click', () => this.cb.onPatrol());
+    this.el.btnDefend.addEventListener('click', () => this.cb.onDefend());
 
     this.el.btnHeadlights.addEventListener('click', () => this.cb.onHeadlights());
 
+    this.el.btnBoardTransport.addEventListener('click', () => this.cb.onBoardTransport());
+
+    this.el.btnUnloadTransport.addEventListener('click', () => this.cb.onUnloadTransport());
+
+    this.el.btnJeepRoute.addEventListener('click', () => this.cb.onJeepRoute());
+
+    this.el.btnClearJeepRoute.addEventListener('click', () => this.cb.onClearJeepRoute());
+
+    this.el.jeepDropoffSelect.addEventListener('change', () => this.cb.onJeepDropoff(Number(this.el.jeepDropoffSelect.value) || 0));
+
     this.el.btnSpecialization.addEventListener('click', () => this.cb.onSpecialization(this.el.specializationSelect.value as Specialization));
+    this.serviceFile = new ServiceFile(() => this.cb.onPromote());
 
     this.el.btnAccuracyUpgrade.addEventListener('click', () => this.cb.onWeaponUpgrade('accuracy'));
 
@@ -951,7 +1017,7 @@ export class Hud {
 
     this.el.recruitButtons.replaceChildren();
 
-    const roles: FriendlyRole[] = ['rifleman', 'mg', 'medic', 'supply_officer', 'at', 'sniper', 'engineer', 'radio_engineer', 'officer', 'mortarman', 'gun_truck', 'scout', 'heavy_mg', 'assault_infantry', 'at_gun', 'grenadier', 'flamethrower'];
+    const roles: FriendlyRole[] = ['rifleman', 'mg', 'medic', 'supply_officer', 'at', 'sniper', 'engineer', 'radio_engineer', 'officer', 'mortarman', 'gun_truck', 'jeep_transport', 'scout', 'heavy_mg', 'assault_infantry', 'at_gun', 'grenadier', 'flamethrower'];
 
     for (const role of roles) {
 
@@ -1007,7 +1073,7 @@ export class Hud {
 
     this.el.btnSatchel.textContent = `Satchel charge · ${CONFIG.satchel.cost} pts · ${CONFIG.satchel.fuseSeconds}s fuse`;
 
-    this.el.btnSmoke.title = `Select a rifleman or engineer and throw a smoke grenade within ${CONFIG.smoke.throwRange}px. Blocks rifle fire for ${CONFIG.smoke.durationSeconds} seconds; explosives still pass through.`;
+    this.el.btnSmoke.title = `Select a rifleman, engineer, or assault infantry and throw a smoke grenade within ${CONFIG.smoke.throwRange}px. Blocks rifle fire for ${CONFIG.smoke.durationSeconds} seconds; explosives still pass through.`;
 
     const range = CONFIG.construction.engineerRange;
 
@@ -1036,6 +1102,18 @@ export class Hud {
         price: CONFIG.costs.sandbag,
 
         title: `${engineer} Costs ${CONFIG.costs.sandbag} points and takes ${CONFIG.construction.sandbagSeconds} seconds to build.`,
+
+      },
+
+      {
+
+        btn: this.el.btnShelter,
+
+        name: 'Shelter',
+
+        price: CONFIG.costs.shelter,
+
+        title: `${engineer} Costs ${CONFIG.costs.shelter} points and takes ${CONFIG.construction.shelterSeconds} seconds to build. Protects nearby infantry from rain, snow, fog and weather exposure, but gives no cover from fire. Can be combined with sandbags or trenches.`,
 
       },
 
@@ -1426,12 +1504,100 @@ export class Hud {
     });
   }
 
+  /** Reconcile construction rows by id so their Cancel buttons survive frame updates. */
+  private updateConstructionStatus(state: SimState): void {
+    const panel = this.el.constructionStatus;
+    const sites = state.constructionSites;
+    if (sites.length === 0) {
+      if (!panel.hidden) panel.hidden = true;
+      if (this.constructionRows.size > 0) {
+        for (const view of this.constructionRows.values()) view.row.remove();
+        this.constructionRows.clear();
+        this.constructionOrder = '';
+      }
+      return;
+    }
+    if (panel.hidden) panel.hidden = false;
+    const order = sites.map((site) => site.id).join(',');
+    if (order !== this.constructionOrder) {
+      this.constructionOrder = order;
+      const live = new Set(sites.map((site) => site.id));
+      for (const [id, view] of this.constructionRows) {
+        if (live.has(id)) continue;
+        view.row.remove();
+        this.constructionRows.delete(id);
+      }
+      for (const site of sites) {
+        let view = this.constructionRows.get(site.id);
+        if (view === undefined) {
+          const row = document.createElement('div');
+          const label = document.createTextNode('');
+          row.append(label);
+          let button: HTMLButtonElement | null = null;
+          if (site.kind === 'mine') {
+            button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Cancel';
+            button.dataset.cancelMine = String(site.id);
+            row.append(button);
+          }
+          view = { row, label, button };
+          this.constructionRows.set(site.id, view);
+        }
+        panel.append(view.row);
+      }
+    }
+    const units = new Map(state.units.map((unit) => [unit.id, unit]));
+    const firstMineByBuilder = new Map<number, number>();
+    for (const site of sites) {
+      if (site.kind !== 'mine' || firstMineByBuilder.has(site.builderId)) continue;
+      firstMineByBuilder.set(site.builderId, site.id);
+    }
+    for (const site of sites) {
+      const view = this.constructionRows.get(site.id);
+      if (view === undefined) continue;
+      if (site.kind === 'mine') {
+        const builder = units.get(site.builderId);
+        const active = builder !== undefined && builder.health > 0 && !builder.dead && !builder.crossed ? builder : null;
+        const phase = firstMineByBuilder.get(site.builderId) !== site.id ? 'queued'
+          : !active || active.pinned ? 'paused'
+            : Math.hypot(active.pos.x - site.pos.x, active.pos.y - site.pos.y) > CONFIG.construction.engineerRange ? 'travelling'
+              : `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s remaining`;
+        const text = `${site.mineKind === 'at' ? 'AT' : 'AP'} mine (${Math.round(site.pos.x)}, ${Math.round(site.pos.y)}) · ${active ? nameOf(state, active.id) : 'Awaiting engineer'}: ${phase} `;
+        if (view.label.nodeValue !== text) view.label.nodeValue = text;
+        if (view.button !== null) {
+          const aria = `Cancel ${site.mineKind === 'at' ? 'AT' : 'AP'} mine order at ${Math.round(site.pos.x)}, ${Math.round(site.pos.y)}`;
+          if (view.button.getAttribute('aria-label') !== aria) view.button.setAttribute('aria-label', aria);
+        }
+      } else {
+        const builder = units.get(site.builderId);
+        const working = builder !== undefined && builder.team === 'friendly' && builder.role === 'engineer' && builder.health > 0 && !builder.pinned
+          && Math.hypot(builder.pos.x - site.pos.x, builder.pos.y - site.pos.y) <= CONFIG.construction.engineerRange;
+        const label = site.kind === 'barbedWire' ? 'Barbed wire' : site.kind === 'sandbag' ? 'Sandbag' : site.kind === 'shelter' ? 'Shelter' : site.kind === 'trench' ? 'Trench' : site.kind === 'bunker' ? 'Bunker' : site.kind === 'mortarPit' ? 'Mortar pit' : site.kind === 'bridge' ? 'Bridge' : 'Mine';
+        const remaining = `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s`;
+        const text = `${label}: ${working ? `${remaining} remaining` : `paused · engineer must be unpinned and within ${CONFIG.construction.engineerRange}px`}`;
+        if (view.label.nodeValue !== text) view.label.nodeValue = text;
+      }
+    }
+  }
+
+  private setSpecializationOptions(key: string, choices: readonly { value: string; label: string }[]): void {
+    const signature = `${key}|${choices.map((choice) => `${choice.value}:${choice.label}`).join('|')}`;
+    if (signature === this.specializationOptionKey) return;
+    this.specializationOptionKey = signature;
+    this.el.specializationSelect.replaceChildren(...choices.map(({ value, label }) => new Option(label, value)));
+  }
+
   setModeUI(mode: UIMode): void {
     this.el.btnAmbush.classList.toggle('active', mode.kind === 'ambush');
+
+    this.el.btnJeepRoute.classList.toggle('active', mode.kind === 'jeepRoute');
 
     this.el.btnBarbedWire.classList.toggle('active', mode.kind === 'barbedWire');
 
     this.el.btnSandbag.classList.toggle('active', mode.kind === 'sandbag');
+
+    this.el.btnShelter.classList.toggle('active', mode.kind === 'shelter');
 
     this.el.btnTrench.classList.toggle('active', mode.kind === 'trench');
 
@@ -1482,6 +1648,8 @@ export class Hud {
 
       sandbag: `Place within ${CONFIG.construction.engineerRange}px of an available engineer. Build time: ${CONFIG.construction.sandbagSeconds}s; the engineer must stay nearby. Esc or right-click cancels.`,
 
+      shelter: `Place within ${CONFIG.construction.engineerRange}px of an available engineer. Build time: ${CONFIG.construction.shelterSeconds}s; the engineer must stay nearby. Protects nearby infantry from rain, snow, fog and weather exposure, but gives no cover from fire. Can be combined with sandbags or trenches. Esc or right-click cancels.`,
+
       trench: `Place within ${CONFIG.construction.engineerRange}px of an available engineer. Build time: ${CONFIG.construction.trenchSeconds}s; the engineer must stay nearby. Occupants take 55% less artillery damage and 50% less artillery suppression. Machine gunners fight best from a trench with their M1918A2 BAR.`,
 
       bunker: `Place within ${CONFIG.construction.engineerRange}px of an available engineer. Build time: ${CONFIG.construction.bunkerSeconds}s; protects nearby soldiers from direct fire from all directions.`,
@@ -1506,6 +1674,12 @@ export class Hud {
 
         : 'Click the first corner of the patrol area, then the opposite corner. Esc or right-click cancels.',
 
+      defend: mode.kind === 'defend' && mode.origin
+
+        ? 'Click the opposite corner to confirm the defensive sector (at least 48 × 48). Esc or right-click cancels.'
+
+        : 'Click the first corner of the defensive sector, then the opposite corner. Esc or right-click cancels.',
+
     };
 
     const mineHint = (kind: 'ap' | 'at'): string => {
@@ -1522,7 +1696,15 @@ export class Hud {
 
       ? ''
 
-      : mode.kind === 'mine' ? mineHint(mode.mineKind) : hints[mode.kind] ?? '';
+      : mode.kind === 'jeepRoute'
+
+        ? mode.reset
+
+          ? `Click the map to place drop-off zone D1. Add at least D2 to start the loop; up to D${CONFIG.jeepTransport.maxDropoffs} numbered zones are allowed. Every zone is both a pickup and drop-off stop. Right-click or Esc cancels.`
+
+          : `Click the map to place drop-off zone D${Math.min(CONFIG.jeepTransport.maxDropoffs, Math.max(1, mode.placed + 1))} (${CONFIG.jeepTransport.routeZoneRadius}px radius, numbered in placement order). Right-click or Esc finishes the route.`
+
+        : mode.kind === 'mine' ? mineHint(mode.mineKind) : hints[mode.kind] ?? '';
 
   }
 
@@ -1541,13 +1723,24 @@ export class Hud {
    */
 
   update(state: SimState, selection: readonly Unit[], mode: UIMode): void {
+    const selectionKey = selection.map((unit) => unit.id).sort((a, b) => a - b).join(',');
+    const signature = [
+      state.ticks, state.phase, state.points, state.integrity, state.score, state.mapNumber, state.mapsCleared,
+      state.scheduler.phase, state.scheduler.waveIndex, state.sectorCaptured, state.sectorSupplyPending, state.routePending,
+      state.units.length, state.constructionSites.length,
+      this.foodSuppliesPending, this.flareRequestPending, this.artilleryRequestPending, this.airSupportRequestPending,
+      this.el.pausedBadge.hidden, selectionKey, JSON.stringify(mode),
+    ].join('|');
+    // A render frame is not a state change: skip the whole DOM refresh when the
+    // simulation tick, selection, mode and pending prompts are unchanged.
+    if (this.updateState === state && signature === this.updateSignature) return;
+    this.updateState = state;
+    this.updateSignature = signature;
     this.battlePace.update(state, !this.el.pausedBadge.hidden);
     if (this.pinnedSeed !== state.baseTerrainSeed) { this.pinnedIds.clear(); this.pinnedSeed = state.baseTerrainSeed; }
     const pinned = state.units.filter((unit) => unit.team === 'friendly' && unit.pinned && !unit.dead && unit.health > 0);
     for (const soldier of pinned) if (!this.pinnedIds.has(soldier.id)) this.notice(`${nameOf(state, soldier.id)} pinned! Move support into position.`, 'warn');
     this.pinnedIds = new Set(pinned.map((unit) => unit.id));
-
-    const selectionKey = selection.map((unit) => unit.id).sort((a, b) => a - b).join(',');
 
     if (selectionKey !== this.selectionKey) {
 
@@ -1613,7 +1806,9 @@ export class Hud {
 
 
 
-    // Affordability states.
+    // Affordability states; duplicate-role prices change as the squad grows.
+
+    const content = getContent();
 
     const costs = CONFIG.costs.recruit;
 
@@ -1623,7 +1818,24 @@ export class Hud {
 
       const role = (btn.dataset.role ?? 'rifleman') as FriendlyRole;
 
-      btn.classList.toggle('unaffordable', state.points < costs[role]);
+      const existing = friendlyRoleCount(state.units, role);
+
+      const cost = recruitRoleCost(role, existing);
+
+      const costLabel = btn.querySelector<HTMLElement>('.role-cost');
+
+      if (costLabel && costLabel.textContent !== `${cost} pts`) costLabel.textContent = `${cost} pts`;
+
+      const def = content.friendly[role];
+
+      const duplicate = cost > costs[role]
+        ? ` Includes a ${cost - costs[role]}-point duplicate-role surcharge because ${existing} already serve.` : '';
+
+      const title = `${def.blurb} Cost ${cost} pts.${duplicate} Click, then left-click a spot in the southern zone.`;
+
+      if (btn.title !== title) btn.title = title;
+
+      btn.classList.toggle('unaffordable', state.points < cost);
 
     }
 
@@ -1634,6 +1846,8 @@ export class Hud {
     this.el.btnBarbedWire.disabled = !hasEngineer || state.points < CONFIG.costs.barbedWire;
 
     this.el.btnSandbag.disabled = !hasEngineer || state.points < CONFIG.costs.sandbag;
+
+    this.el.btnShelter.disabled = !hasEngineer || (state.points < CONFIG.costs.shelter && mode.kind !== 'shelter');
 
     this.el.btnTrench.disabled = !hasEngineer || (state.points < CONFIG.costs.trench && mode.kind !== 'trench');
 
@@ -1649,44 +1863,7 @@ export class Hud {
 
     this.el.btnMineAt.disabled = !hasMineEngineer || (state.points < CONFIG.mineKinds.at.cost && !isMineMode(mode, 'at'));
 
-    if (state.constructionSites.length === 0) {
-
-      this.el.constructionStatus.hidden = true;
-
-    } else {
-
-      const status = state.constructionSites.map((site) => {
-
-        const builder = state.units.find((unit) => unit.id === site.builderId && unit.team === 'friendly' && unit.role === 'engineer' && unit.health > 0 && !unit.pinned);
-
-        const working = builder !== undefined && Math.hypot(builder.pos.x - site.pos.x, builder.pos.y - site.pos.y) <= CONFIG.construction.engineerRange;
-
-        const label = site.kind === 'barbedWire' ? 'Barbed wire' : site.kind === 'sandbag' ? 'Sandbag' : site.kind === 'trench' ? 'Trench' : site.kind === 'bunker' ? 'Bunker' : site.kind === 'mortarPit' ? 'Mortar pit' : site.kind === 'bridge' ? 'Bridge' : 'Mine';
-
-        const remaining = `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s`;
-
-        return `${label}: ${working ? `${remaining} remaining` : `paused · engineer must be unpinned and within ${CONFIG.construction.engineerRange}px`}`;
-
-      });
-
-      this.el.constructionStatus.hidden = false;
-
-      this.el.constructionStatus.replaceChildren();
-      state.constructionSites.forEach((site, index) => {
-        const row = document.createElement('div');
-        if (site.kind === 'mine') {
-          const first = state.constructionSites.find((item) => item.kind === 'mine' && item.builderId === site.builderId);
-          const builder = state.units.find((unit) => unit.id === site.builderId && unit.health > 0 && !unit.dead && !unit.crossed);
-          const phase = first?.id !== site.id ? 'queued' : !builder || builder.pinned ? 'paused' : Math.hypot(builder.pos.x - site.pos.x, builder.pos.y - site.pos.y) > CONFIG.construction.engineerRange ? 'travelling' : `${Math.ceil(site.ticksRemaining / CONFIG.tickRate)}s remaining`;
-          row.append(`${site.mineKind === 'at' ? 'AT' : 'AP'} mine (${Math.round(site.pos.x)}, ${Math.round(site.pos.y)}) · ${builder ? nameOf(state, builder.id) : 'Awaiting engineer'}: ${phase} `);
-          const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Cancel';
-          button.setAttribute('aria-label', `Cancel ${site.mineKind === 'at' ? 'AT' : 'AP'} mine order at ${Math.round(site.pos.x)}, ${Math.round(site.pos.y)}`);
-          button.addEventListener('click', () => this.cb.onCancelMine(site.id)); row.append(button);
-        } else row.textContent = status[index] ?? '';
-        this.el.constructionStatus.append(row);
-      });
-
-    }
+    this.updateConstructionStatus(state);
 
     const artilleryReady = state.artilleryCooldown <= 0 && state.points >= CONFIG.costs.artillery;
 
@@ -1757,7 +1934,7 @@ export class Hud {
     this.el.btnFoodSupplies.disabled = !hasRadioEngineer || state.foodSupplyCooldown > 0 || this.foodSuppliesPending;
     for (const [button, cost] of [
       [this.el.btnBarbedWire, CONFIG.costs.barbedWire], [this.el.btnSandbag, CONFIG.costs.sandbag],
-      [this.el.btnTrench, CONFIG.costs.trench], [this.el.btnBunker, CONFIG.costs.bunker],
+      [this.el.btnShelter, CONFIG.costs.shelter], [this.el.btnTrench, CONFIG.costs.trench], [this.el.btnBunker, CONFIG.costs.bunker],
       [this.el.btnMortarPit, CONFIG.costs.mortarPit], [this.el.btnBridge, CONFIG.costs.bridge],
       [this.el.btnMineAp, CONFIG.mineKinds.ap.cost], [this.el.btnMineAt, CONFIG.mineKinds.at.cost],
     ] as const) this.availability(button, !hasEngineer ? 'Recruit an unpinned Combat Support Engineer.' : `Requires ${cost} tactical points.`);
@@ -1857,7 +2034,7 @@ export class Hud {
 
     this.el.btnSmoke.textContent = primary === null ? 'Smoke grenade · select one' : `Smoke grenade · ${primary.smokeGrenades ?? 0}`;
 
-    this.el.btnLightFire.hidden = selection.length === 0 || (primary !== null && (primary.role === 'gun_truck' || primary.role === 'vehicle'));
+    this.el.btnLightFire.hidden = selection.length === 0 || (primary !== null && isVehicle(getContent(), primary));
 
     const fireError = campfireError(state, primary ?? undefined);
 
@@ -1869,7 +2046,7 @@ export class Hud {
 
     this.el.btnLightFire.title = fireError ?? `Light a free fire at this soldier's position for ${CONFIG.campfire.durationSeconds}s. Illuminates ${CONFIG.campfire.radius}px for both sides. One fire per soldier at a time; extinguished at dawn.`;
 
-    const ability = primary ? ROLE_ABILITIES[primary.role] : undefined;
+    const ability = primary && primary.aboardJeepId === undefined ? ROLE_ABILITIES[primary.role] : undefined;
     this.roleAbilityButton.hidden = !ability || selection.length !== 1;
     this.roleAbilityButton.disabled = !primary || !!primary.panicTicks || primary.pinned || primary.crossed === true || (!primary.roleDuty && (primary.roleCooldown ?? 0) > 0);
     const duty = primary?.roleDuty;
@@ -1909,7 +2086,7 @@ export class Hud {
 
       this.el.btnFireOrder.setAttribute('aria-label', `Fire order: ${FIRE_ORDER_LABELS[order]}`);
 
-      const sharedOrdersExcludeGrenades = selection.some((unit) => unit.role === 'gun_truck');
+      const sharedOrdersExcludeGrenades = selection.some((unit) => unit.role === 'gun_truck' || unit.role === 'jeep_transport');
 
       this.el.btnFireOrder.title = order === 'returnFire'
 
@@ -1927,11 +2104,11 @@ export class Hud {
 
     }
 
-    const selectedInfantry = selection.filter((unit) => unit.role !== 'vehicle' && unit.role !== 'gun_truck');
+    const selectedInfantry = selection.filter((unit) => !isVehicle(getContent(), unit) && unit.aboardJeepId === undefined);
 
     const patrolUnits = selection.filter((unit) => isPatrolRole(unit.role));
 
-    const patrolling = patrolUnits.length > 0 && patrolUnits.every((unit) => unit.patrol);
+    const patrolling = patrolUnits.length > 0 && patrolUnits.every((unit) => unit.patrol && unit.patrol.mode !== 'defend');
 
     this.el.btnPatrol.hidden = patrolUnits.length === 0;
 
@@ -1945,43 +2122,36 @@ export class Hud {
 
     this.el.btnPatrol.title = 'Riflemen, scouts, snipers, and medics patrol the marked area. Fighters stop to engage enemies; medics stop to treat nearby wounded soldiers, then resume. A move or building order replaces the patrol.';
 
-    this.el.btnStance.hidden = selectedInfantry.length === 0;
+    const defending = selectedInfantry.length > 0 && selectedInfantry.every((unit) => unit.patrol?.mode === 'defend');
+    this.el.btnDefend.hidden = selectedInfantry.length === 0;
+    this.el.btnDefend.disabled = !defending && selectedInfantry.every((unit) => unit.pinned);
+    this.el.btnDefend.textContent = mode.kind === 'defend' ? 'Cancel defense area' : defending ? 'Stop defense' : 'Defend area';
+    this.el.btnDefend.classList.toggle('active', mode.kind === 'defend' || defending);
+    this.el.btnDefend.setAttribute('aria-pressed', String(mode.kind === 'defend' || defending));
+    this.el.btnDefend.title = 'Infantry hold fighting positions inside the marked defensive sector and shift within it as the nearest threat changes. A move or building order replaces the defense.';
 
-    this.el.btnCrawl.hidden = selectedInfantry.length === 0;
+    this.el.btnStance.hidden = selectedInfantry.length === 0;
 
     this.el.btnRun.hidden = selectedInfantry.length === 0 || selectedInfantry.every((unit) => unit.role === 'at_gun' || unit.role === 'heavy_mg');
 
     if (selectedInfantry.length > 0) {
 
-      const stanceNames: Record<SoldierStance, string> = { standing: 'Standing', crouching: 'Crouching', prone: 'Prone' };
+      const stanceNames: Record<SoldierStance | 'crawling', string> = { standing: 'Standing', crouching: 'Crouching', prone: 'Prone', crawling: 'Crawling' };
 
-      const stances = new Set(selectedInfantry.map((unit) => unit.terrainCrawling ? 'prone' : unit.stance ?? 'standing'));
+      const stances = new Set<SoldierStance | 'crawling'>(selectedInfantry.map((unit) => unit.crawling
+        ? 'crawling' : unit.stancePreference ?? unit.stance ?? 'standing'));
 
       const onlyStance = [...stances][0];
 
-      const stanceState = stances.size === 1 && onlyStance ? onlyStance : 'mixed';
+      const stanceState = stances.size === 1 && onlyStance !== undefined ? onlyStance : 'mixed';
 
       setCommandIcon(this.el.btnStance, stanceState, COMMAND_ICONS.stance[stanceState]);
 
-      const stanceLabel = stances.size === 1 && onlyStance ? stanceNames[onlyStance] : 'Mixed';
+      const stanceLabel = stances.size === 1 && onlyStance !== undefined ? stanceNames[onlyStance] : 'Mixed';
 
       this.el.btnStance.setAttribute('aria-label', `Stance: ${stanceLabel}`);
 
-      this.el.btnStance.title = 'Cycle standing, crouching, and prone for selected infantry. Lower stances are harder to hit and move more slowly.';
-
-      const crawlingCount = selectedInfantry.filter((unit) => unit.crawling === true).length;
-
-      const crawlState = crawlingCount === selectedInfantry.length ? 'on' : crawlingCount > 0 ? 'mixed' : 'off';
-
-      setCommandIcon(this.el.btnCrawl, crawlState, COMMAND_ICONS.crawl[crawlState]);
-
-      const crawlLabel = crawlState === 'on' ? 'On' : crawlState === 'mixed' ? 'Mixed' : 'Off';
-
-      this.el.btnCrawl.setAttribute('aria-label', `Crawl: ${crawlLabel}`);
-
-      this.el.btnCrawl.title = 'Toggle a slow prone crawl for selected infantry. Steep slopes automatically require crawling. Pinned soldiers cannot be ordered to crawl.';
-
-      this.el.btnCrawl.disabled = selectedInfantry.some((unit) => unit.pinned);
+      this.el.btnStance.title = 'Cycle selected infantry through standing, crouching, prone and crawling. Crawling keeps soldiers prone and moves slowly; pinned soldiers cannot crawl.';
 
       const runOrdered = selectedInfantry.some((unit) => unit.movementPace === 'run');
 
@@ -1999,11 +2169,11 @@ export class Hud {
 
       this.el.btnRun.title = runOrdered ? 'Return selected soldiers to walking.'
 
-        : 'Stand upright and run at 1.8× walking speed for up to 8 seconds. Needs 25% stamina; pinned soldiers and soldiers on steep ground cannot run. Arrival or exhaustion returns to walking.';
+        : 'Stand upright and run at about twice walking speed. Endurance determines how long soldiers can run. Needs 25% stamina; pinned soldiers and soldiers on steep ground cannot run. Arrival or exhaustion returns to walking.';
 
     }
 
-    const selectedVehicles = selection.filter((unit) => unit.team === 'friendly' && (unit.role === 'gun_truck' || unit.role === 'vehicle'));
+    const selectedVehicles = selection.filter((unit) => unit.team === 'friendly' && (unit.role === 'gun_truck' || unit.role === 'vehicle' || unit.role === 'jeep_transport'));
 
     this.el.btnHeadlights.hidden = selectedVehicles.length === 0;
 
@@ -2023,6 +2193,117 @@ export class Hud {
 
     }
 
+    const selectedJeeps = selection.filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport');
+
+    const usableJeeps = selectedJeeps.filter((unit) => !unit.pinned);
+
+    const boardableInfantry = selection.filter((unit) => unit.team === 'friendly' && !isVehicle(getContent(), unit)
+      && unit.role !== 'at_gun' && unit.aboardJeepId === undefined && !unit.pinned && !unit.buildingPosition && !unit.buildingOrder);
+
+    const jeepHasRoom = usableJeeps.some((unit) => (unit.jeepPassengers?.length ?? 0) < CONFIG.jeepTransport.capacity);
+
+    const showBoardTransport = selectedJeeps.length > 0
+      ? selectedJeeps.some((unit) => (unit.jeepPassengers?.length ?? 0) < CONFIG.jeepTransport.capacity) : boardableInfantry.length > 0;
+
+    this.el.btnBoardTransport.hidden = !showBoardTransport;
+
+    this.el.btnBoardTransport.disabled = !showBoardTransport || (selectedJeeps.length > 0 && !jeepHasRoom);
+
+    this.el.btnBoardTransport.textContent = selectedJeeps.length > 0 ? 'Load nearby infantry' : 'Board Jeep';
+
+    this.el.btnBoardTransport.title = selectedJeeps.length > 0
+      ? usableJeeps.length === 0 ? 'The Jeep is pinned and cannot take passengers until suppression drops.'
+        : `Load up to ${CONFIG.jeepTransport.capacity} nearby friendly infantry into this Jeep.`
+      : `Board selected infantry into the nearest friendly Jeep within ${CONFIG.jeepTransport.boardRange}px. A Jeep carries up to ${CONFIG.jeepTransport.capacity} passengers.`;
+
+    const jeepPassengers = selectedJeeps.reduce((total, unit) => total + (unit.jeepPassengers?.length ?? 0), 0);
+
+    this.el.btnUnloadTransport.hidden = selectedJeeps.length === 0;
+
+    this.el.btnUnloadTransport.disabled = selectedJeeps.length === 0 || jeepPassengers === 0;
+
+    this.el.btnUnloadTransport.textContent = selectedJeeps.length === 1
+      ? `Unload passengers (${jeepPassengers}/${CONFIG.jeepTransport.capacity})` : 'Unload passengers';
+
+    this.el.btnUnloadTransport.title = selectedJeeps.length === 1
+      ? `Dismount all ${jeepPassengers} passenger${jeepPassengers === 1 ? '' : 's'} beside the Jeep.` : 'Dismount all passengers from the selected Jeeps.';
+
+    const routeMode = mode.kind === 'jeepRoute';
+
+    const selectedRoutedJeeps = selectedJeeps.filter((unit) => unit.jeepRoute !== undefined);
+
+    this.el.btnJeepRoute.hidden = selectedJeeps.length === 0 && !routeMode;
+
+    this.el.btnJeepRoute.disabled = (selectedJeeps.length === 0 && !routeMode) || !this.el.pausedBadge.hidden;
+
+    this.el.btnJeepRoute.textContent = routeMode ? 'Finish route setup'
+      : selectedRoutedJeeps.length > 0 ? 'Reset Jeep route' : 'Set Jeep route';
+
+    this.el.btnJeepRoute.title = routeMode
+      ? 'Right-click or press Esc to finish route placement.'
+      : selectedJeeps.length === 1
+        ? `Place 2–${CONFIG.jeepTransport.maxDropoffs} numbered drop-off zones (D1–D${CONFIG.jeepTransport.maxDropoffs} in placement order). Every zone is also a pickup stop; the Jeep loops continuously without stopping.`
+        : 'Select one Jeep Transport to set up its route.';
+
+    this.el.btnJeepRoute.classList.toggle('active', routeMode);
+
+    this.el.btnClearJeepRoute.hidden = selectedRoutedJeeps.length === 0;
+
+    this.el.btnClearJeepRoute.disabled = selectedRoutedJeeps.length === 0 || !this.el.pausedBadge.hidden;
+
+    this.el.btnClearJeepRoute.textContent = selectedRoutedJeeps.length > 1 ? 'Clear Jeep routes' : 'Clear Jeep route';
+
+    this.el.btnClearJeepRoute.title = 'Stop the automatic route. Passengers stay aboard until unloaded.';
+
+    const dropoffUnits = selection.filter((unit) => unit.team === 'friendly' && !isVehicle(getContent(), unit)
+      && unit.role !== 'at_gun' && unit.aboardJeepId === undefined && !unit.crossed);
+
+    this.el.jeepDropoffControls.hidden = dropoffUnits.length === 0;
+
+    if (dropoffUnits.length > 0) {
+
+      const routeLengths = state.units
+        .filter((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && !unit.dead && !unit.crossed && unit.health > 0 && (unit.jeepRoute?.dropoffs.length ?? 0) > 0)
+        .map((unit) => unit.jeepRoute!.dropoffs.length);
+
+      const maxAvailableDropoff = routeLengths.length > 0 ? Math.max(...routeLengths) : 0;
+
+      const dropoffKey = dropoffUnits.map((unit) => `${unit.id}:${unit.jeepDropoff ?? 0}`).join(',');
+
+      const values = new Set(dropoffUnits.map((unit) => unit.jeepDropoff ?? 0));
+
+      const onlyValue = values.size === 1 ? [...values][0]! : 0;
+
+      const optionMax = Math.max(maxAvailableDropoff, onlyValue);
+
+      if (this.dropoffOptionCount !== optionMax) {
+
+        this.dropoffOptionCount = optionMax;
+
+        this.el.jeepDropoffSelect.replaceChildren(new Option('No drop-off', '0'), ...Array.from({ length: optionMax }, (_, index) => new Option(`Drop-off ${index + 1}`, String(index + 1))));
+
+        this.dropoffSelectionKey = '';
+
+      }
+
+      if (dropoffKey !== this.dropoffSelectionKey && document.activeElement !== this.el.jeepDropoffSelect) {
+
+        this.dropoffSelectionKey = dropoffKey;
+
+        this.el.jeepDropoffSelect.value = onlyValue === 0 ? (maxAvailableDropoff > 0 ? '1' : '0') : String(onlyValue);
+
+      }
+
+      const hasAssigned = dropoffUnits.some((unit) => unit.jeepDropoff !== undefined);
+
+      this.el.jeepDropoffSelect.disabled = !this.el.pausedBadge.hidden;
+
+      this.el.jeepDropoffSelect.title = hasAssigned
+        ? 'Choose where the selected soldiers get off a routed Jeep, or No drop-off to stay off the route.'
+        : 'Choose where the selected soldiers get off a routed Jeep.';
+
+    }
+
     const canChoose = primary !== null && primary.xp >= CONFIG.specialization.unlockXp && primary.specialization === undefined;
 
     this.el.specializationControls.hidden = primary === null || (primary.specialization === undefined && !canChoose);
@@ -2033,7 +2314,7 @@ export class Hud {
 
         const value = primary.specialization as Specialization;
 
-        this.el.specializationSelect.replaceChildren(new Option(SPECIALIZATION_LABELS[value] ?? value, value));
+        this.setSpecializationOptions(`fixed:${primary.id}:${primary.role}:${value}`, [{ value, label: SPECIALIZATION_LABELS[value] ?? value }]);
 
         this.el.specializationSelect.disabled = true;
 
@@ -2045,13 +2326,7 @@ export class Hud {
 
         const choices = SPECIALIZATION_CHOICES[primary.role as FriendlyRole] ?? [];
 
-        if (this.specializationRole !== `${primary.id}:${primary.role}`) {
-
-          this.specializationRole = `${primary.id}:${primary.role}`;
-
-          this.el.specializationSelect.replaceChildren(...choices.map(({ value, label }) => new Option(label, value)));
-
-        }
+        this.setSpecializationOptions(`choices:${primary.id}:${primary.role}`, choices);
 
         this.el.specializationSelect.disabled = false;
 
@@ -2089,6 +2364,7 @@ export class Hud {
     if (selected !== null) {
 
       const maxHp = maxHealthOf(selected);
+      this.serviceFile.update(state, selected, maxHp);
 
       const hpFrac = Math.max(0, selected.health / maxHp);
 
@@ -2126,9 +2402,9 @@ export class Hud {
 
       this.el.selMoraleText.textContent = `${Math.round(morale)} · ${moraleState}`;
 
-      this.el.selCondition.hidden = ['vehicle', 'gun_truck', 'troop_transport'].includes(selected.role);
+      this.el.selCondition.hidden = isVehicle(getContent(), selected);
       this.el.selCondition.textContent = `Fatigue ${Math.round(selected.fatigue ?? 0)}% · Cohesion ${Math.round(selected.cohesion ?? 0)}%`;
-      this.el.staminaRow.hidden = selected.role === 'gun_truck' || selected.role === 'vehicle';
+      this.el.staminaRow.hidden = isVehicle(getContent(), selected);
 
       const stamina = Math.max(0, Math.min(1, selected.stamina ?? 1));
 
@@ -2136,7 +2412,7 @@ export class Hud {
 
       this.el.selStaminaText.textContent = `${Math.round(stamina * 100)}%`;
 
-      this.el.selAttributes.hidden = ['vehicle', 'gun_truck', 'troop_transport'].includes(selected.role);
+      this.el.selAttributes.hidden = isVehicle(getContent(), selected);
       for (const { key, label, effect } of SOLDIER_ATTRIBUTES) {
         const row = this.el.selAttributes.querySelector<HTMLElement>(`[data-attribute="${key}"]`)!;
         const rating = selected.attributes?.[key] ?? 50;
@@ -2151,9 +2427,9 @@ export class Hud {
 
       this.el.selXp.textContent = `Aim ${Math.round(upgradedAim * 100)}% · XP ${selected.xp} · ${selected.kills} kill${selected.kills === 1 ? '' : 's'}`;
 
-      if (selected.xp >= CONFIG.automaticSupport.unlockXp && selected.role !== 'gun_truck' && selected.role !== 'vehicle') this.el.selXp.textContent += ' · Auto support';
+      if (selected.xp >= CONFIG.automaticSupport.unlockXp && !isVehicle(getContent(), selected)) this.el.selXp.textContent += ' · Auto support';
 
-      this.el.selXp.title = `At ${CONFIG.automaticSupport.unlockXp} XP, infantry automatically call a medic when wounded and request ammunition when empty. Recruit the needed support soldier first.`;
+      this.el.selXp.title = `At ${CONFIG.automaticSupport.unlockXp} XP, infantry automatically call a medic when wounded and request ammunition when empty. During lulls every infantry soldier also asks a Supply Officer for comfort items. Recruit the needed support soldier first.`;
 
       const grenadeCapacity = getContent().friendly[selected.role as FriendlyRole]?.grenades ?? 0;
 
@@ -2184,7 +2460,7 @@ export class Hud {
 
       } else if (selected.terrainCrawling) action = 'Crawling on steep ground';
 
-      else if (selected.path.length > 0 && selected.running) action = `Running · ${Math.ceil((selected.stamina ?? 1) * CONFIG.infantryMovement.runSeconds - 1e-9)}s stamina`;
+      else if (selected.path.length > 0 && selected.running) action = `Running · ${Math.ceil((selected.stamina ?? 1) * runDuration(selected) - 1e-9)}s stamina`;
 
       else if (selected.role === 'mortarman' && !usesBackupRifle(selected, getContent())) action = selected.path.length > 0
 
@@ -2212,6 +2488,19 @@ export class Hud {
 
       else if (selected.path.length > 0) action = selected.role === 'vehicle' ? 'Moving' : selected.crawling || selected.stance === 'prone' ? 'Crawling' : 'Walking';
 
+      if (selected.aboardJeepId !== undefined) action = selected.jeepDropoff !== undefined
+        ? `Aboard Jeep Transport · Drop-off ${selected.jeepDropoff}` : 'Aboard Jeep Transport · no drop-off selected';
+
+      else if (selected.role === 'jeep_transport') {
+        const passengers = selected.jeepPassengers?.length ?? 0;
+        const route = selected.jeepRoute;
+        if (route && route.dropoffs.length >= 2) {
+          const leg = `Looping to drop-off ${route.dropoffIndex + 1}`;
+          action = `${leg} · ${passengers}/${CONFIG.jeepTransport.capacity} passengers · route ${route.dropoffs.map((_, index) => `D${index + 1}`).join('→')}`;
+        } else if (route) action = `Route D1 only · place another drop-off zone to start the loop · ${passengers}/${CONFIG.jeepTransport.capacity} passengers`;
+        else action = `${selected.path.length > 0 ? 'Driving' : 'Parked'} · ${passengers}/${CONFIG.jeepTransport.capacity} passengers`;
+      }
+
       else if (selected.medicalTargetId !== undefined) action = selected.path.length || selected.buildingOrder ? 'Attending wounded' : 'Tending wounded';
 
       else if (selected.role === 'medic' && selected.healTimer > 0) action = 'Tending wounded';
@@ -2225,9 +2514,11 @@ export class Hud {
           : selected.deployment.ticks > 0 ? `Deploying / traversing · ${Math.ceil(selected.deployment.ticks / CONFIG.tickRate)}s`
             : selected.targetId !== null ? 'Deployed · engaging' : 'Deployed · covering firing arc';
       if (selected.role === 'scout' && !selected.path.length && selected.targetId === null && !selected.pinned) action = 'Observing · spotting for mortars';
-      if (selected.patrol && !selected.pinned && (selected.upgradeTimer ?? 0) === 0) action = selected.role === 'medic' && !selected.path.length && selected.healTimer > 0
-
-        ? 'Patrol · tending wounded' : selected.targetId !== null ? 'Patrol · engaging' : selected.path.length ? 'Patrolling' : 'Patrol · waiting for route';
+      if (selected.patrol && !selected.pinned && (selected.upgradeTimer ?? 0) === 0) action = selected.patrol.mode === 'defend'
+        ? selected.role === 'medic' && !selected.path.length && selected.healTimer > 0 ? 'Defense · tending wounded'
+          : selected.targetId !== null ? 'Defense · engaging' : selected.path.length ? 'Moving within sector' : 'Defending sector'
+        : selected.role === 'medic' && !selected.path.length && selected.healTimer > 0
+          ? 'Patrol · tending wounded' : selected.targetId !== null ? 'Patrol · engaging' : selected.path.length ? 'Patrolling' : 'Patrol · waiting for route';
 
       if (selected.fireOrder === 'seekGunfire' && !selected.pinned && (selected.upgradeTimer ?? 0) === 0) action = selected.targetId !== null
 
@@ -2245,6 +2536,12 @@ export class Hud {
         ? 'Ambush: opening burst'
         : selected.ambush.prepTicks > 0 ? `Preparing ambush - ${Math.ceil(selected.ambush.prepTicks / CONFIG.tickRate)}s`
           : `Ambush ready - ${Math.round(selected.ambush.range)}px / ${selected.ambush.arcDegrees} degrees - holding fire`;
+      if (selected.aboardJeepId === undefined && selected.role !== 'jeep_transport') {
+        if (selected.jeepDropoff !== undefined) action += ` · Drop-off ${selected.jeepDropoff}`;
+        else if (state.units.some((unit) => unit.team === 'friendly' && unit.role === 'jeep_transport' && (unit.jeepRoute?.dropoffs.length ?? 0) > 0)) {
+          action += ' · No drop-off selected';
+        }
+      }
       this.el.selAction.textContent = action;
 
       const contact = dayNightAtTick(state.ticks, state.dayNightStartTick).night ? latestNightContact(selected, state.ticks) : undefined;
@@ -2278,6 +2575,10 @@ export class Hud {
         : selected.role === 'officer'
 
           ? `Nearby unpinned officers within ${CONFIG.morale.officerAuraRange}px help soldiers recover morale and suppression faster.`
+
+        : selected.role === 'jeep_transport'
+
+          ? `Fast open-top transport carrying up to ${CONFIG.jeepTransport.capacity} friendly infantry. Set a route of 2–${CONFIG.jeepTransport.maxDropoffs} numbered zones (D1–D${CONFIG.jeepTransport.maxDropoffs} in placement order). Every zone is both a pickup and drop-off stop. The Jeep loops continuously without stopping; soldiers with a drop-off selected can hop on inside any route zone and unload while passing their numbered zone. Manual Load nearby infantry and Unload passengers still work, and Clear route returns control to you.`
 
         : selected.role === 'gun_truck'
 
@@ -2412,8 +2713,10 @@ export class Hud {
     const assignedSupplies = new Set(soldiers.filter((u) => !u.crossed).map((u) => u.supplyTargetId));
 
     const waitingSupplies = (state.grenadeSupplyQueue ?? []).filter((id) => !assignedSupplies.has(id));
+    const waitingComforts = (state.comfortSupplyQueue ?? []).filter((id) => !assignedSupplies.has(id));
 
-    const count = `${soldiers.length}/${CONFIG.caps.friendly}`;
+    const recovering = state.personnel?.recovering.length ?? 0;
+    const count = `${soldiers.length + recovering}/${battlefieldMetrics(state.terrain).profile.maxSquad}${recovering ? ` · ${recovering} in hospital` : ''}`;
 
     if (this.el.rosterCount.textContent !== count) this.el.rosterCount.textContent = count;
     const livingIds = new Set(soldiers.map((unit) => unit.id));
@@ -2481,18 +2784,28 @@ export class Hud {
       const name = `${rank.short} ${nameOf(state, soldier.id)}`;
 
       const wounded = soldier.health < maxHealthOf(soldier);
+      const supplyTarget = soldier.supplyTargetId === undefined ? undefined : state.units.find((unit) => unit.id === soldier.supplyTargetId);
 
       const status = [
+        soldier.squadLeader ? 'Squad leader' : '',
 
         soldier.pinned ? 'Pinned' : '',
 
         soldier.medicalTargetId !== undefined ? 'Attending wounded' : '',
 
-        soldier.supplyTargetId !== undefined ? state.units.find((unit) => unit.id === soldier.supplyTargetId)?.role === 'mortarman' ? 'Delivering mortar bombs' : state.units.find((unit) => unit.id === soldier.supplyTargetId)?.role === 'at' ? 'Delivering rockets' : 'Delivering grenades' : '',
+        soldier.supplyTargetId !== undefined ? supplyTarget?.comfortItem !== undefined ? `Delivering ${COMFORT_LABELS[supplyTarget.comfortItem]}` : supplyTarget?.role === 'mortarman' ? 'Delivering mortar bombs' : supplyTarget?.role === 'at' ? 'Delivering rockets' : 'Delivering grenades' : '',
 
-        assignedSupplies.has(soldier.id) ? soldier.role === 'mortarman' ? 'Mortar supplies incoming' : soldier.role === 'at' ? 'Rocket supplies incoming' : 'Grenade supplies incoming'
+        state.grenadeSupplyQueue?.includes(soldier.id) ? assignedSupplies.has(soldier.id) ? soldier.role === 'mortarman' ? 'Mortar supplies incoming' : soldier.role === 'at' ? 'Rocket supplies incoming' : 'Grenade supplies incoming'
 
-          : waitingSupplies.includes(soldier.id) ? `Waiting for ${soldier.role === 'flamethrower' ? 'fuel' : soldier.role === 'grenadier' ? 'rifle grenades' : soldier.role === 'mortarman' ? 'mortar bombs' : soldier.role === 'at' ? 'rockets' : 'grenades'} · #${waitingSupplies.indexOf(soldier.id) + 1}` : '',
+          : waitingSupplies.includes(soldier.id) ? `Waiting for ${soldier.role === 'flamethrower' ? 'fuel' : soldier.role === 'grenadier' ? 'rifle grenades' : soldier.role === 'mortarman' ? 'mortar bombs' : soldier.role === 'at' ? 'rockets' : 'grenades'} · #${waitingSupplies.indexOf(soldier.id) + 1}` : '' : '',
+
+        soldier.comfortItem !== undefined ? assignedSupplies.has(soldier.id) ? `${COMFORT_LABELS[soldier.comfortItem]} incoming` : `Waiting for ${COMFORT_LABELS[soldier.comfortItem]} · #${waitingComforts.indexOf(soldier.id) + 1}` : '',
+
+        soldier.role === 'supply_officer' ? `Crates ${soldier.supplyStock ?? CONFIG.supplyStock.starting}/${CONFIG.supplyStock.max}` : '',
+
+        soldier.poncho ? 'Poncho' : '',
+
+        soldier.weatherExposure !== undefined && soldier.weatherExposure >= CONFIG.weatherExposure.threshold ? `Exposed ${Math.round(soldier.weatherExposure)}%` : '',
 
         usesBackupRifle(soldier, getContent()) ? `Using rifle · Out of ${soldier.role === 'flamethrower' ? 'fuel' : soldier.role === 'grenadier' ? 'rifle grenades' : soldier.role === 'at' ? 'rockets' : 'mortar bombs'}` : '',
 
@@ -2500,15 +2813,25 @@ export class Hud {
 
           : waitingPatients.includes(soldier.id) ? `Waiting for medic · #${waitingPatients.indexOf(soldier.id) + 1}` : '',
 
-        soldier.patrol ? soldier.role === 'medic' && !soldier.path.length && soldier.healTimer > 0 ? 'Patrol · tending wounded'
-
-          : soldier.targetId !== null ? 'Patrol · engaging' : 'Patrolling' : '',
+        soldier.patrol ? soldier.patrol.mode === 'defend'
+          ? soldier.role === 'medic' && !soldier.path.length && soldier.healTimer > 0 ? 'Defense · tending wounded'
+            : soldier.targetId !== null ? 'Defense · engaging' : 'Defending'
+          : soldier.role === 'medic' && !soldier.path.length && soldier.healTimer > 0 ? 'Patrol · tending wounded'
+            : soldier.targetId !== null ? 'Patrol · engaging' : 'Patrolling' : '',
 
         soldier.terrainCrawling ? 'Crawling on slope' : '',
 
         soldier.bridgePosition?.level === 'under' ? 'Under bridge' : '',
 
-        soldier.path.length > 0 && !soldier.pinned && !soldier.terrainCrawling && soldier.role !== 'gun_truck' && soldier.role !== 'vehicle'
+        soldier.aboardJeepId !== undefined
+          ? soldier.jeepDropoff !== undefined ? `Aboard Jeep · Drop-off ${soldier.jeepDropoff}` : 'Aboard Jeep · no drop-off'
+          : soldier.role === 'jeep_transport'
+            ? soldier.jeepRoute && soldier.jeepRoute.dropoffs.length > 0
+              ? `Route ${soldier.jeepRoute.dropoffs.map((_, index) => `D${index + 1}`).join('→')} · ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity} passengers`
+              : `Passengers ${soldier.jeepPassengers?.length ?? 0}/${CONFIG.jeepTransport.capacity}`
+            : soldier.jeepDropoff !== undefined ? `Drop-off ${soldier.jeepDropoff}` : '',
+
+        soldier.path.length > 0 && !soldier.pinned && !soldier.terrainCrawling && !isVehicle(getContent(), soldier) && soldier.aboardJeepId === undefined
 
           ? soldier.running ? 'Running' : soldier.crawling || soldier.stance === 'prone' ? 'Crawling' : 'Walking' : '',
 
@@ -2669,7 +2992,13 @@ export class Hud {
 
     window.addEventListener('resize', () => this.closeSoldierMenu());
 
-    document.addEventListener('scroll', () => this.closeSoldierMenu(), true);
+    document.addEventListener('scroll', (event) => {
+
+      if (this.contextMenu.contains(event.target as Node)) return;
+
+      this.closeSoldierMenu();
+
+    }, true);
 
     this.el.selDetails.addEventListener('contextmenu', (event) => {
 
@@ -2700,6 +3029,8 @@ export class Hud {
     this.contextAnchor?.setAttribute('aria-expanded', 'true');
 
     this.contextMenu.hidden = false;
+
+    this.contextMenu.scrollTop = 0;
 
     this.updateSoldierMenu();
 
@@ -2742,7 +3073,9 @@ export class Hud {
 
       && !u.dead && !u.crossed && u.health > 0);
 
-    const reason = patient.health >= maxHealthOf(patient) ? 'This soldier is at full health.'
+    const reason = isVehicle(getContent(), patient) ? 'Medics do not treat vehicles.'
+
+      : patient.health >= maxHealthOf(patient) ? 'This soldier is at full health.'
 
       : assigned ? 'A medic is already attending this soldier.'
 
@@ -2781,7 +3114,7 @@ export class Hud {
 
       const hasOfficer = state.units.some((u) => u.team === 'friendly' && u.role === 'supply_officer' && !u.dead && !u.crossed && u.health > 0);
 
-      const supplyReason = remaining >= capacity ? `${ammunition} are full (${remaining}/${capacity}).`
+      const supplyReason = remaining >= capacity ? `${ammunition[0]!.toUpperCase()}${ammunition.slice(1)} are full (${remaining}/${capacity}).`
 
         : supplyActive.has(patient.id) ? `A Supply Officer is bringing ${ammunition}.`
 
@@ -2824,7 +3157,7 @@ export class Hud {
     if (!selected || selectionSize !== 1 || !choices.length) return;
     const content = getContent();
     const currentId = equippedWeaponId(selected, content);
-    this.el.weaponCurrent.textContent = `Carrying: ${content.weapons[currentId ?? '']?.name ?? 'None'}`;
+    this.el.weaponCurrent.textContent = content.weapons[currentId ?? '']?.name ?? 'None';
     const key = `${selected.id}:${selected.role}`;
     if (this.el.weaponChoice.dataset.soldier !== key) {
       this.el.weaponChoice.replaceChildren(...choices.map((choice) => {
@@ -2875,6 +3208,7 @@ export class Hud {
   private updateWeaponUpgradeButton(button: HTMLButtonElement, type: WeaponUpgradeType, state: SimState, selected: Unit | null, selectionSize: number): void {
 
     const labels: Record<WeaponUpgradeType, string> = { accuracy: 'Aim training', reload: 'Faster reload', damage: 'Improved ammunition' };
+    const shortLabels: Record<WeaponUpgradeType, string> = { accuracy: 'Aim', reload: 'Reload', damage: 'Damage' };
 
     const upgrade = CONFIG.weaponUpgrades;
 
@@ -2948,9 +3282,9 @@ export class Hud {
 
     button.textContent = cost === undefined
 
-      ? `${labels[type]} · MAX (${level}/${upgrade.maxLevel})`
+      ? `${shortLabels[type]} · MAX`
 
-      : `${labels[type]} · ${bonus} (${cost} pts) · ${level}/${upgrade.maxLevel}`;
+      : `${shortLabels[type]} ${level}/${upgrade.maxLevel} · ${cost}pt`;
 
     button.title = cost === undefined
 

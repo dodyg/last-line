@@ -2,7 +2,7 @@ import { CONFIG } from '../content/config';
 import type { Preferences } from '../persistence';
 import type { Animal, SimState, WeatherKind } from '../simulation/types';
 
-export interface AtmosphereContext { pressure: number; night: boolean; sheltered: boolean; ducked?: boolean; secured?: boolean; animals?: readonly Animal[] }
+export interface AtmosphereContext { pressure: number; night: boolean; sheltered: boolean; ducked?: boolean; secured?: boolean; animals?: readonly Animal[]; fieldWidth?: number }
 
 export function battlePressure(state: SimState): number {
   const allies = state.units.filter((u) => u.team === 'friendly' && !u.dead && !u.crossed && u.health > 0);
@@ -70,7 +70,7 @@ export class Soundscape {
     if (!this.active) { this.nextNote = now + .15; this.nextDetail = now + 2; this.nextAnimal = now + 4; this.active = true; }
     if (prefs.ambientVolume > 0 && context.animals?.length && now >= this.nextAnimal) {
       const animal = context.animals[this.animalIndex++ % context.animals.length]!;
-      const pan = Math.max(-.8, Math.min(.8, (animal.pos.x / CONFIG.field.width * 2 - 1) * .8));
+      const pan = Math.max(-.8, Math.min(.8, (animal.pos.x / (context.fieldWidth ?? CONFIG.field.width) * 2 - 1) * .8));
       this.animalCall(animal.species, pan);
       this.nextAnimal = now + 10 + Math.random() * 8;
     }
@@ -107,6 +107,15 @@ export class Soundscape {
       this.tone(230, 1.1, .045, this.ambience, pan, 0, 180);
     } else if (species === 'sheep') {
       for (let i = 0; i < 4; i++) this.tone(380 + (i % 2) * 45, .16, .07, this.ambience, pan, i * .14, 320 + (i % 2) * 45);
+    } else if (species === 'camel') {
+      this.tone(135, .55, .1, this.ambience, pan, 0, 95);
+      this.tone(190, .35, .045, this.ambience, pan, .3, 120);
+    } else if (species === 'horse') {
+      this.tone(430, .3, .09, this.ambience, pan, 0, 280);
+      this.tone(370, .34, .06, this.ambience, pan, .25, 240);
+      this.tone(400, .22, .04, this.ambience, pan, .55, 300);
+    } else if (species === 'goat') {
+      for (let i = 0; i < 4; i++) this.tone(465 + (i % 2) * 30, .12, .055, this.ambience, pan, i * .12, 385 + (i % 2) * 25);
     } else {
       this.tone(520, .25, .065, this.ambience, pan, 0, 310);
       this.tone(470, .3, .05, this.ambience, pan, .34, 270);

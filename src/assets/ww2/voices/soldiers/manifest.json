@@ -638,5 +638,817 @@
     "voice": "fenrir",
     "text": "Fire away.",
     "file": "control-fire-away.wav"
+  },
+  {
+    "id": "michael-ambient-3",
+    "file": "michael-ambient-3.wav",
+    "voice": "michael",
+    "text": "Check your gear while it’s quiet.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-ambient-3",
+    "file": "puck-ambient-3.wav",
+    "voice": "puck",
+    "text": "Check your gear while it’s quiet.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-clear-4",
+    "file": "michael-weather-clear-4.wav",
+    "voice": "michael",
+    "text": "Not a cloud in the sky. Pity the rations are still cold and the coffee is worse.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-clear-4",
+    "file": "puck-weather-clear-4.wav",
+    "voice": "puck",
+    "text": "Not a cloud in the sky. Pity the rations are still cold and the coffee is worse.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-clear-5",
+    "file": "michael-weather-clear-5.wav",
+    "voice": "michael",
+    "text": "Beautiful day. The mud is drying, the food is not.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-clear-5",
+    "file": "puck-weather-clear-5.wav",
+    "voice": "puck",
+    "text": "Beautiful day. The mud is drying, the food is not.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-clear-6",
+    "file": "michael-weather-clear-6.wav",
+    "voice": "michael",
+    "text": "Sunshine or not, my boots are still wet through from yesterday.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-clear-6",
+    "file": "puck-weather-clear-6.wav",
+    "voice": "puck",
+    "text": "Sunshine or not, my boots are still wet through from yesterday.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-clear-7",
+    "file": "michael-weather-clear-7.wav",
+    "voice": "michael",
+    "text": "Clear sky, open ground, and a cold tin for lunch. Perfect.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-clear-7",
+    "file": "puck-weather-clear-7.wav",
+    "voice": "puck",
+    "text": "Clear sky, open ground, and a cold tin for lunch. Perfect.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightRain-4",
+    "file": "michael-weather-lightRain-4.wav",
+    "voice": "michael",
+    "text": "Light rain. Enough to get into the rations and spoil the bread.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightRain-4",
+    "file": "puck-weather-lightRain-4.wav",
+    "voice": "puck",
+    "text": "Light rain. Enough to get into the rations and spoil the bread.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightRain-5",
+    "file": "michael-weather-lightRain-5.wav",
+    "voice": "michael",
+    "text": "This drizzle has soaked my collar and my last dry biscuit.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightRain-5",
+    "file": "puck-weather-lightRain-5.wav",
+    "voice": "puck",
+    "text": "This drizzle has soaked my collar and my last dry biscuit.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightRain-6",
+    "file": "michael-weather-lightRain-6.wav",
+    "voice": "michael",
+    "text": "It is only rain, but it always finds the gap in my boots.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightRain-6",
+    "file": "puck-weather-lightRain-6.wav",
+    "voice": "puck",
+    "text": "It is only rain, but it always finds the gap in my boots.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-rain-4",
+    "file": "michael-weather-rain-4.wav",
+    "voice": "michael",
+    "text": "Steady rain, cold rations, and a trench filling up with water. Lovely.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-rain-4",
+    "file": "puck-weather-rain-4.wav",
+    "voice": "puck",
+    "text": "Steady rain, cold rations, and a trench filling up with water. Lovely.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-rain-5",
+    "file": "michael-weather-rain-5.wav",
+    "voice": "michael",
+    "text": "I am eating soup that is mostly rainwater and regret.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-rain-5",
+    "file": "puck-weather-rain-5.wav",
+    "voice": "puck",
+    "text": "I am eating soup that is mostly rainwater and regret.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-rain-6",
+    "file": "michael-weather-rain-6.wav",
+    "voice": "michael",
+    "text": "The cook sent dry bread in a rainstorm. A genius.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-rain-6",
+    "file": "puck-weather-rain-6.wav",
+    "voice": "puck",
+    "text": "The cook sent dry bread in a rainstorm. A genius.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-rain-7",
+    "file": "michael-weather-rain-7.wav",
+    "voice": "michael",
+    "text": "Everything I own is wet, including my dinner.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-rain-7",
+    "file": "puck-weather-rain-7.wav",
+    "voice": "puck",
+    "text": "Everything I own is wet, including my dinner.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavyRain-4",
+    "file": "michael-weather-heavyRain-4.wav",
+    "voice": "michael",
+    "text": "Torrential rain. My ration tin is full of water and my stomach is empty.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavyRain-4",
+    "file": "puck-weather-heavyRain-4.wav",
+    "voice": "puck",
+    "text": "Torrential rain. My ration tin is full of water and my stomach is empty.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavyRain-5",
+    "file": "michael-weather-heavyRain-5.wav",
+    "voice": "michael",
+    "text": "I cannot see the hedge, and I certainly cannot see a hot meal.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavyRain-5",
+    "file": "puck-weather-heavyRain-5.wav",
+    "voice": "puck",
+    "text": "I cannot see the hedge, and I certainly cannot see a hot meal.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavyRain-6",
+    "file": "michael-weather-heavyRain-6.wav",
+    "voice": "michael",
+    "text": "The rain is beating through my coat. At least the biscuits are already soft.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavyRain-6",
+    "file": "puck-weather-heavyRain-6.wav",
+    "voice": "puck",
+    "text": "The rain is beating through my coat. At least the biscuits are already soft.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightFog-4",
+    "file": "michael-weather-lightFog-4.wav",
+    "voice": "michael",
+    "text": "Fog is creeping in, and my tea has gone cold already.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightFog-4",
+    "file": "puck-weather-lightFog-4.wav",
+    "voice": "puck",
+    "text": "Fog is creeping in, and my tea has gone cold already.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightFog-5",
+    "file": "michael-weather-lightFog-5.wav",
+    "voice": "michael",
+    "text": "Can barely see my own boots. Smells like wet wool and old rations.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightFog-5",
+    "file": "puck-weather-lightFog-5.wav",
+    "voice": "puck",
+    "text": "Can barely see my own boots. Smells like wet wool and old rations.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightFog-6",
+    "file": "michael-weather-lightFog-6.wav",
+    "voice": "michael",
+    "text": "This mist gets into everything, including the food.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightFog-6",
+    "file": "puck-weather-lightFog-6.wav",
+    "voice": "puck",
+    "text": "This mist gets into everything, including the food.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-fog-4",
+    "file": "michael-weather-fog-4.wav",
+    "voice": "michael",
+    "text": "Thick fog. I am eating by feel and drinking cold tea.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-fog-4",
+    "file": "puck-weather-fog-4.wav",
+    "voice": "puck",
+    "text": "Thick fog. I am eating by feel and drinking cold tea.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-fog-5",
+    "file": "michael-weather-fog-5.wav",
+    "voice": "michael",
+    "text": "This mist is as tasteless as the rations.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-fog-5",
+    "file": "puck-weather-fog-5.wav",
+    "voice": "puck",
+    "text": "This mist is as tasteless as the rations.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-fog-6",
+    "file": "michael-weather-fog-6.wav",
+    "voice": "michael",
+    "text": "Could not see a hot meal if it was sitting in my lap.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-fog-6",
+    "file": "puck-weather-fog-6.wav",
+    "voice": "puck",
+    "text": "Could not see a hot meal if it was sitting in my lap.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavyFog-4",
+    "file": "michael-weather-heavyFog-4.wav",
+    "voice": "michael",
+    "text": "So thick I nearly put my spoon in my ear instead of the stew.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavyFog-4",
+    "file": "puck-weather-heavyFog-4.wav",
+    "voice": "puck",
+    "text": "So thick I nearly put my spoon in my ear instead of the stew.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavyFog-5",
+    "file": "michael-weather-heavyFog-5.wav",
+    "voice": "michael",
+    "text": "The fog is bad, but the rations are worse.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavyFog-5",
+    "file": "puck-weather-heavyFog-5.wav",
+    "voice": "puck",
+    "text": "The fog is bad, but the rations are worse.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavyFog-6",
+    "file": "michael-weather-heavyFog-6.wav",
+    "voice": "michael",
+    "text": "Can barely see the man next to me. I would still share his hot meal.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavyFog-6",
+    "file": "puck-weather-heavyFog-6.wav",
+    "voice": "puck",
+    "text": "Can barely see the man next to me. I would still share his hot meal.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightSnow-3",
+    "file": "michael-weather-lightSnow-3.wav",
+    "voice": "michael",
+    "text": "First snow, and the rations are already frozen solid.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightSnow-3",
+    "file": "puck-weather-lightSnow-3.wav",
+    "voice": "puck",
+    "text": "First snow, and the rations are already frozen solid.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightSnow-4",
+    "file": "michael-weather-lightSnow-4.wav",
+    "voice": "michael",
+    "text": "Flurries in my eyes and cold bread in my pocket. Wonderful.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightSnow-4",
+    "file": "puck-weather-lightSnow-4.wav",
+    "voice": "puck",
+    "text": "Flurries in my eyes and cold bread in my pocket. Wonderful.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-lightSnow-5",
+    "file": "michael-weather-lightSnow-5.wav",
+    "voice": "michael",
+    "text": "A little snow. My fingers are too stiff to open the ration tin.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-lightSnow-5",
+    "file": "puck-weather-lightSnow-5.wav",
+    "voice": "puck",
+    "text": "A little snow. My fingers are too stiff to open the ration tin.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-snow-4",
+    "file": "michael-weather-snow-4.wav",
+    "voice": "michael",
+    "text": "Snow in my sights, ice in my boots, and cold beans in my tin.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-snow-4",
+    "file": "puck-weather-snow-4.wav",
+    "voice": "puck",
+    "text": "Snow in my sights, ice in my boots, and cold beans in my tin.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-snow-5",
+    "file": "michael-weather-snow-5.wav",
+    "voice": "michael",
+    "text": "This snow is lovely until you try to eat a frozen ration.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-snow-5",
+    "file": "puck-weather-snow-5.wav",
+    "voice": "puck",
+    "text": "This snow is lovely until you try to eat a frozen ration.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-snow-6",
+    "file": "michael-weather-snow-6.wav",
+    "voice": "michael",
+    "text": "Could use a hot meal more than a hot rifle.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-snow-6",
+    "file": "puck-weather-snow-6.wav",
+    "voice": "puck",
+    "text": "Could use a hot meal more than a hot rifle.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavySnow-4",
+    "file": "michael-weather-heavySnow-4.wav",
+    "voice": "michael",
+    "text": "Blizzard. My rations are frozen and my teeth are too cold to chew them.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavySnow-4",
+    "file": "puck-weather-heavySnow-4.wav",
+    "voice": "puck",
+    "text": "Blizzard. My rations are frozen and my teeth are too cold to chew them.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavySnow-5",
+    "file": "michael-weather-heavySnow-5.wav",
+    "voice": "michael",
+    "text": "This storm is burying the line and any hope of a hot dinner.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavySnow-5",
+    "file": "puck-weather-heavySnow-5.wav",
+    "voice": "puck",
+    "text": "This storm is burying the line and any hope of a hot dinner.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-weather-heavySnow-6",
+    "file": "michael-weather-heavySnow-6.wav",
+    "voice": "michael",
+    "text": "Wind, snow, cold tin. I have had better meals in a barn.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-weather-heavySnow-6",
+    "file": "puck-weather-heavySnow-6.wav",
+    "voice": "puck",
+    "text": "Wind, snow, cold tin. I have had better meals in a barn.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-16",
+    "file": "michael-field-ambient-16.wav",
+    "voice": "michael",
+    "text": "Cold beans again. I would trade my next leave for a hot stew.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-16",
+    "file": "puck-field-ambient-16.wav",
+    "voice": "puck",
+    "text": "Cold beans again. I would trade my next leave for a hot stew.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-17",
+    "file": "michael-field-ambient-17.wav",
+    "voice": "michael",
+    "text": "The cook says it is stew. I have seen worse things float in a ditch.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-17",
+    "file": "puck-field-ambient-17.wav",
+    "voice": "puck",
+    "text": "The cook says it is stew. I have seen worse things float in a ditch.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-18",
+    "file": "michael-field-ambient-18.wav",
+    "voice": "michael",
+    "text": "I cannot remember the last hot meal that did not come out of a tin.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-18",
+    "file": "puck-field-ambient-18.wav",
+    "voice": "puck",
+    "text": "I cannot remember the last hot meal that did not come out of a tin.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-19",
+    "file": "michael-field-ambient-19.wav",
+    "voice": "michael",
+    "text": "Hard biscuit, cold tea, and a rifle full of mud. This is the army.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-19",
+    "file": "puck-field-ambient-19.wav",
+    "voice": "puck",
+    "text": "Hard biscuit, cold tea, and a rifle full of mud. This is the army.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-20",
+    "file": "michael-field-ambient-20.wav",
+    "voice": "michael",
+    "text": "These rations taste like the crate they came in.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-20",
+    "file": "puck-field-ambient-20.wav",
+    "voice": "puck",
+    "text": "These rations taste like the crate they came in.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-21",
+    "file": "michael-field-ambient-21.wav",
+    "voice": "michael",
+    "text": "If this rain keeps up, we will be eating soup without a bowl.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-21",
+    "file": "puck-field-ambient-21.wav",
+    "voice": "puck",
+    "text": "If this rain keeps up, we will be eating soup without a bowl.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-22",
+    "file": "michael-field-ambient-22.wav",
+    "voice": "michael",
+    "text": "My boots are wet, my blanket is wet, and my dinner is getting wetter.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-22",
+    "file": "puck-field-ambient-22.wav",
+    "voice": "puck",
+    "text": "My boots are wet, my blanket is wet, and my dinner is getting wetter.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-23",
+    "file": "michael-field-ambient-23.wav",
+    "voice": "michael",
+    "text": "I would complain about the weather, but the food gives me more to work with.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-23",
+    "file": "puck-field-ambient-23.wav",
+    "voice": "puck",
+    "text": "I would complain about the weather, but the food gives me more to work with.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-24",
+    "file": "michael-field-ambient-24.wav",
+    "voice": "michael",
+    "text": "One dry sock and a warm meal. That is all I am asking for.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-24",
+    "file": "puck-field-ambient-24.wav",
+    "voice": "puck",
+    "text": "One dry sock and a warm meal. That is all I am asking for.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-25",
+    "file": "michael-field-ambient-25.wav",
+    "voice": "michael",
+    "text": "The mud is in my food, my rifle, and my boots. It is practically in the squad.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-25",
+    "file": "puck-field-ambient-25.wav",
+    "voice": "puck",
+    "text": "The mud is in my food, my rifle, and my boots. It is practically in the squad.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-26",
+    "file": "michael-field-ambient-26.wav",
+    "voice": "michael",
+    "text": "I have been eating cold stew so often I forgot what steam looks like.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-26",
+    "file": "puck-field-ambient-26.wav",
+    "voice": "puck",
+    "text": "I have been eating cold stew so often I forgot what steam looks like.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-field-ambient-27",
+    "file": "michael-field-ambient-27.wav",
+    "voice": "michael",
+    "text": "All this rain and not a drop of hot coffee to show for it.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-field-ambient-27",
+    "file": "puck-field-ambient-27.wav",
+    "voice": "puck",
+    "text": "All this rain and not a drop of hot coffee to show for it.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-rifleman-ambient-4",
+    "file": "michael-rifleman-ambient-4.wav",
+    "voice": "michael",
+    "text": "I would kill for a hot meal that did not come from a tin.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-rifleman-ambient-4",
+    "file": "puck-rifleman-ambient-4.wav",
+    "voice": "puck",
+    "text": "I would kill for a hot meal that did not come from a tin.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-rifleman-ambient-5",
+    "file": "michael-rifleman-ambient-5.wav",
+    "voice": "michael",
+    "text": "These rations taste like cardboard and regret.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-rifleman-ambient-5",
+    "file": "puck-rifleman-ambient-5.wav",
+    "voice": "puck",
+    "text": "These rations taste like cardboard and regret.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-mg-ambient-3",
+    "file": "michael-mg-ambient-3.wav",
+    "voice": "michael",
+    "text": "Rain is getting into the belt—keep it covered.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-mg-ambient-3",
+    "file": "puck-mg-ambient-3.wav",
+    "voice": "puck",
+    "text": "Rain is getting into the belt—keep it covered.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-mg-ambient-4",
+    "file": "michael-mg-ambient-4.wav",
+    "voice": "michael",
+    "text": "A hot meal and a dry ammo box. I can dream.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-mg-ambient-4",
+    "file": "puck-mg-ambient-4.wav",
+    "voice": "puck",
+    "text": "A hot meal and a dry ammo box. I can dream.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-medic-ambient-3",
+    "file": "michael-medic-ambient-3.wav",
+    "voice": "michael",
+    "text": "The wounded need warm food and dry blankets. We have neither.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-medic-ambient-3",
+    "file": "puck-medic-ambient-3.wav",
+    "voice": "puck",
+    "text": "The wounded need warm food and dry blankets. We have neither.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-at-ambient-3",
+    "file": "michael-at-ambient-3.wav",
+    "voice": "michael",
+    "text": "Cold rations, wet boots, and a rocket on my shoulder.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-at-ambient-3",
+    "file": "puck-at-ambient-3.wav",
+    "voice": "puck",
+    "text": "Cold rations, wet boots, and a rocket on my shoulder.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-sniper-ambient-3",
+    "file": "michael-sniper-ambient-3.wav",
+    "voice": "michael",
+    "text": "Rain ruins the scope and the rations equally.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-sniper-ambient-3",
+    "file": "puck-sniper-ambient-3.wav",
+    "voice": "puck",
+    "text": "Rain ruins the scope and the rations equally.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-engineer-ambient-3",
+    "file": "michael-engineer-ambient-3.wav",
+    "voice": "michael",
+    "text": "If this rain keeps up, I will be digging underwater.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-engineer-ambient-3",
+    "file": "puck-engineer-ambient-3.wav",
+    "voice": "puck",
+    "text": "If this rain keeps up, I will be digging underwater.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-engineer-ambient-4",
+    "file": "michael-engineer-ambient-4.wav",
+    "voice": "michael",
+    "text": "Cold mud, colder rations, and a trench with no bottom.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-engineer-ambient-4",
+    "file": "puck-engineer-ambient-4.wav",
+    "voice": "puck",
+    "text": "Cold mud, colder rations, and a trench with no bottom.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-radio_engineer-ambient-4",
+    "file": "michael-radio_engineer-ambient-4.wav",
+    "voice": "michael",
+    "text": "The battery is dry. The rations are not. Guess which one I trust.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-radio_engineer-ambient-4",
+    "file": "puck-radio_engineer-ambient-4.wav",
+    "voice": "puck",
+    "text": "The battery is dry. The rations are not. Guess which one I trust.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-radio_engineer-ambient-5",
+    "file": "michael-radio_engineer-ambient-5.wav",
+    "voice": "michael",
+    "text": "Half the company is complaining about the food and the other half about the rain.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-radio_engineer-ambient-5",
+    "file": "puck-radio_engineer-ambient-5.wav",
+    "voice": "puck",
+    "text": "Half the company is complaining about the food and the other half about the rain.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-mortarman-ambient-5",
+    "file": "michael-mortarman-ambient-5.wav",
+    "voice": "michael",
+    "text": "Hard biscuits and damp fuses. Fine army catering.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-mortarman-ambient-5",
+    "file": "puck-mortarman-ambient-5.wav",
+    "voice": "puck",
+    "text": "Hard biscuits and damp fuses. Fine army catering.",
+    "cue": "ambient"
+  },
+  {
+    "id": "michael-gun_truck-ambient-5",
+    "file": "michael-gun_truck-ambient-5.wav",
+    "voice": "michael",
+    "text": "Cold rations in the truck and rain coming through the canvas.",
+    "cue": "ambient"
+  },
+  {
+    "id": "puck-gun_truck-ambient-5",
+    "file": "puck-gun_truck-ambient-5.wav",
+    "voice": "puck",
+    "text": "Cold rations in the truck and rain coming through the canvas.",
+    "cue": "ambient"
   }
 ]

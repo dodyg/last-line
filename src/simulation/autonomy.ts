@@ -1,16 +1,18 @@
 import { SelfPreservation } from './self-preservation';
 import { CONFIG } from '../content/config';
+import { fieldHeight } from '../content/map-sizes';
 import type { FieldOrders } from './tactics';
 import type { SimState, Unit, Vec2 } from './types';
 
 type Calls = 'veterans' | 'everyone' | 'manual';
 
 export function actingLeader(units: readonly Unit[]): Unit | undefined {
-  const score = (u: Unit) => (u.role === 'officer' ? 1e6 : 0) + u.xp;
+  const priority = (u: Unit) => u.role === 'officer' ? 2 : u.squadLeader ? 1 : 0;
   let leader: Unit | undefined;
   for (const u of units) {
     if (u.dead || u.panicTicks || u.crossed || u.health <= 0 || u.team !== 'friendly') continue;
-    if (!leader || score(u) > score(leader) || (score(u) === score(leader) && u.id < leader.id)) leader = u;
+    if (!leader || priority(u) > priority(leader) ||
+      (priority(u) === priority(leader) && (u.xp > leader.xp || (u.xp === leader.xp && u.id < leader.id)))) leader = u;
   }
   return leader;
 }
@@ -61,7 +63,7 @@ export class SquadAutonomy {
       if (!leader || leader.path.length || leader.pinned || leader.buildingPosition) continue;
       const lost = group.filter(u => free(u) && Math.hypot(u.pos.x - leader.pos.x, u.pos.y - leader.pos.y) > 145);
       if (lost.length) dispatch(lost.map(u => u.id), {
-        x: leader.pos.x, y: leader.pos.y > CONFIG.field.height - 50 ? leader.pos.y - 36 : leader.pos.y + 36,
+        x: leader.pos.x, y: leader.pos.y > fieldHeight(state.terrain) - 50 ? leader.pos.y - 36 : leader.pos.y + 36,
       });
     }
   }

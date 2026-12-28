@@ -61,6 +61,17 @@ describe('return fire order', () => {
 });
 
 describe('run to gunfire fire order', () => {
+  it('starts running on the first pursuit tick even when incoming fire made the listener crouch', () => {
+    const { sim, unit, enemy, hear, order } = fixture();
+    expect(order().ok).toBe(true);
+    hear(enemy(300, 360));
+    sim.state.units = [unit];
+    unit.suppression = 2;
+    sim.step();
+    expect(unit.gunfirePursuit).toBeDefined();
+    expect(unit.running).toBe(true);
+  });
+
   it.each([false, true])('runs toward the nearest personal audible shot, night=%s', (night) => {
     const { sim, unit, enemy, hear, order } = fixture(night);
     const near = enemy(300, 360), far = enemy(600, 612);

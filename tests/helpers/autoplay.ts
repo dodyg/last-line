@@ -1,7 +1,9 @@
 import { Simulation, waveTelegraph } from '../../src/simulation/simulation';
 import { getContent } from '../../src/content/validate';
 import { CONFIG } from '../../src/content/config';
+import { battlefieldMetrics } from '../../src/content/map-sizes';
 import type { FriendlyRole } from '../../src/simulation/types';
+import { friendlyRoleCount, recruitRoleCost } from '../../src/simulation/recruit-build';
 
 /**
  * Heuristic autoplay used by the balance smoke checks. It plays like a
@@ -101,7 +103,7 @@ export function autoplay(seed: number, maxTicks = 40 * 30 * 60, indirectSupport 
     // Sustain indirect fire against covered stragglers, keep green troops
     // supplied, then buy specialists and respond to the armor warning.
     // The direct-fire probe skips mortars to measure infantry exchanges.
-    if (friendlies.length < CONFIG.caps.friendly) {
+    if (friendlies.length < battlefieldMetrics(sim.state.terrain).profile.maxSquad) {
       const medicsAlive = friendlies.filter((u) => u.role === 'medic').length;
       const mgAlive = friendlies.filter((u) => u.role === 'mg').length;
       const radioAlive = friendlies.filter((u) => u.role === 'radio_engineer').length;
@@ -119,7 +121,7 @@ export function autoplay(seed: number, maxTicks = 40 * 30 * 60, indirectSupport 
       else if ((medicsAlive === 0 && friendlies.length >= 6) || (medicsAlive === 1 && friendlies.length >= 10)) want = 'medic';
       else if (recruitCounter % 4 === 3 && mgAlive < 3) want = 'mg';
 
-      const cost = CONFIG.costs.recruit[want];
+      const cost = recruitRoleCost(want, friendlyRoleCount(s.units, want));
       if (s.points >= cost) {
         const slot = want === 'at' && indirectSupport ? [96, 480, 864][atAlive % 3]! : SLOT_XS[recruitCounter % SLOT_XS.length] as number;
         const pos = { x: slot + ((recruitCounter % 3) - 1) * 16, y: 610 + (recruitCounter % 2) * 8 };

@@ -12,7 +12,7 @@ function fixture(role: 'at' | 'mortarman') {
   const sim = new Simulation(2026, undefined, data, false); sim.state.units = [];
   const officer = sim.spawnFriendly('supply_officer', { x: 564, y: 612 }); officer.reloadTimer = 100_000;
   const soldier = sim.spawnFriendly(role, { x: 588, y: 612 }); soldier.reloadTimer = 0; soldier.mortarTimer = 0;
-  sim.spawnEnemy('rifle', { x: 588, y: 432 }); const enemy = sim.state.units.at(-1)!;
+  sim.spawnEnemy(role === 'at' ? 'vehicle' : 'rifle', { x: 588, y: 432 }); const enemy = sim.state.units.at(-1)!;
   enemy.health = 100_000; enemy.reloadTimer = 100_000;
   sim.state.scheduler.prepTicksLeft = 100_000; sim.state.weather = 'clear'; sim.state.weatherChangeTick = 100_000;
   const empty = () => { soldier.rockets = 0; soldier.mortarBombs = 0; };

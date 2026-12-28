@@ -2,6 +2,7 @@ import { activeOfficer } from '../../simulation/command-link';
 import { waveStyle } from '../../simulation/wave-style';
 import { TERRAIN_KIND } from '../../simulation/terrain';
 import { CONFIG } from '../../content/config';
+import { battlefieldMetrics } from '../../content/map-sizes';
 import type { GameController } from '../../game/controller';
 import { soldierName } from '../../simulation/soldiers';
 import type { SimState, Unit, Vec2 } from '../../simulation/types';
@@ -39,7 +40,8 @@ export class FieldMap {
     }, { signal });
     this.map.addEventListener('click', e => {
       const rect = this.map.getBoundingClientRect();
-      const pos = { x: (e.clientX - rect.left) * CONFIG.field.width / rect.width, y: (e.clientY - rect.top) * CONFIG.field.height / rect.height };
+      const metrics = this.current ? battlefieldMetrics(this.current.terrain) : battlefieldMetrics({ cols: 40, rows: 30, cell: CONFIG.terrain.cell });
+      const pos = { x: (e.clientX - rect.left) * metrics.width / rect.width, y: (e.clientY - rect.top) * metrics.height / rect.height };
       let nearest: Unit | undefined, radius = 38;
       for (const u of this.current?.units ?? []) {
         if (u.team !== 'friendly' || u.dead || u.crossed) continue;
@@ -86,9 +88,15 @@ export class FieldMap {
       (this.attention.health <= 30 ? ' · Wounded' : this.attention.panicTicks ? ' · Panic' : ' · Pinned') + ' ↗';
     if (this.panel.hidden) return;
     get('wave-style').textContent = 'Wave ' + (s.scheduler.waveIndex + 1) + ' · ' + waveStyle(s);
+    const metrics = battlefieldMetrics(s.terrain);
+    const mapHeight = Math.round(240 * metrics.height / metrics.width);
+    if (this.map.width !== 240 || this.map.height !== mapHeight) {
+      this.map.width = 240;
+      this.map.height = mapHeight;
+    }
     const ctx = this.map.getContext('2d')!;
-    ctx.fillStyle = '#36452f'; ctx.fillRect(0, 0, 240, 180);
-    const scale = 240 / CONFIG.field.width;
+    ctx.fillStyle = '#36452f'; ctx.fillRect(0, 0, this.map.width, this.map.height);
+    const scale = this.map.width / metrics.width;
     const { cell, cols, kinds } = s.terrain;
     ctx.fillStyle = '#49788a';
     kinds?.forEach((kind, i) => {
@@ -135,7 +143,7 @@ export class FieldMap {
         const p = this.project(u.pos);
         if (!p) continue;
         const x = p.x - bounds.left - 14, y = p.y - bounds.top - 34;
-        const infantry = !['vehicle', 'gun_truck', 'troop_transport'].includes(u.role);
+        const infantry = !['vehicle', 'gun_truck', 'jeep_transport', 'troop_transport'].includes(u.role) && u.aboardJeepId === undefined;
         paint.fillStyle = u.panicTicks ? '#a52e22' : '#10211f';
         paint.fillRect(x-1, y-1, 30, infantry ? 17 : 9);
         paint.fillStyle = u.morale < 35 ? '#ff9763' : '#81ea9f'; paint.fillRect(x,y,u.morale * .28,3);
@@ -147,12 +155,14 @@ export class FieldMap {
       }
       return;
     }
-    const o = this.project({x:0,y:0}), a = this.project({x:480,y:0}), b = this.project({x:0,y:360});
+    // Use interior points: the full-width/height edge is outside the renderer's field bounds.
+    const halfWidth = metrics.width / 2, halfHeight = metrics.height / 2;
+    const o = this.project({x:0,y:0}), a = this.project({x:halfWidth,y:0}), b = this.project({x:0,y:halfHeight});
     if (!o || !a || !b) return;
-    paint.setTransform((a.x-o.x)/480,(a.y-o.y)/480,(b.x-o.x)/360,(b.y-o.y)/360,o.x-bounds.left,o.y-bounds.top);
+    paint.setTransform((a.x-o.x)/halfWidth,(a.y-o.y)/halfWidth,(b.x-o.x)/halfHeight,(b.y-o.y)/halfHeight,o.x-bounds.left,o.y-bounds.top);
     paint.fillStyle = mode === 'cover' ? '#68f498' : mode === 'concealment' ? '#ffcd55' : '#83d4ff';
     const spacing = mode === 'sight' ? 30 : s.terrain.cell;
-    for (let x=spacing/2; x<CONFIG.field.width; x+=spacing) for (let y=spacing/2; y<CONFIG.field.height; y+=spacing) {
+    for (let x=spacing/2; x<metrics.width; x+=spacing) for (let y=spacing/2; y<metrics.height; y+=spacing) {
       const pos = {x,y};
       const amount = mode === 'cover' ? sim.groundCover(pos)
         : mode === 'concealment' ? sim.groundConcealment(pos) * 3 : selected.some(u => sim.visibleGround(u,pos)) ? .56 : 0;

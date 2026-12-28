@@ -1,0 +1,122 @@
+
+namespace lastline
+
+test "sapper team targets a sandbag, plants and detonates a charge" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0),
+        works: [FieldWork { id: 5, kind: 1, pos: Point { x: 300.0, y: 300.0 }, remaining: 0, health: 90.0 }] }
+    let sector = Sector { grid, initial: Deployment { units: [], points: 0, integrity: 20, nextEntityId: 100, seed: 11 } }
+    let sapper = Soldier { id: 51, role: 3, pos: Point { x: 300.0, y: 240.0 }, health: 75.0 }
+    let escort_a = Soldier { id: 52, role: 0, pos: Point { x: 280.0, y: 230.0 }, health: 70.0, sapper_leader: 51 }
+    let escort_b = Soldier { id: 53, role: 0, pos: Point { x: 320.0, y: 230.0 }, health: 70.0, sapper_leader: 51 }
+    let b = Battle { rng: 11, tick: 1, active: true, attackers: [sapper, escort_a, escort_b],
+        sappers: [SapperTeam { id: 90, sapper_id: 51, escort0: 52, escort1: 53, next_plan_tick: 1 }] }
+    plan_sapper_teams(mut b, sector)
+    assert b.sappers[0].has_target && b.sappers[0].target.kind == 1 && b.sappers[0].target.id == 5
+    assert !b.attackers[0].route.is_empty()
+    let plant = Point { x: b.sappers[0].plant_x, y: b.sappers[0].plant_y }
+    assert distance2(plant, Point { x: 300.0, y: 300.0 }) > 0.0
+    b.attackers[0].pos = plant
+    for i in 0..119 { demolition_step(mut b, mut Defense {}, mut sector) }
+    assert b.charges.is_empty() && b.sappers[0].charge_id == 0
+    demolition_step(mut b, mut Defense {}, mut sector)
+    assert b.charges.len() == 1 && b.sappers[0].charge_id == b.charges[0].id
+    assert b.charges[0].ticks_remaining == 240 && b.charges[0].target.kind == 1
+    assert sector.initial.nextEntityId == 101
+    // Withdrawing the team finds a safe place away from the charge.
+    let kept = b.attackers[0].clone()
+    let _handled = sapper_mission_step(mut kept, mut sector.grid, b.sappers[0], b.charges, .None, b.tick)
+    assert !kept.route.is_empty()
+    let goal = kept.route[0]
+    assert distance2(goal, plant) >= 88.0 * 88.0
+    b.attackers[0] = kept
+    let d = Defense {}
+    for i in 0..239 { demolition_step(mut b, mut d, mut sector) }
+    assert b.charges.len() == 1 && sector.grid.works.len() == 1
+    demolition_step(mut b, mut d, mut sector)
+    assert b.charges.is_empty() && sector.grid.works.is_empty()
+    assert b.sappers.is_empty()
+}
+
+test "sapper targets bridge deck and restores wadeable river" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    for cell in 0..5 { grid.kinds[10 * 40 + 10 + cell] = 10 }
+    let sector = Sector { grid, initial: Deployment { units: [], points: 0, integrity: 20, nextEntityId: 100, seed: 11 } }
+    let sapper = Soldier { id: 51, role: 3, pos: Point { x: 300.0, y: 180.0 }, health: 75.0 }
+    let b = Battle { rng: 11, tick: 1, active: true, attackers: [sapper],
+        sappers: [SapperTeam { id: 90, sapper_id: 51, escort0: 52, escort1: 53, next_plan_tick: 1 }] }
+    let sites = demolition_sites(sector.grid, [])
+    assert sites.len() == 1 && sites[0].target.kind == 5 && sites[0].target.id == 410
+    plan_sapper_teams(mut b, sector)
+    assert b.sappers[0].has_target && b.sappers[0].target.kind == 5
+    let plant = Point { x: b.sappers[0].plant_x, y: b.sappers[0].plant_y }
+    b.attackers[0].pos = plant
+    let d = Defense {}
+    for i in 0..120 { demolition_step(mut b, mut d, mut sector) }
+    assert b.charges.len() == 1
+    for i in 0..240 { demolition_step(mut b, mut d, mut sector) }
+    for cell in 0..5 { assert sector.grid.kinds[10 * 40 + 10 + cell] == 5 }
+    assert sector.grid.damage_revision > 0
+}
+
+test "sapper targets a garrisoned building and destroys it with structural damage" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0),
+        buildings: [Building { id: 7, kind: "house", pos: Point { x: 192.0, y: 192.0 }, cols: 2, rows: 2,
+            floors: 1, rooftopAccess: false, roofStyle: "pitched", health: 300.0, maxHealth: 300.0, name: "Test House" }] }
+    let occupant = Soldier { id: 17, pos: Point { x: 216.0, y: 216.0 }, health: 100.0, building_site: 1 }
+    let sector = Sector { grid, initial: Deployment { units: [occupant], points: 0, integrity: 20, nextEntityId: 100, seed: 11 } }
+    let sapper = Soldier { id: 51, role: 3, pos: Point { x: 216.0, y: 150.0 }, health: 75.0 }
+    let b = Battle { rng: 11, tick: 1, active: true, attackers: [sapper],
+        sappers: [SapperTeam { id: 90, sapper_id: 51, escort0: 52, escort1: 53, next_plan_tick: 1 }] }
+    plan_sapper_teams(mut b, sector)
+    assert b.sappers[0].has_target && b.sappers[0].target.kind == 13 && b.sappers[0].target.id == 7
+    let plant = Point { x: b.sappers[0].plant_x, y: b.sappers[0].plant_y }
+    b.attackers[0].pos = plant
+    let d = Defense {}
+    for i in 0..120 { demolition_step(mut b, mut d, mut sector) }
+    assert b.charges.len() == 1 && b.charges[0].target.kind == 13
+    for i in 0..240 { demolition_step(mut b, mut d, mut sector) }
+    assert sector.grid.buildings[0].destroyed && sector.grid.buildings[0].health == 0.0
+}
+
+test "searching sapper cuts barbed wire and clears the work" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0),
+        works: [FieldWork { id: 6, kind: 0, pos: Point { x: 300.0, y: 220.0 }, remaining: 0 }] }
+    let sapper = Soldier { id: 51, role: 3, pos: Point { x: 300.0, y: 240.0 }, health: 75.0 }
+    for i in 0..179 {
+        assert sapper_wire_behavior(mut sapper, mut grid, 1)
+        assert grid.works.len() == 1 && grid.works[0].cut_ticks == i + 1
+    }
+    assert sapper_wire_behavior(mut sapper, mut grid, 1)
+    assert grid.works.is_empty()
+    assert !sapper_wire_behavior(mut sapper, mut grid, 1)
+}
+
+test "demolition state survives saving and rejects corrupt charges" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0),
+        works: [FieldWork { id: 5, kind: 1, pos: Point { x: 300.0, y: 300.0 }, remaining: 0, health: 90.0 }] }
+    let sector = Sector { grid, initial: Deployment { units: [], points: 22, integrity: 20, nextEntityId: 100, seed: 11 },
+        waves: [Wave { label: "Last", composition: [WavePart { archetype: "rifle", count: 1 }], spawnIntervalSeconds: 2.0 }] }
+    let b = Battle { rng: 11, tick: 50, active: true, attackers: [Soldier { id: 51, role: 3, pos: Point { x: 300.0, y: 240.0 }, health: 75.0 }],
+        sappers: [SapperTeam { id: 90, sapper_id: 51, escort0: 52, escort1: 53, has_target: true,
+            target: DemolitionTarget { kind: 1, id: 5 }, plant_x: 300.0, plant_y: 276.0, plant_ticks: 12, next_plan_tick: 60, charge_id: 99 }],
+        charges: [DemolitionCharge { id: 99, unit_id: 51, target: DemolitionTarget { kind: 1, id: 5 },
+            x: 300.0, y: 276.0, ticks_remaining: 100 }] }
+    let snapshot = Snapshot { defense: Defense {}, battle: b, sector }
+    let .Some(saved) = decode_snapshot(std.json.encode(snapshot)) else {
+        assert false
+        return
+    }
+    assert saved.battle.sappers.len() == 1 && saved.battle.sappers[0].has_target
+    assert saved.battle.sappers[0].plant_ticks == 12 && saved.battle.sappers[0].charge_id == 99
+    assert saved.battle.charges.len() == 1 && saved.battle.charges[0].ticks_remaining == 100
+    saved.battle.charges[0].ticks_remaining = 0
+    assert !valid_demolition(saved.battle, saved.sector.grid)
+    saved.battle.charges[0].ticks_remaining = 100
+    saved.battle.sappers[0].has_target = false
+    assert decode_snapshot(std.json.encode(saved)).is_none()
+}

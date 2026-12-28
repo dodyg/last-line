@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { NORTH_AFRICAN_COUNTRIES } from '../src/content/campaigns';
 import { Simulation } from '../src/simulation/simulation';
 import { validateSnapshot } from '../src/persistence';
+import { generateTerrain } from '../src/simulation/terrain';
 
 describe('battlefield animals', () => {
   it('generates deterministically and persists movement and fear', () => {
@@ -14,6 +16,23 @@ describe('battlefield animals', () => {
     const restored = Simulation.fromSnapshot(checked.snap);
     for (let i = 0; i < 30; i++) { sim.step(); restored.step(); }
     expect(restored.state.animals).toEqual(sim.state.animals);
+  });
+
+  it('gives every North African campaign camels, horses, and goats and saves them', () => {
+    for (const country of NORTH_AFRICAN_COUNTRIES) {
+      const sim = new Simulation(42, undefined, generateTerrain(42, true, 4, country));
+      const species = new Set(sim.state.animals!.map((animal) => animal.species));
+      expect(species.has('camel'), `${country} camels`).toBe(true);
+      expect(species.has('horse'), `${country} horses`).toBe(true);
+      expect(species.has('goat'), `${country} goats`).toBe(true);
+      expect(species.has('sheep'), `${country} sheep`).toBe(true);
+      const checked = validateSnapshot(JSON.parse(JSON.stringify(sim.snapshot())));
+      if ('error' in checked) throw new Error(checked.error);
+      expect(Simulation.fromSnapshot(checked.snap).state.animals).toEqual(sim.state.animals);
+    }
+    const invalid = new Simulation(42).snapshot();
+    invalid.animals![0]!.species = 'dragon' as never;
+    expect(validateSnapshot(JSON.parse(JSON.stringify(invalid)))).toMatchObject({ error: 'Unknown animal species.' });
   });
 
   it('scatters from gunfire, dies in blasts, and can trip AP but not AT mines', () => {
