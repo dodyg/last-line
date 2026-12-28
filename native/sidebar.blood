@@ -154,35 +154,45 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], v
                     else { "Stamina ${(u.stamina * 100.0).to_i32()}% · Range ${weapon_range(u).to_i32()}" }
                 Desktop.text(1354, y + 85, 226, 13, 0xb7c1ae, status)
                 Desktop.hit(1354, y + 32, 230, 78, 2300 + index.to_i32())
-                Desktop.label(1354, y + 116, 111, 29, 120, "Focus")
-                Desktop.label(1472, y + 116, 111, 29, 116, "Range")
-                Desktop.label(1354, y + 151, 111, 29, 1520, "Halt")
-                Desktop.label(1472, y + 151, 111, 29, 1521, "Select all")
-                if u.aboard == 0 && !is_vehicle_role(u.role) {
-                    if needs_delivery(u, 2) { Desktop.label(1354, y + 253, 111, 20, 1537, if u.medical_request > 0 { "Medic called" } else { "Call medic" }) }
-                    if needs_delivery(u, 3) { Desktop.label(1472, y + 253, 111, 20, 1538, if u.ammo_request > 0 { "Ammo called" } else { "Call supplies" }) }
-                }
+                let medic = needs_delivery(u, 2)
+                let supplies = needs_delivery(u, 3)
+                let name = ability_name(u.specialty)
+                let separate = rider(u) && ((medic && supplies) || (name != "" && (medic || supplies)))
+                // Keep five action rows above the roster navigation when six cards are visible.
+                let compact = separate && order.len() >= 6
+                let step: i32 = if compact { 33 } else { 35 }
+                let top = y + (if compact { 110 } else { 116 })
+                Desktop.label(1354, top, 111, 29, 120, "Focus")
+                Desktop.label(1472, top, 111, 29, 116, "Range")
+                Desktop.label(1354, top + step, 111, 29, 1520, "Halt")
+                Desktop.label(1472, top + step, 111, 29, 1521, "Select all")
+                let calls = top + 2 * step
+                let w: i32 = if separate && !(medic && supplies) { 229 } else { 111 }
+                if medic { Desktop.label(1354, calls, w, 29, 1537, if u.medical_request > 0 { "Medic called" } else { "Call medic" }) }
+                if supplies { Desktop.label(if medic { 1472 } else { 1354 }, calls, w, 29, 1538, if u.ammo_request > 0 { "Ammo called" } else { "Call supplies" }) }
+                let actions = if separate { calls + step } else { calls }
                 if u.specialty == 11 {
-                    Desktop.label(1354, y + 186, 111, 29, 1530, "Load nearby")
-                    Desktop.label(1472, y + 186, 111, 29, 1531, "Unload")
-                    Desktop.label(1354, y + 221, 111, 29, 1532, "Add stop")
-                    Desktop.label(1472, y + 221, 111, 29, 1533, "Clear route")
+                    Desktop.label(1354, actions, 111, 29, 1530, "Load nearby")
+                    Desktop.label(1472, actions, 111, 29, 1531, "Unload")
+                    Desktop.label(1354, actions + step, 111, 29, 1532, "Add stop")
+                    Desktop.label(1472, actions + step, 111, 29, 1533, "Clear route")
                 } else if rider(u) {
-                    let name = ability_name(u.specialty)
                     if name != "" {
                         let title = if u.duty { "Cancel $name" } else if u.role_cooldown > 0 { "Ready in ${(u.role_cooldown + 29) / 30}s" }
                             else if u.specialty == 3 { "Supply (3 pt)" } else { name }
                         let key: i32 = if !u.duty && (u.specialty == 1 || u.specialty == 13) { 1535 } else { 1534 }
-                        Desktop.label(1354, y + 186, 111, 29, key, title)
+                        Desktop.label(1354, actions, 111, 29, key, title)
                     }
                     if u.specialty == 6 && first_mine(sector.grid, u.id) != 0 {
-                        Desktop.label(1472, y + 186, 111, 29, 1536, "Cancel mine")
-                    } else { Desktop.label(1472, y + 186, 111, 29, 1530, "Board Jeep") }
+                        Desktop.label(1472, actions, 111, 29, 1536, "Cancel mine")
+                    } else if separate && name == "" {
+                        Desktop.label(1354, actions, 229, 29, 1530, "Board Jeep")
+                    } else { Desktop.label(1472, actions, 111, 29, 1530, "Board Jeep") }
                     for k in 0..5 {
                         let x = 1354 + k.to_i32() * 47
                         let label = if k == 0 { "Off" } else { "D$k" }
-                        if k == u.dropoff { accent_button(x, y + 221, 42, 29, 1540 + k.to_i32(), label) }
-                        else { Desktop.label(x, y + 221, 42, 29, 1540 + k.to_i32(), label) }
+                        if k == u.dropoff { accent_button(x, actions + step, 42, 29, 1540 + k.to_i32(), label) }
+                        else { Desktop.label(x, actions + step, 42, 29, 1540 + k.to_i32(), label) }
                     }
                 }
                 break
