@@ -40,7 +40,9 @@ priv fn accent_button(x: i32, y: i32, w: i32, h: i32, key: i32, title: str) need
     Desktop.panel(x, y, w, h, t.accent_hi)
     Desktop.panel(x + 1, y + 1, w - 2, h - 2, t.accent)
     Desktop.panel(x + 1, y + 1, w - 2, 1, 0xfbdc9a)
-    Desktop.line(x + 12, y + (h - 18) / 2, w - 16, -14, 0x121912, title)
+    // Reuse the centered label layout so selected buttons and tabs align with
+    // their unselected peers. Key -2 is a dark, non-interactive label.
+    Desktop.label(x, y, w, h, -2, title)
     Desktop.hit(x, y, w, h, key)
 }
 

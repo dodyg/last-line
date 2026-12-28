@@ -872,9 +872,11 @@ void ll_label(int x, int y, int w, int h, int key, const unsigned char *bytes, s
     if (field_test) SDL_strlcat(hud_text,item->text,sizeof hud_text);
     SDL_Texture *tex = item->texture;
     if (hot) SDL_SetTextureColorMod(tex,255,246,221);
+    else if (key == -2) SDL_SetTextureColorMod(tex,18,25,18);
     else if (key < 0) SDL_SetTextureColorMod(tex,241,198,124);
     else SDL_SetTextureColorMod(tex,238,240,224);
-    float scale = SDL_min((float)(w-10)/tex->w,(float)(key>0 ? SDL_min(17,h-7) : h)/tex->h);
+    float cap = key > 0 || key == -2 ? SDL_min(17,h-7) : h;
+    float scale = SDL_min((float)(w-10)/tex->w,cap/tex->h);
     SDL_FRect r = {x+(w-scale*tex->w)/2,y+(h-scale*tex->h)/2,scale*tex->w,scale*tex->h};
     SDL_RenderTexture(renderer,tex,NULL,&r);
 }
