@@ -570,3 +570,26 @@ priv fn leave_building(mut enemy: Soldier, grid: Grid) -> bool {
 
 
 
+
+priv fn enter_structure(mut u: Soldier, grid: Grid, enemies: Vec<Soldier>, p: Point) -> str {
+    if u.pinned || u.aboard != 0 || is_vehicle_role(u.role) { return "Select available infantry" }
+    for i in 0..grid.buildings.len() {
+        let site = grid.buildings[i]
+        if !building_standing(site) || !contains_building(site, p, grid.cell.to_f64()) { continue }
+        let occupied = for enemy in enemies {
+            if enemy.health > 0.0 && enemy.building_site == i + 1 { break true }
+        } else { false }
+        if occupied && u.specialty != 14 { return "Use assault infantry to clear this building" }
+        for entry in building_doors(grid, site) {
+            let path = route(grid, u.pos, entry)
+            if path.is_empty() { continue }
+            u.patrol.clear()
+            u.duty = false
+            u.route = move path
+            u.order = .Some(Garrison { site: i, entrance: entry, window: window_at(site, 0, false), climb: 30, level: 0 })
+            return if occupied { "Clearing building" } else { "Moving into building" }
+        }
+        return "No accessible entrance"
+    }
+    "Choose a standing building"
+}

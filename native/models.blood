@@ -248,6 +248,16 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     if scene.ambient && scene.weather_motion { air_particles(mut data, scene, sector.grid, sky[1].to_f64()) }
     headlights(mut data, scene.motion, sector.grid, b.tick)
     effects_data(mut data, scene.effects, b.tick)
+    for cloud in sector.grid.smokes {
+        let z = surface(sector.grid.elevation, cloud.pos).height
+        for k in 0..12 {
+            let angle = k.to_f64() * 2.4
+            let radius = k.to_f64() * 4.0
+            let at = Vertex { x: cloud.pos.x + radius * std.f64.cos(angle), y: cloud.pos.y + radius * std.f64.sin(angle), z: z + 15.0 }
+            particle(mut data, at, at, 0xc6c7bc, std.num.min(0.85, cloud.ticks.to_f64() / 36.0), 46.0, 2.0,
+                angle, (240.0 - cloud.ticks.to_f64()) / 240.0)
+        }
+    }
     sky.push(scene.orbit.c.to_f32())
     sky.push(scene.orbit.s.to_f32())
     sky.push(scene.orbit.scale.to_f32())

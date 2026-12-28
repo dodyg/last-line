@@ -36,7 +36,7 @@ test "medic treats infantry up to role health and earns a promotion" {
     assert army_deploy(mut sector, mut d, pos, 1) is .Some(17)
     assert army_deploy(mut sector, mut d, pos, 2) is .Some(18)
     sector.initial.units[0].health = 95.0
-    support_team(mut sector.initial.units, sector.grid)
+    support_team(mut sector.initial.units, sector.grid, 0, false, mut d)
     assert sector.initial.units[0].health == 115.0
     assert sector.initial.units[1].xp == 1 && sector.initial.units[1].cooldown == 90
     assert sector.initial.units[1].grenades == 0
@@ -77,13 +77,18 @@ test "supply officer spends one crate to restore mortar bombs" {
     assert army_deploy(mut sector, mut d, pos, 3) is .Some(17)
     assert army_deploy(mut sector, mut d, pos, 9) is .Some(18)
     sector.initial.units[1].special_ammo = 0
-    support_team(mut sector.initial.units, sector.grid)
+    support_team(mut sector.initial.units, sector.grid, 0, false, mut d)
     assert sector.initial.units[0].supply_stock == 19
     assert sector.initial.units[1].special_ammo == 6
     let targets: Vec<Soldier> = [Soldier { id: 21, pos: Point { x: 324.0, y: 200.0 }, health: 60.0 }]
-    let rng: u32 = 11
-    let score = mortar_fire(mut sector.initial.units[1], mut targets, mut sector.grid, 1, Point { x: 324.0, y: 200.0 }, mut rng)
-    assert score == 10 && sector.initial.units[1].special_ammo == 5
+    let b = Battle { attackers: move targets, rng: 11 }
+    mortar_fire(mut sector.initial.units[1], mut b, sector.grid, Point { x: 324.0, y: 200.0 })
+    b.tick = 65
+    projectiles(mut b, mut d, mut sector.grid, mut sector.initial.units)
+    assert b.attackers[0].health == 60.0
+    b.tick = 66
+    projectiles(mut b, mut d, mut sector.grid, mut sector.initial.units)
+    assert d.score == 10 && sector.initial.units[1].special_ammo == 5
     assert sector.initial.units[1].xp == 1 && sector.initial.units[1].cooldown == 480
 }
 

@@ -67,9 +67,9 @@ test "mortar pit reload and shell protection are restricted to mortarmen" {
     let d = Defense {}
     sector.grid.works.push(FieldWork { kind: 6, pos: p })
     sector.initial.units.push(Soldier { id: 3, pos: p, health: 82.0, specialty: 9, special_ammo: 2 })
-    let _score = mortar_fire(mut sector.initial.units[2], mut b.attackers, mut sector.grid, 1, Point { x: 300.0, y: 300.0 }, mut b.rng)
+    mortar_fire(mut sector.initial.units[2], mut b, sector.grid, Point { x: 300.0, y: 300.0 })
     assert sector.initial.units[2].cooldown == 336
-    support_blast(p, 9, mut d, mut sector, mut b)
+    support_blast(p, 9, false, mut d, mut sector, mut b)
     assert sector.initial.units[2].health == 36.5 && sector.initial.units[0].health <= 0.0
 }
 
@@ -194,6 +194,7 @@ test "area suppression checks range and uses a burst without damage" {
 }
 
 test "dispatched medic and supply officer ride the faster Jeep then resume delivery" {
+    let d = Defense {}
     let sector = army_fixture()
     let p = Point { x: 180.0, y: 180.0 }
     let goal = Point { x: 780.0, y: 180.0 }
@@ -203,14 +204,14 @@ test "dispatched medic and supply officer ride the faster Jeep then resume deliv
     sector.initial.units.push(Soldier { id: 4, pos: goal, health: 45.0, grenades: 0 })
     let _care = request_delivery(mut sector.initial.units, 3, 2, 0)
     let _supply = request_delivery(mut sector.initial.units, 3, 3, 0)
-    dispatch_team(mut sector.initial.units, sector.grid)
+    dispatch_team(mut sector.initial.units, sector.grid, false)
     jeep_routes(mut sector.initial.units, sector.grid, 0)
     assert sector.initial.units[0].transport_passengers == 2
     assert sector.initial.units[1].dropoff == 2 && sector.initial.units[2].dropoff == 2
     sector.initial.units[0].pos = goal
     jeep_routes(mut sector.initial.units, sector.grid, 300)
     assert sector.initial.units[1].dropoff == 0 && sector.initial.units[2].aboard == 0
-    support_team(mut sector.initial.units, sector.grid)
+    support_team(mut sector.initial.units, sector.grid, 0, false, mut d)
     assert sector.initial.units[3].health == 70.0 && sector.initial.units[3].grenades == 4
     assert sector.initial.units[2].supply_stock == 0
 }
@@ -246,4 +247,187 @@ test "legacy site migration and active duties survive save and reject corrupt he
     saved.sector.grid.works[0].health = 45.0
     saved.sector.initial.units[0].specialty = 0
     assert !valid_orders(saved.sector)
+}
+
+test "roster requests are FIFO and report pending active and depleted states" {
+    let sector = support_fixture()
+    let p = sector.initial.units[0].pos
+    sector.initial.units[0].health = 30.0
+    sector.initial.units[1].health = 50.0
+    assert delivery_reason(sector.initial.units, 0, 2) != ""
+    sector.initial.units.push(Soldier { id: 8, specialty: 2, health: 100.0, pos: p })
+    assert request_delivery(mut sector.initial.units, 1, 2, 0) == "Medic requested"
+    assert request_delivery(mut sector.initial.units, 0, 2, 0) == "Medic requested"
+    assert delivery_reason(sector.initial.units, 0, 2) == "Waiting in queue · #2"
+    dispatch_team(mut sector.initial.units, sector.grid, false)
+    assert sector.initial.units[2].dispatch_to == 4
+    assert request_delivery(mut sector.initial.units, 1, 2, 1) == "Medic assigned"
+    assert delivery_reason(sector.initial.units, 0, 2) == "Waiting in queue · #1"
+    sector.initial.units[0].grenades = 0
+    sector.initial.units.push(Soldier { id: 9, specialty: 3, health: 90.0, pos: p })
+    assert request_delivery(mut sector.initial.units, 0, 3, 1) == "No supply crates left"
+}
+
+test "veterans call automatically and comfort waits for a lull" {
+    let d = Defense {}
+    let sector = army_fixture()
+    let p = Point { x: 180.0, y: 180.0 }
+    sector.initial.units.push(Soldier { id: 1, specialty: 16, grenades: 0, health: 30.0, xp: 3, pos: p })
+    sector.initial.units.push(Soldier { id: 2, specialty: 2, health: 100.0, pos: p })
+    sector.initial.units.push(Soldier { id: 3, specialty: 3, health: 90.0, supply_stock: 2, pos: p })
+    automatic_calls(mut sector.initial.units, 10, 0, false, "heavyRain")
+    assert sector.initial.units[0].medical_request == 11 && sector.initial.units[0].ammo_request == 11
+    dispatch_team(mut sector.initial.units, sector.grid, false)
+    support_team(mut sector.initial.units, sector.grid, 10, false, mut d)
+    assert sector.initial.units[0].health == 55.0 && sector.initial.units[0].special_ammo == 6
+    assert !sector.initial.units[0].poncho && sector.initial.units[2].supply_stock == 1
+    sector.initial.units[2].cooldown = 0
+    dispatch_team(mut sector.initial.units, sector.grid, true)
+    support_team(mut sector.initial.units, sector.grid, 100, true, mut d)
+    assert sector.initial.units[0].poncho && sector.initial.units[2].supply_stock == 0
+}
+
+test "withdrawal frees the slot clears dispatch and protects the final soldier" {
+    let sector = support_fixture()
+    let b = Battle { rng: 10 }
+    sector.initial.units[1].dispatch_to = 1
+    assert withdraw_soldier(mut sector, mut b, 0)
+    assert sector.initial.units.len() == 1 && sector.initial.units[0].dispatch_to == 0
+    assert !withdraw_soldier(mut sector, mut b, 0)
+}
+
+test "engineer smoke blocks sight and satchel has a ten second fuse" {
+    let sector = support_fixture()
+    let b = Battle { rng: 11 }
+    let d = Defense {}
+    let p = sector.initial.units[0].pos
+    let goal = Point { x: 300.0, y: 180.0 }
+    assert field_equipment(mut sector, mut b, mut d, 0, 1564, goal) == "Smoke deployed"
+    assert !line_of_sight(sector.grid, p, goal, 2.0, 2.0)
+    assert field_equipment(mut sector, mut b, mut d, 0, 1564, goal) == "No smoke grenades left"
+    let _charge = field_equipment(mut sector, mut b, mut d, 0, 1565, p)
+    assert b.charges.len() == 1 && d.points == 17 && valid_demolition(b, sector.grid)
+    for _ in 0..299 { demolition_step(mut b, mut d, mut sector) }
+    assert sector.initial.units[0].health > 0.0
+    demolition_step(mut b, mut d, mut sector)
+    assert sector.initial.units[0].health <= 0.0
+}
+
+test "scouts spot passively and flame only reaches visible targets in the cone" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let p = Point { x: 180.0, y: 90.0 }
+    let b = Battle { rng: 11, attackers: [
+        Soldier { id: 5, pos: p, health: 70.0 },
+        Soldier { id: 6, pos: Point { x: 190.0, y: 110.0 }, health: 70.0 },
+        Soldier { id: 7, pos: Point { x: 220.0, y: 130.0 }, health: 70.0 }] }
+    sector.initial.units[0].specialty = 12
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 1)
+    assert b.attackers[0].spotted && !b.attackers[0].observed
+    sector.initial.units[0].specialty = 17
+    let _score = flame_cone(mut sector.initial.units[0], mut b.attackers, mut sector.grid, 1, p)
+    assert b.attackers[0].health == 46.0 && b.attackers[1].suppression == 28.0
+    assert b.attackers[2].health == 70.0 && b.attackers[2].suppression == 0.0
+}
+
+test "bounded patrol and crew packing respect role eligibility" {
+    let d = Defense {}
+    let sector = support_fixture()
+    let a = Point { x: 130.0, y: 130.0 }
+    let b = Point { x: 280.0, y: 280.0 }
+    sector.initial.units[0].specialty = 5
+    assert patrol_order(mut sector.initial.units[0], sector.grid, a, b) == "Patrol active"
+    for p in sector.initial.units[0].patrol { assert p.x >= a.x && p.y >= a.y && p.x <= b.x && p.y <= b.y }
+    sector.initial.units[0].specialty = 15
+    sector.initial.units[0].deployment_init = true
+    support_team(mut sector.initial.units, sector.grid, 0, false, mut d)
+    assert sector.initial.units[0].packing_ticks == 90
+}
+
+test "weapon delivery charges one crate and points on arrival and retains the issued firearm" {
+    let sector = army_fixture()
+    let d = Defense {}
+    let p = Point { x: 180.0, y: 180.0 }
+    sector.initial.units.push(Soldier { id: 1, specialty: 1, health: 115.0, pos: p, xp: 3 })
+    sector.initial.units.push(Soldier { id: 2, specialty: 3, health: 90.0, pos: p, supply_stock: 2 })
+    assert request_weapon(mut sector.initial.units, 0, 1, d.points, 1) == "Weapon delivery requested"
+    assert d.points == 22 && current_weapon(sector.initial.units[0]) == "mg"
+    dispatch_team(mut sector.initial.units, sector.grid, false)
+    support_team(mut sector.initial.units, sector.grid, 2, false, mut d)
+    assert d.points == 15 && sector.initial.units[1].supply_stock == 1
+    assert sector.initial.units[0].ammo_request == 0 && sector.initial.units[0].upgrade_ticks == 90
+    assert firearm(sector.initial.units[0]).burst == 5 && weapon_range(sector.initial.units[0]) == 330.0
+    assert improve_soldier(mut sector.initial.units[0], mut d, 1571) == "Suppressor"
+    assert improve_soldier(mut sector.initial.units[0], mut d, 1570) == "Specialization unavailable"
+    let save = Snapshot { sector: move sector, defense: d, battle: Battle { rng: 11 } }
+    let .Some(restored) = decode_snapshot(std.json.encode(save)) else { assert false; return }
+    let veteran = arrival_soldier(restored.sector.initial.units[0], p)
+    assert veteran.perk == "suppressor" && veteran.issued_weapon == "bren"
+}
+
+test "nearest free medic responds and field medics treat at extended range" {
+    let sector = army_fixture()
+    let d = Defense {}
+    let p = Point { x: 180.0, y: 180.0 }
+    sector.initial.units.push(Soldier { id: 1, specialty: 2, health: 100.0, pos: Point { x: 300.0, y: 180.0 } })
+    sector.initial.units.push(Soldier { id: 2, specialty: 2, health: 100.0, pos: Point { x: 240.0, y: 180.0 }, perk: "fieldMedic" })
+    sector.initial.units.push(Soldier { id: 3, health: 40.0, pos: p })
+    assert request_delivery(mut sector.initial.units, 2, 2, 0) == "Medic requested"
+    dispatch_team(mut sector.initial.units, sector.grid, false)
+    assert sector.initial.units[0].dispatch_to == 0 && sector.initial.units[1].dispatch_to == 3
+    support_team(mut sector.initial.units, sector.grid, 1, false, mut d)
+    assert sector.initial.units[2].health == 65.0
+}
+
+test "all eighteen roles have veteran choices and only resuppliable roles call for ammunition" {
+    let p = Point { x: 100.0, y: 100.0 }
+    for job in 0..army_count() {
+        let choices = specializations(job)
+        assert choices.len() >= 2 && choices.len() <= 4
+        let unit = Soldier { id: 1, specialty: job, role: army_role(job).chassis, pos: p, health: army_role(job).health, grenades: 0 }
+        assert !needs_delivery(unit, 2)
+        assert needs_delivery(unit, 3) == (job == 0 || job == 4 || job == 6 || job == 9 || job == 14 || job == 16 || job == 17)
+    }
+}
+
+test "radio specializations shorten the strike delay and artillery cooldown independently" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let b = Battle { rng: 11 }
+    let p = sector.initial.units[0].pos
+    sector.initial.units[1].perk = "forwardObserver"
+    sector.initial.units.push(Soldier { id: 8, specialty: 7, health: 90.0, pos: p, perk: "signalOfficer" })
+    let _strike = support_apply(9, p, mut d, mut sector, mut b)
+    assert d.support.artillery == 576 && d.support.artillery_impact == 523
+    for _ in 0..52 { support_tick(mut d, mut sector, mut b) }
+    assert sector.initial.units[0].health == 100.0
+    support_tick(mut d, mut sector, mut b)
+    assert sector.initial.units[0].health <= 0.0
+}
+
+test "command delay responds to radio disruption, officer range and veteran status" {
+    let sector = support_fixture()
+    let selected: Vec<u64> = [1]
+    assert command_delay(sector.initial.units, selected.view_of()) == 12
+    sector.initial.units[1].pinned = true
+    assert command_delay(sector.initial.units, selected.view_of()) == 54
+    sector.initial.units[1].pinned = false
+    sector.initial.units[1].specialty = 8
+    assert command_delay(sector.initial.units, selected.view_of()) == 35
+    sector.initial.units[1].pos = Point { x: 190.0, y: 180.0 }
+    assert command_delay(sector.initial.units, selected.view_of()) == 5
+    sector.initial.units[0].xp = 3
+    assert command_delay(sector.initial.units, selected.view_of()) == 3
+}
+
+test "rifle grenades travel before damaging both sides at impact" {
+    let sector = support_fixture()
+    let d = Defense {}
+    let goal = sector.initial.units[0].pos
+    let b = Battle { rng: 11, attackers: [Soldier { id: 7, pos: goal, health: 100.0 }],
+        grenades: [Grenade { pos: Point { x: 166.0, y: 180.0 }, goal, specialty: 16, owner: 4, damage: 65.0 }] }
+    projectiles(mut b, mut d, mut sector.grid, mut sector.initial.units)
+    assert !b.grenades[0].exploded && b.attackers[0].health == 100.0 && sector.initial.units[0].health == 100.0
+    projectiles(mut b, mut d, mut sector.grid, mut sector.initial.units)
+    assert b.grenades[0].exploded && b.attackers[0].health < 100.0 && sector.initial.units[0].health == 35.0
 }

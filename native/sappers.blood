@@ -28,6 +28,7 @@ priv struct SapperTeam {
 
 @derive(Copy, std.Json)
 priv struct DemolitionCharge {
+    friendly: bool = false
     id: u64 = 0
     unit_id: u64 = 0
     target: DemolitionTarget = DemolitionTarget {}
@@ -89,8 +90,8 @@ priv fn valid_demolition(b: Battle, grid: Grid) -> bool {
     }
     for i in 0..b.charges.len() {
         let charge = b.charges[i]
-        if charge.id == 0 || charge.unit_id == 0 || charge.ticks_remaining == 0 || charge.ticks_remaining > sapper_fuse_ticks() { return false }
-        if !demolition_target_valid(grid, charge.target) { return false }
+        if charge.id == 0 || charge.unit_id == 0 || charge.ticks_remaining == 0 || charge.ticks_remaining > (if charge.friendly { 300 } else { sapper_fuse_ticks() }) { return false }
+        if !charge.friendly && !demolition_target_valid(grid, charge.target) { return false }
         if charge.x < 0.0 || charge.x > width(grid) || charge.y < 0.0 || charge.y > height(grid) { return false }
         for j in 0..i { if b.charges[j].id == charge.id { return false } }
     }
@@ -469,13 +470,13 @@ priv fn demolish_bridge_at(mut grid: Grid, cell: u64) {
 }
 
 priv fn demolition_hits(mut team: Vec<Soldier>, mut grid: Grid, tick: u64,
-    pos: Point, damage: f64, radius: f64, suppression: f64, friendly: bool) -> u64 {
+    pos: Point, damage: f64, radius: f64, armor: f64, friendly: bool) -> u64 {
     let total: u64 = 0
     for i in 0..team.len() {
         let unit = team[i]
         if unit.health <= 0.0 || distance2(pos, unit.pos) > radius * radius { continue }
-        let scale: f64 = if is_vehicle_role(unit.role) { 1.5 } else { 1.0 }
-        team[i].suppression = std.num.min(30.0, team[i].suppression + suppression)
+        let scale: f64 = if is_vehicle_role(unit.role) { armor } else { 1.0 }
+        team[i].suppression = std.num.min(30.0, team[i].suppression + 100.0)
         team[i].health -= damage * scale
         if team[i].health <= 0.0 {
             record_wreck(mut grid, team[i], tick)
@@ -488,12 +489,13 @@ priv fn demolition_hits(mut team: Vec<Soldier>, mut grid: Grid, tick: u64,
 priv fn detonate_demolition_charge(mut b: Battle, mut d: Defense, mut sector: Sector, charge: DemolitionCharge) {
     let pos = Point { x: charge.x, y: charge.y }
     let target = charge.target
-    if demolition_target_present(sector.grid, target) {
+    if !charge.friendly && demolition_target_present(sector.grid, target) {
         if target.kind == 4 { let _removed = remove_work_by_id(mut sector.grid, target.id) }
         else if target.kind == 5 { demolish_bridge_at(mut sector.grid, target.id) }
     }
     let radius = sapper_blast_radius()
-    let damage = sapper_blast_damage()
+    let damage = if charge.friendly { 260.0 } else { sapper_blast_damage() }
+    let armor: f64 = if charge.friendly { 2.0 } else { 1.5 }
     scorch(mut sector.grid, pos)
     damage_works(mut sector.grid, pos, radius, damage)
     let collapsed: Vec<u64> = []
@@ -514,8 +516,8 @@ priv fn detonate_demolition_charge(mut b: Battle, mut d: Defense, mut sector: Se
         d.score += collapse_team(mut b.attackers, mut sector.grid, index, centre, false, b.tick, mut b.rng)
     }
     blast_trees(mut sector.grid, pos, damage, radius)
-    b.losses += demolition_hits(mut sector.initial.units, mut sector.grid, b.tick, pos, damage, radius, 100.0, true)
-    d.score += demolition_hits(mut b.attackers, mut sector.grid, b.tick, pos, damage, radius, 100.0, false)
+    b.losses += demolition_hits(mut sector.initial.units, mut sector.grid, b.tick, pos, damage, radius, armor, true)
+    d.score += demolition_hits(mut b.attackers, mut sector.grid, b.tick, pos, damage, radius, armor, false)
 }
 
 priv fn wire_distance(w: FieldWork, p: Point) -> f64 {
@@ -681,7 +683,7 @@ priv fn sapper_draw(battle: Battle, grid: Grid, view: Orbit) needs { Desktop } {
         let y = p.y.to_f32()
         Desktop.rect(x - 5.0, y - 4.0, 10.0, 8.0, 0x985849)
         Desktop.rect(x - 1.0, y - 7.0, 2.0, 4.0, 0xff6947)
-        let fraction = std.num.min(1.0, charge.ticks_remaining.to_f32() / 240.0)
+        let fraction = std.num.min(1.0, charge.ticks_remaining.to_f32() / (if charge.friendly { 300.0 } else { 240.0 }))
         let steps = (fraction * 24.0).to_u64()
         for i in 0..steps {
             let angle = -1.5707963 + i.to_f64() * 6.2831853 / 24.0

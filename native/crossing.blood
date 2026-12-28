@@ -47,7 +47,8 @@ priv fn cross_north(mut b: Battle, mut sector: Sector, mut d: Defense) {
 priv fn arrival_soldier(unit: Soldier, pos: Point) -> Soldier {
     Soldier { id: unit.id, pos, lane: pos.x, health: unit.health,
         role: unit.role, specialty: unit.specialty, identity_seed: unit.identity_seed,
-        headlights_on: unit.headlights_on,
+        headlights_on: unit.headlights_on, perk: unit.perk.clone(), issued_weapon: unit.issued_weapon.clone(), fire_order: unit.fire_order,
+        aim_level: unit.aim_level, reload_level: unit.reload_level, damage_level: unit.damage_level,
         training_waves: unit.training_waves, grenades: army_role(unit.specialty).grenades,
         special_ammo: ammo_capacity(unit.specialty), supply_stock: if unit.specialty == 3 { 20 } else { 0 },
         xp: unit.xp, training: unit.training, stamina: unit.stamina,

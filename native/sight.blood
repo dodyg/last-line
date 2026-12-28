@@ -173,6 +173,13 @@ priv fn foliage_factor(grid: Grid, a: Point, b: Point) -> f64 {
 }
 
 priv fn line_of_sight(grid: Grid, a: Point, b: Point, from_eye: f64, to_eye: f64) -> bool {
+    for cloud in grid.smokes {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let t = std.num.clamp(((cloud.pos.x - a.x) * dx + (cloud.pos.y - a.y) * dy) /
+            std.num.max(0.0001, dx * dx + dy * dy), 0.0, 1.0)
+        if distance2(cloud.pos, Point { x: a.x + t * dx, y: a.y + t * dy }) <= 5184.0 { return false }
+    }
     let distance = std.f64.sqrt(distance2(a, b))
     if !grid.elevation.heights.is_empty() {
         let steps = std.num.max(1, std.f64.ceil(distance / (grid.elevation.cell.to_f64() / 2.0)).to_u64())
@@ -205,14 +212,18 @@ priv fn can_see(shooter: Soldier, target: Soldier, grid: Grid, tick: u64) -> boo
 
 priv fn sees_at_range(shooter: Soldier, target: Soldier, grid: Grid, tick: u64, reach: f64) -> bool {
     if target.aboard != 0 || shooter.aboard != 0 || target.health <= 0.0 { return false }
+    if shooter.building_site != 0 && shooter.building_site == target.building_site { return true }
     if !line_of_sight(grid, shooter.pos, target.pos, eye_height(grid, shooter), eye_height(grid, target)) { return false }
     let sight = reach * grid.visibilityMult
-    let visible = sight * foliage_factor(grid, shooter.pos, target.pos)
+    let spotted = shooter.specialty == 12 || target.spotted
+    let foliage = foliage_factor(grid, shooter.pos, target.pos)
+    let visible = sight * (if spotted { std.num.max(0.85, foliage) } else { foliage })
     if is_vehicle_role(target.role) && day_night_night(tick, grid.day_night_start) {
         visible *= if target.headlights_on { 1.25 } else { 0.75 }
     }
-    if visible > 0.0 && target.revealed_until <= tick {
+    if !spotted && visible > 0.0 && target.revealed_until <= tick {
         visible /= target.training.stealth
+        if target.perk == "camouflage" { visible *= 0.75 }
     }
     visible > 0.0 && distance2(shooter.pos, target.pos) <= visible * visible
 }
@@ -226,6 +237,20 @@ priv fn target_threat(target: Soldier, friendly: bool) -> f64 {
 }
 
 priv fn acquire(shooter: Soldier, targets: Vec<Soldier>, grid: Grid, tick: u64, friendly: bool) -> u64 {
+    if shooter.building_site != 0 {
+        for i in 0..targets.len() {
+            if targets[i].health > 0.0 && targets[i].building_site == shooter.building_site { return i }
+        }
+    }
+    if friendly && (shooter.fire_order == 1 || shooter.fire_order == 2) {
+        let priority = targets.len()
+        for i in 0..targets.len() {
+            if shooter.fire_order == 1 && !is_vehicle_role(targets[i].role) { continue }
+            if targets[i].pos.y < 0.0 || !can_see(shooter, targets[i], grid, tick) { continue }
+            if priority == targets.len() || targets[i].pos.y > targets[priority].pos.y { priority = i }
+        }
+        if priority < targets.len() { return priority }
+    }
     if friendly && shooter.specialty == 5 {
         for i in 0..targets.len() {
             if targets[i].observed && targets[i].pos.y >= 0.0 && can_see(shooter, targets[i], grid, tick) { return i }

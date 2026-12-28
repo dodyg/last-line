@@ -16,13 +16,16 @@ priv fn restore_personnel(mut team: Vec<Soldier>, seed: u32) -> bool {
     true
 }
 
-priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
+priv fn support_team(mut team: Vec<Soldier>, grid: Grid, tick: u64, lull: bool, mut d: Defense) {
     let rallied: Vec<u64> = []
     for i in 0..team.len() {
         if team[i].aboard != 0 || team[i].health <= 0.0 { continue }
         let job = team[i].specialty
         if job == 13 || job == 15 {
             if team[i].pinned || !team[i].route.is_empty() {
+                if !team[i].route.is_empty() && team[i].deployment_init && team[i].deployment_ticks == 0 {
+                    team[i].packing_ticks = if job == 13 { 60 } else { 90 }
+                }
                 team[i].deployment_init = false
                 team[i].burst_remaining = 0
             }
@@ -48,7 +51,9 @@ priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
         for j in 0..team.len() {
             if i == j || team[j].aboard != 0 || team[j].health <= 0.0 || is_vehicle_role(team[j].role) { continue }
             if team[i].dispatch_to != 0 && team[i].dispatch_to != team[j].id { continue }
-            if !needs_delivery(team[j], job) { continue }
+            if team[j].order is .Some(_) || team[i].building_site != team[j].building_site { continue }
+            if team[i].dispatch_to == 0 && (if job == 2 { team[j].medical_request } else { team[j].ammo_request }) != 0 { continue }
+            if !needs_delivery(team[j], job) && !(job == 3 && lull && team[j].comfort_item != 0 && team[i].dispatch_to == team[j].id) { continue }
             let dist = distance2(pos, team[j].pos)
             if dist <= nearest {
                 best = j
@@ -56,7 +61,8 @@ priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
             }
         }
         if best == team.len() { continue }
-        if nearest > (if job == 2 { 1764.0 } else { 1296.0 }) {
+        let reach = delivery_range(team[i])
+        if nearest > reach * reach {
             if job == 2 && team[i].building_site == 0 {
                 let path = route(grid, pos, team[best].pos)
                 team[i].route = move path
@@ -65,13 +71,32 @@ priv fn support_team(mut team: Vec<Soldier>, grid: Grid) {
         }
         let spec = army_role(team[best].specialty)
         if job == 2 {
-            let amount = std.num.min(25.0, spec.health - team[best].health)
+            let amount = std.num.min(if team[i].perk == "surgeon" { 37.5 } else { 25.0 }, spec.health - team[best].health)
             team[best].health += amount
             if amount >= 15.0 { team[i].xp += 1 }
         } else {
-            team[i].supply_stock -= 1
-            team[best].grenades = spec.grenades
-            team[best].special_ammo = ammo_capacity(team[best].specialty)
+            if team[best].pending_weapon != "" {
+                let price = issue_price(team[best].pending_weapon)
+                if d.points < price || team[best].pinned || team[best].upgrade_ticks != 0 || team[best].order is .Some(_) { continue }
+                d.points -= price
+                team[i].supply_stock -= 1
+                team[best].issued_weapon = team[best].pending_weapon.clone()
+                team[best].pending_weapon = ""
+                team[best].upgrade_ticks = 90
+                team[best].burst_remaining = 0
+                team[best].shot_timer = 0
+                team[best].target_id = 0
+                team[best].cooldown = reload_ticks(team[best], firearm(team[best]).reload, grid)
+            }
+            if team[i].supply_stock > 0 && needs_delivery(team[best], job) {
+                team[i].supply_stock -= 1
+                team[best].grenades = spec.grenades
+                team[best].special_ammo = ammo_capacity(team[best].specialty)
+            }
+            if lull && team[best].comfort_item != 0 && team[i].supply_stock > 0 {
+                team[i].supply_stock -= 1
+                deliver_comfort(mut team[best], tick)
+            }
         }
         if !needs_delivery(team[best], job) {
             if job == 2 { team[best].medical_request = 0 } else { team[best].ammo_request = 0 }
@@ -92,8 +117,8 @@ priv fn specialist_blast(mut shooter: Soldier, mut targets: Vec<Soldier>, mut gr
             record_wreck(mut grid, targets[i], tick)
             shooter.xp += 1
             score += kill_value(targets[i].role)
-        } else if shooter.specialty == 9 {
-            targets[i].suppression = std.num.min(30.0, targets[i].suppression + 28.0)
+        } else if shooter.specialty == 9 || shooter.specialty == 16 {
+            targets[i].suppression = std.num.min(30.0, targets[i].suppression + (if shooter.specialty == 9 { 28.0 } else { 30.0 }))
         }
     }
     score
@@ -102,25 +127,65 @@ priv fn specialist_blast(mut shooter: Soldier, mut targets: Vec<Soldier>, mut gr
 priv fn mortar_goal(unit: Soldier, allies: Vec<Soldier>, targets: Vec<Soldier>) -> Option<Point> {
     if unit.cooldown > 0 { return .None }
     let fallback: Option<Point> = .None
+    let priority: u64 = 0
+    let best_id = std.u64.MAX
     for enemy in targets {
         let d = distance2(unit.pos, enemy.pos)
         if enemy.health <= 0.0 || enemy.pos.y < 0.0 || d < 120.0 * 120.0 || d > 1560.0 * 1560.0 { continue }
         let safe = for ally in allies {
             if ally.health > 0.0 && distance2(ally.pos, enemy.pos) <= 66.0 * 66.0 { break false }
         } else { true }
-        if safe && enemy.observed { return .Some(enemy.pos) }
+        if safe && enemy.observed {
+            let score: u64 = if enemy.role == 2 || enemy.role == 4 || enemy.role == 6 || enemy.role >= 7 { 2 } else { 0 }
+            for contact in targets {
+                if contact.health > 0.0 && contact.pos.y >= 0.0 && distance2(contact.pos, enemy.pos) <= 3969.0 { score += 3 }
+            }
+            if score > priority || (score == priority && enemy.id < best_id) {
+                priority = score
+                best_id = enemy.id
+                fallback = .Some(enemy.pos)
+            }
+        }
         if safe && fallback is .None { fallback = .Some(enemy.pos) }
     }
     fallback
 }
 
-priv fn mortar_fire(mut unit: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, tick: u64, goal: Point, mut rng: u32) -> u64 {
-    let angle = random(mut rng) * 6.283185307179586
-    let spread = random(mut rng) * 24.0
-    let at = Point { x: goal.x + std.f64.cos(angle) * spread, y: goal.y + std.f64.sin(angle) * spread }
+priv fn mortar_fire(mut unit: Soldier, mut b: Battle, grid: Grid, goal: Point) {
+    let spotted = for enemy in b.attackers {
+        if enemy.spotted && distance2(goal, enemy.pos) < 0.01 { break true }
+    } else { false }
+    let angle = random(mut b.rng) * 6.283185307179586
+    let spread = random(mut b.rng) * (if spotted { 12.0 } else { 24.0 })
+    let at = Point { x: std.num.clamp(goal.x + std.f64.cos(angle) * spread, 2.0, width(grid) - 2.0),
+        y: std.num.clamp(goal.y + std.f64.sin(angle) * spread, 2.0, height(grid) - 2.0) }
     unit.special_ammo -= 1
     unit.cooldown = if in_work(grid, unit.pos, 6) { 336 } else { 480 }
     unit.flash = 4
     unit.firing_at = .Some(at)
-    specialist_blast(mut unit, mut targets, mut grid, tick, at, 42.0, 62.0, 1.0, std.u64.MAX)
+    b.grenades.push(Grenade { pos: unit.pos, goal: at, owner: unit.id, specialty: 9, landing: b.tick + 66,
+        damage: 62.0 * (1.0 + 0.12 * unit.damage_level.to_f64()) })
+}
+
+priv fn flame_cone(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, tick: u64, goal: Point) -> u64 {
+    let weapon = army_weapon(17)
+    weapon.damage *= 1.0 + 0.12 * shooter.damage_level.to_f64()
+    if shooter.perk == "suppressor" { weapon.suppression *= 1.5 }
+    let reach = std.f64.sqrt(distance2(shooter.pos, goal))
+    let score: u64 = 0
+    for victim in mut targets {
+        let distance = std.f64.sqrt(distance2(shooter.pos, victim.pos))
+        let dot = (goal.x - shooter.pos.x) * (victim.pos.x - shooter.pos.x) + (goal.y - shooter.pos.y) * (victim.pos.y - shooter.pos.y)
+        // Half-angle of 20 degrees, limited by the aimed distance.
+        if distance > reach + enemy_radius(victim.role) || dot < 0.9396926208 * reach * distance ||
+            victim.pos.y < 0.0 || !can_see(shooter, victim, grid, tick) ||
+            wall_between(shooter.pos, victim.pos, grid, shooter, victim) != std.u64.MAX { continue }
+        victim.health -= weapon.damage * (if is_vehicle_role(victim.role) { weapon.armor } else { 1.0 })
+        if victim.health <= 0.0 {
+            record_wreck(mut grid, victim, tick)
+            shooter.xp += 1
+            score += kill_value(victim.role)
+        } else { victim.suppression = std.num.min(30.0, victim.suppression + weapon.suppression) }
+    }
+    score
 }

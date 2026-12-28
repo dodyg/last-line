@@ -84,9 +84,18 @@ priv fn repair_nearby(mut u: Soldier, mut d: Defense, mut grid: Grid) {
 }
 
 priv fn duties(mut team: Vec<Soldier>, mut enemies: Vec<Soldier>, mut grid: Grid, mut d: Defense, tick: u64) {
-    for enemy in mut enemies { enemy.observed = false }
+    for enemy in mut enemies {
+        enemy.observed = false
+        enemy.spotted = false
+        enemy.illuminated = d.support.light_ticks > 0 && distance2(enemy.pos, d.support.light) <= 32400.0
+    }
     for i in 0..team.len() {
         if team[i].role_cooldown > 0 { team[i].role_cooldown -= 1 }
+        if team[i].specialty == 12 && team[i].health > 0.0 && !team[i].pinned && team[i].aboard == 0 {
+            for enemy in mut enemies {
+                if enemy.pos.y >= 0.0 && sees_at_range(team[i], enemy, grid, tick, 420.0) { enemy.spotted = true }
+            }
+        }
         if !team[i].duty { continue }
         let job = team[i].specialty
         let p = team[i].pos
@@ -111,6 +120,7 @@ priv fn duties(mut team: Vec<Soldier>, mut enemies: Vec<Soldier>, mut grid: Grid
             let radius: f64 = if team[i].building_site != 0 { 620.0 } else { 540.0 }
             for enemy in mut enemies {
                 if enemy.health <= 0.0 || enemy.pos.y < 0.0 || !sees_at_range(team[i], enemy, grid, tick, radius) { continue }
+                enemy.spotted = true
                 enemy.observed = true
                 if tick % 30 == 0 {
                     enemy.report_pos = enemy.pos
@@ -142,7 +152,8 @@ priv fn duties(mut team: Vec<Soldier>, mut enemies: Vec<Soldier>, mut grid: Grid
 priv fn area_fire(mut u: Soldier, mut targets: Vec<Soldier>, grid: Grid, tick: u64) {
     let p = u.duty_target
     if !update_crew(mut u, .Some(p), false) || u.cooldown > 0 || u.shot_timer > 0 || !visible_ground(u, p, grid) { return }
-    let weapon = army_weapon(u.specialty)
+    let weapon = firearm(u)
+    if u.perk == "suppressor" { weapon.suppression *= 1.5 }
     if u.burst_remaining == 0 { u.burst_remaining = weapon.burst }
     u.burst_remaining -= 1
     u.shot_timer = weapon.interval
@@ -155,4 +166,31 @@ priv fn area_fire(mut u: Soldier, mut targets: Vec<Soldier>, grid: Grid, tick: u
         if is_vehicle_role(enemy.role) || distance2(enemy.pos, p) > 3025.0 || !can_see(u, enemy, grid, tick) { continue }
         enemy.suppression = std.num.min(30.0, enemy.suppression + weapon.suppression * 0.75)
     }
+}
+
+priv fn carries_smoke(job: u64) -> bool { job == 0 || job == 6 || job == 14 }
+
+priv fn field_equipment(mut sector: Sector, mut b: Battle, mut d: Defense, i: u64, key: i32, p: Point) -> str {
+    let u = sector.initial.units[i]
+    if u.health <= 0.0 || u.pinned || u.aboard != 0 { return "Soldier unavailable" }
+    if p.x < 4.0 || p.y < 4.0 || p.x > width(sector.grid) - 4.0 || p.y > height(sector.grid) - 4.0 {
+        return "Choose a position inside the battlefield"
+    }
+    if key == 1564 {
+        if !carries_smoke(u.specialty) || u.smoke_used { return "No smoke grenades left" }
+        if distance2(u.pos, p) > 48400.0 { return "Throw smoke within 220 px" }
+        sector.initial.units[i].smoke_used = true
+        sector.grid.smokes.push(SmokeCloud { pos: p })
+        return "Smoke deployed"
+    }
+    if u.specialty != 6 || u.building_site != 0 || u.order is .Some(_) { return "Select an engineer outside a building" }
+    for w in sector.grid.works { if w.builder == u.id && w.remaining > 0 { return "Engineer is building" } }
+    for charge in b.charges { if charge.friendly && charge.unit_id == u.id { return "Fuse already burning" } }
+    if d.points < 5 { return "Satchel needs 5 points" }
+    if distance2(u.pos, p) > 1296.0 { return "Plant within 36 px of the engineer" }
+    d.points -= 5
+    b.charges.push(DemolitionCharge { id: sector.initial.nextEntityId, friendly: true,
+        unit_id: u.id, x: p.x, y: p.y, ticks_remaining: 300 })
+    sector.initial.nextEntityId += 1
+    "Satchel armed · 10 seconds to move clear"
 }

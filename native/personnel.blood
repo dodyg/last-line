@@ -97,3 +97,118 @@ priv fn army_weapon(index: u64) -> ArmyWeapon {
     ArmyWeapon { damage: 34.0, reach: 280.0, accuracy: 0.62, reload: 42.0,
         suppression: 6.0, radius: 55.0, armor: 0.25 }
 }
+
+// Keep the saved specialization names compatible with the browser roster.
+priv fn specializations(job: u64) -> Vec<str> {
+    match job {
+        1 => ["steadyAim", "suppressor", "forcedMarch", "camouflage"]
+        2 => ["fieldMedic", "surgeon", "forcedMarch", "camouflage"]
+        4 => ["tankHunter", "fastReload", "forcedMarch", "camouflage"]
+        6 => ["rapidBuilder", "heavyCharges", "forcedMarch", "camouflage"]
+        7 => ["forwardObserver", "signalOfficer", "forcedMarch", "camouflage"]
+        9 => ["forcedMarch", "camouflage"]
+        10 => ["steadyAim", "fastReload", "suppressor", "forcedMarch"]
+        11 => ["forcedMarch", "camouflage"]
+        12 => ["steadyAim", "forcedMarch", "camouflage"]
+        13 => ["steadyAim", "suppressor", "fastReload"]
+        15 => ["tankHunter", "fastReload", "steadyAim"]
+        16 => ["steadyAim", "fastReload", "forcedMarch"]
+        17 => ["suppressor", "fastReload", "forcedMarch"]
+        _ => ["steadyAim", "fastReload", "forcedMarch", "camouflage"]
+    }
+}
+
+priv fn perk_title(perk: str) -> str {
+    if perk == "steadyAim" { return "Steady aim" }
+    if perk == "fastReload" { return "Fast reload" }
+    if perk == "tankHunter" { return "Tank hunter" }
+    if perk == "fieldMedic" { return "Field medic" }
+    if perk == "surgeon" { return "Surgeon" }
+    if perk == "rapidBuilder" { return "Rapid builder" }
+    if perk == "heavyCharges" { return "Heavy charges" }
+    if perk == "forwardObserver" { return "Forward observer" }
+    if perk == "signalOfficer" { return "Signal officer" }
+    if perk == "suppressor" { return "Suppressor" }
+    if perk == "forcedMarch" { return "Forced march" }
+    "Camouflage"
+}
+
+priv fn upgrade_level(u: Soldier, key: i32) -> u64 {
+    if key == 1574 { u.aim_level } else if key == 1575 { u.reload_level } else { u.damage_level }
+}
+
+priv fn upgrade_price(u: Soldier, key: i32) -> u64 {
+    (if key == 1576 { 6 } else { 5 }) + 3 * upgrade_level(u, key)
+}
+
+priv fn improve_soldier(mut u: Soldier, mut d: Defense, key: i32) -> str {
+    if key < 1574 {
+        let choices = specializations(u.specialty)
+        let choice = (key - 1570).to_u64()
+        if u.xp < 3 || u.perk != "" || choice >= choices.len() { return "Specialization unavailable" }
+        u.perk = choices[choice].clone()
+        return perk_title(u.perk)
+    }
+    if u.specialty == 2 || u.specialty == 11 || upgrade_level(u, key) >= 3 { return "Upgrade unavailable" }
+    if u.upgrade_ticks > 0 { return "Already fitting an upgrade" }
+    let cost = upgrade_price(u, key)
+    if d.points < cost { return "Upgrade needs $cost points" }
+    d.points -= cost
+    if key == 1574 { u.aim_level += 1 }
+    else if key == 1575 { u.reload_level += 1 }
+    else { u.damage_level += 1 }
+    u.upgrade_ticks = 90
+    "Fitting upgrade · 3 seconds"
+}
+
+priv fn weapon_choices(job: u64) -> Vec<str> {
+    if job == 1 { return ["mg", "bren"] }
+    if job != 0 && job != 3 && job != 5 && job != 6 && job != 7 && job != 8 && job != 12 && job != 14 { return [] }
+    let choices: Vec<str> = ["rifle", "scout_carbine", "thompson", "sten", "m3", "springfield", "lee_enfield"]
+    if job == 5 { choices.push("sniper") }
+    choices
+}
+
+priv fn current_weapon(u: Soldier) -> str {
+    if u.issued_weapon != "" { return u.issued_weapon.clone() }
+    match u.specialty {
+        1 => "mg"
+        5 => "sniper"
+        6 => "sten"
+        7 => "sten"
+        12 => "scout_carbine"
+        14 => "thompson"
+        _ => "rifle"
+    }
+}
+
+priv fn issue_price(name: str) -> u64 {
+    if name == "mg" { 6 } else if name == "bren" { 7 } else if name == "sniper" { 8 }
+    else if name == "thompson" { 4 } else if name == "sten" || name == "m3" || name == "scout_carbine" { 2 }
+    else { 3 }
+}
+
+priv fn weapon_title(name: str) -> str {
+    if name == "mg" { "BAR" } else if name == "bren" { "Bren" } else if name == "sniper" { "M1903A4" }
+    else if name == "thompson" { "Thompson" } else if name == "sten" { "STEN" } else if name == "m3" { "M3" }
+    else if name == "scout_carbine" { "M1 Carbine" } else if name == "springfield" { "Springfield" }
+    else if name == "lee_enfield" { "Lee-Enfield" } else { "M1 Garand" }
+}
+
+priv fn firearm(u: Soldier) -> ArmyWeapon {
+    let name = u.issued_weapon
+    if name == "" { return army_weapon(equipped(u)) }
+    if name == "mg" { return army_weapon(1) }
+    if name == "sniper" { return army_weapon(5) }
+    if name == "scout_carbine" { return army_weapon(12) }
+    if name == "sten" { return army_weapon(6) }
+    if name == "thompson" { return army_weapon(14) }
+    if name == "bren" { return ArmyWeapon { damage: 17.0, reach: 330.0, accuracy: 0.6, reload: 114.0,
+        burst: 5, interval: 3, suppression: 7.0, radius: 68.0, armor: 0.18 } }
+    if name == "m3" { return ArmyWeapon { damage: 12.0, reach: 165.0, accuracy: 0.57, reload: 90.0,
+        burst: 8, interval: 4, suppression: 4.0, radius: 48.0, armor: 0.15 } }
+    let rifle = army_weapon(0)
+    if name == "springfield" { rifle.reach = 305.0; rifle.accuracy = 0.7; rifle.reload = 78.0 }
+    if name == "lee_enfield" { rifle.reach = 300.0; rifle.accuracy = 0.68; rifle.reload = 66.0 }
+    rifle
+}

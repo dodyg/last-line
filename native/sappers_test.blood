@@ -88,7 +88,7 @@ test "searching sapper cuts barbed wire and clears the work" {
     let sapper = Soldier { id: 51, role: 3, pos: Point { x: 300.0, y: 240.0 }, health: 75.0 }
     for i in 0..179 {
         assert sapper_wire_behavior(mut sapper, mut grid, 1)
-        assert grid.works.len() == 1 && grid.works[0].cut_ticks == i + 1
+        assert grid.works.len() == 1 && grid.works[0].cut_ticks.to_u64() == i + 1
     }
     assert sapper_wire_behavior(mut sapper, mut grid, 1)
     assert grid.works.is_empty()

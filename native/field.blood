@@ -133,6 +133,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
     let selected: Vec<u64> = []
     let saved_routes: Vec<Vec<Point>> = []
     let saved_running: Vec<bool> = []
+    let staged: Vec<u64> = []
     let camera = sector_camera(sector.grid)
     let scene = Scene {}
     Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
@@ -348,6 +349,57 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             page = 1450
             key = 0
         }
+        if page == 0 && ui.soldier_menu != 0 && key != 0 {
+            let keep = false
+            let menu_action = (key >= 1561 && key <= 1567) || (key >= 1570 && key <= 1578) || (key >= 1580 && key <= 1587)
+            if menu_action && !paused && !planning && d.integrity > 0 {
+                for i in 0..sector.initial.units.len() {
+                    let id = sector.initial.units[i].id
+                    if id != ui.soldier_menu || sector.initial.units[i].health <= 0.0 { continue }
+                    if key == 1578 {
+                        ui.armory = !ui.armory
+                        ui.confirm_withdraw = false
+                        keep = true
+                    } else if key >= 1580 {
+                        note = request_weapon(mut sector.initial.units, i, (key - 1580).to_u64(), d.points, battle.tick)
+                        dirty = true
+                    } else if key >= 1570 && key <= 1576 {
+                        note = improve_soldier(mut sector.initial.units[i], mut d, key)
+                        dirty = true
+                    } else if key == 1577 && sector.initial.units[i].building_site != 0 {
+                        let _left = leave_building(mut sector.initial.units[i], sector.grid)
+                        dirty = true
+                    } else if key == 1567 {
+                        cycle_fire_order(mut sector.initial.units[i])
+                        keep = true
+                        ui.confirm_withdraw = false
+                        dirty = true
+                    } else if key == 1566 && !sector.initial.units[i].patrol.is_empty() {
+                        sector.initial.units[i].patrol.clear()
+                        sector.initial.units[i].route.clear()
+                        note = "Patrol cancelled"
+                        dirty = true
+                    } else if key >= 1564 {
+                        ui.operator_id = id
+                        ui.placing = key
+                    } else if key == 1563 {
+                        if !ui.confirm_withdraw { ui.confirm_withdraw = true; keep = true }
+                        else if withdraw_soldier(mut sector, mut battle, i) {
+                            if selected_id(selected.view_of(), id) { selected = choose_selection(selected.view_of(), .Some(id), true) }
+                            note = "Soldier withdrawn"
+                            dirty = true
+                        }
+                    } else {
+                        note = request_delivery(mut sector.initial.units, i, (key - 1559).to_u64(), battle.tick)
+                        dirty = true
+                    }
+                    note_until = now + 2500.0
+                    break
+                }
+            }
+            if !keep { ui.soldier_menu = 0; ui.confirm_withdraw = false; ui.armory = false }
+            if key == 27 || key == 1 || key == 2 || key == 1803 || key == 1560 || menu_action { key = 0 }
+        }
         let adjusting = ui.tools == 1512 && ((key >= 1550 && key <= 1553) || key == 43 || key == 45 || key == 48)
         if key != 0 && key != 27 && (key < 1510 || key > 1512) && !adjusting { ui.tools = 0 }
         if page != 0 {
@@ -392,10 +444,18 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         else if key == 1801 && ui.tab == 1500 && ui.offset + 6 < sector.initial.units.len() { ui.offset += 1 }
         else if key >= 1510 && key <= 1512 {
             ui.tools = if ui.tools == key { 0 } else { key }
+        } else if key >= 2300 && key < 2328 {
+            let index = (key - 2300).to_u64()
+            if index < sector.initial.units.len() { ui.soldier_menu = sector.initial.units[index].id }
+            ui.placing = 0
+            key = 0
         } else if key >= 2000 && key < 2028 {
             let index = (key - 2000).to_u64()
             ui.placing = 0
             if index < sector.initial.units.len() && sector.initial.units[index].health > 0.0 {
+                if !Desktop.shift() && selected.len() == 1 && selected[0] == sector.initial.units[index].id {
+                    ui.soldier_menu = selected[0]
+                }
                 let next = choose_selection(selected.view_of(), .Some(sector.initial.units[index].id), Desktop.shift())
                 selected = next
                 let id = sector.initial.units[index].id
@@ -476,14 +536,24 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         if key == 32 && !planning { paused = !paused }
         if paused || key == 112 || key == 1002 { ui.placing = 0 }
         let running = d.integrity > 0 && !paused && page == 0
+        if key == 1579 { ui.command_link = !ui.command_link }
         if key == 112 && d.integrity > 0 {
             if planning {
                 planning = false
                 saved_routes.clear()
                 saved_running.clear()
+                let delay = if ui.command_link { command_delay(sector.initial.units, staged.view_of()) } else { 0 }
+                for unit in mut sector.initial.units {
+                    if selected_id(staged.view_of(), unit.id) {
+                        unit.patrol.clear()
+                        unit.order_delay = delay
+                        if unit.fire_order == 4 { unit.fire_order = 0 }
+                    }
+                }
                 note = "Orders active"
             } else {
                 planning = true
+                staged.clear()
                 saved_routes.clear()
                 saved_running.clear()
                 for unit in sector.initial.units {
@@ -556,6 +626,14 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             for u in mut sector.initial.units {
                 if selected_id(selected.view_of(), u.id) {
                     u.route.clear()
+                    if planning {
+                        if !selected_id(staged.view_of(), u.id) { staged.push(u.id) }
+                    } else {
+                        u.order = .None
+                        u.order_delay = 0
+                        u.patrol.clear()
+                    }
+                    if !planning && u.fire_order == 4 { u.fire_order = 0 }
                     u.running = false
                     dirty = true
                 }
@@ -590,6 +668,18 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         let world_pointer = if gate { pointer } else { world(camera, pointer) }
         let pos = pick_ground(sector.grid, world_pointer, scene.orbit)
         if pos.x < 0.0 || pos.x >= width(sector.grid) || pos.y < 0.0 || pos.y >= height(sector.grid) { inside = false }
+        if ((key >= 1564 && key <= 1568) || key == 1577) && inside && running && !planning {
+            for i in 0..sector.initial.units.len() {
+                if sector.initial.units[i].id != ui.operator_id || sector.initial.units[i].health <= 0.0 { continue }
+                if key == 1566 { ui.corner = pos; ui.placing = 1568 }
+                else if key == 1568 { note = patrol_order(mut sector.initial.units[i], sector.grid, ui.corner, pos) }
+                else if key == 1577 { note = enter_structure(mut sector.initial.units[i], sector.grid, battle.attackers, pos) }
+                else { note = field_equipment(mut sector, mut battle, mut d, i, key, pos) }
+                dirty = true
+                note_until = now + 2800.0
+                break
+            }
+        }
         if key == 1 && inside && running {
             let clicked: Option<u64> = .None
             for unit in sector.initial.units {
@@ -664,6 +754,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             let double = is_double_right(now, last_right, pos.x, pos.y, right_x, right_y)
             if snap(sector.grid, pos, 2) is .Some(goal) {
                 let crossing = captured(d, sector)
+                let delay = if ui.command_link && !planning { command_delay(sector.initial.units, selected.view_of()) } else { 0 }
                 for unit in mut sector.initial.units {
                     if selected_id(selected.view_of(), unit.id) && unit.aboard == 0 && unit.health > 0.0 && !unit.pinned {
                         if unit.stops.len() >= 2 && !crossing {
@@ -671,11 +762,20 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                             note_until = now + 1800.0
                             continue
                         }
+                        if !planning {
+                            if unit.building_site != 0 && !leave_building(mut unit, sector.grid) { continue }
+                            unit.order = .None
+                            unit.patrol.clear()
+                            if unit.fire_order == 4 { unit.fire_order = 0 }
+                        }
                         if !gate && Desktop.shift() && !unit.route.is_empty() {
                             if !queue_waypoint(mut unit.route, sector.grid, goal) { continue }
                         } else {
                             unit.route = route(sector.grid, unit.pos, goal)
                         }
+                        if planning {
+                            if !selected_id(staged.view_of(), unit.id) { staged.push(unit.id) }
+                        } else { unit.order_delay = delay }
                         unit.running = double && !unit.crawling && unit.stamina > 0.0
                         dirty = true
                     }
@@ -770,16 +870,33 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         }
         sound_frame(battle, sector, d, prefs, gate || paused || page != 0 || planning, speaker, accepted)
         let visible_note = if ui.placing == 1532 { "Place Jeep stop    /    Esc cancels" }
+            else if ui.placing == 1577 { "Choose a building · Esc cancels" }
+            else if ui.placing == 1564 { "Throw smoke within 220 px · Esc cancels" }
+            else if ui.placing == 1565 { "Plant satchel within 36 px · Esc cancels" }
+            else if ui.placing == 1566 { "Click first patrol corner · Esc cancels" }
+            else if ui.placing == 1568 { "Click opposite patrol corner · Esc cancels" }
             else if ui.placing == 1535 { "Mark visible ground to suppress    /    Esc cancels" }
             else if ui.placing >= 2200 { "Choose a support target    /    Esc cancels" } else if ui.placing != 0 { "Click below the gold line to deploy    /    Esc cancels" } else if now < note_until { note } else { "" }
         draw(mut scene, sector, battle, d, camera.zoom.to_f32(), selected.view_of(), planning, paused || page != 0, fast, visible_note)
         if inside && (ui.placing == 1532 || ui.placing == 1535) && page == 0 {
             support_ring(pos, sector.grid, scene.orbit, if ui.placing == 1532 { 48.0 } else { 55.0 }, 0xefbc62)
         }
+        if inside && (ui.placing == 1564 || ui.placing == 1565) {
+            support_ring(pos, sector.grid, scene.orbit, if ui.placing == 1564 { 72.0 } else { 64.0 }, 0xefbc62)
+        }
         if inside && ui.placing >= 2200 && page == 0 {
             support_preview((ui.placing - 2200).to_u64(), pos, sector.grid, scene.orbit)
         }
         sidebar(ui, sector, d, selected.view_of(), scene.orbit)
+        if ui.soldier_menu != 0 {
+            let found = for i in 0..sector.initial.units.len() {
+                if sector.initial.units[i].id == ui.soldier_menu && sector.initial.units[i].health > 0.0 && page == 0 {
+                    soldier_options(ui, sector.initial.units, battle.crossed, i, running && !planning)
+                    break true
+                }
+            } else { false }
+            if !found { ui.soldier_menu = 0; ui.confirm_withdraw = false; ui.armory = false }
+        }
         if page == 1450 { briefing(d, battle, sector, ui.detail) }
         else if page != 0 { draw_panel(page, prefs) }
         Desktop.present()

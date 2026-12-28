@@ -66,6 +66,12 @@ static int button_at(float x, float y) {
         if (labels[i].key > 0 && SDL_PointInRectFloat(&point,&labels[i].bounds)) return labels[i].key;
     return 0;
 }
+// Roster actions use the underlying unit index even when cards are grouped.
+static int soldier_menu(int key) {
+    if (key >= 2000 && key < 2028) return key + 300;
+    return key >= 2300 && key < 2328 ? key : -1;
+}
+
 static void read_labels(int first, int end, const SDL_FRect *within) {
     char message[8192] = "";
     for (int i=first; i<end; ++i) {
@@ -119,7 +125,12 @@ static int touch_input(const SDL_TouchFingerEvent *event) {
     if (event->type == SDL_EVENT_FINGER_MOTION || event->type == SDL_EVENT_FINGER_DOWN) return 0;
     touching = selecting = false;
     if (event->type == SDL_EVENT_FINGER_CANCELED) return 0;
-    if (touch_key) return button_at(x,y) == touch_key ? touch_key : 0;
+    if (touch_key) {
+        if (button_at(x,y) != touch_key) return 0;
+        if (event->timestamp >= down_ns + 450000000ULL && soldier_menu(touch_key) > 0)
+            return soldier_menu(touch_key);
+        return touch_key;
+    }
     if (modal) return 0;
     if (SDL_fabsf(x-start_x)>12 || SDL_fabsf(y-start_y)>12) return 1803;
     return event->timestamp >= down_ns + 450000000ULL ? 2 : 1;
@@ -253,6 +264,11 @@ int ll_frame(void) {
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             if (e.key.key == SDLK_F6) { cycle_focus((e.key.mod & SDL_KMOD_SHIFT) != 0); break; }
             if (e.key.key == SDLK_F7) { read_labels(modal_start,label_count,NULL); break; }
+            if (focus >= modal_start && (e.key.key == SDLK_APPLICATION || e.key.key == SDLK_MENU ||
+                (e.key.key == SDLK_F10 && (e.key.mod & SDL_KMOD_SHIFT)))) {
+                action = soldier_menu(focus_key);
+                break;
+            }
             if (focus >= modal_start && e.key.key == SDLK_RETURN) {
                 shift_click = (e.key.mod & SDL_KMOD_SHIFT) != 0;
                 action = focus_key;
@@ -307,7 +323,7 @@ int ll_frame(void) {
             action = e.button.button == SDL_BUTTON_RIGHT ? 2 : 1;
             if (!smoke) {
                 int key = button_at(pointer_x,pointer_y);
-                if (key) action = action == 1 ? key : -1;
+                if (key) action = action == 1 ? key : soldier_menu(key);
                 else if (!modal && action == 1 && pointer_x>=FIELD_X && pointer_x<FIELD_X+FIELD_W &&
                          pointer_y>=FIELD_Y && pointer_y<FIELD_Y+FIELD_H) {
                     start_x=pointer_x; start_y=pointer_y;
@@ -450,7 +466,29 @@ int ll_frame(void) {
             if (!gpu_drawn || !strstr(hud_text,"Tilt 46") || !strstr(hud_text,"Rotate 15")) return -1;
             action = button_at(1220,810);
         }
-        if (frame == 38) return gpu_drawn && strstr(hud_text,"Tilt 16") && strstr(hud_text,"Rotate 0") ? 0 : -1;
+        if (frame == 38) {
+            if (!gpu_drawn || !strstr(hud_text,"Tilt 16") || !strstr(hud_text,"Rotate 0")) return -1;
+            action = soldier_menu(button_at(1390,200));
+        }
+        if (frame == 39) {
+            if (!strstr(hud_text,"Call medic") || !strstr(hud_text,"Grenade supplies")) return -1;
+            action = 27;
+        }
+        if (frame == 40) {
+            if (strstr(hud_text,"Withdraw soldier")) return -1;
+            action = test_touch(1390,200,0,500000000);
+        }
+        if (frame == 41) {
+            if (!gpu_drawn || !strstr(hud_text,"Withdraw soldier")) return -1;
+            action = button_at(1140,615);
+        }
+        if (frame == 42) {
+            if (!strstr(hud_text,"WEAPON DELIVERY")) return -1;
+            action = 27;
+        }
+        if (frame == 43) action = button_at(1390,200);
+        if (frame == 44) action = button_at(1390,200);
+        if (frame == 45) return gpu_drawn && strstr(hud_text,"Call medic") ? 0 : -1;
         }
     }
     if (field_test && (action==1 || action==2 || action==114)) {
@@ -535,6 +573,7 @@ void ll_present(void) {
     if (italy_test && frame == 1) capture_frame("army.png");
     if (italy_test && frame == 2) capture_frame("support.png");
     if (italy_test && frame == 6) capture_frame("italy-sources.png");
+    if (field_test && frame == 38 && !capture_frame("soldier-options.png")) gpu_drawn = false;
     if (field_test && frame == 36 && !capture_frame("orbit.png")) gpu_drawn = false;
     if (field_test && frame == 20 && !capture_frame("roster.png")) gpu_drawn = false;
     if (field_test && frame == 22 && !capture_frame("settings.png")) gpu_drawn = false;

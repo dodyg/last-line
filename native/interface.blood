@@ -1,6 +1,5 @@
 namespace lastline
 
-@derive(Copy)
 priv struct ConsoleState {
     tab: i32 = 1500
     offset: u64 = 0
@@ -10,6 +9,12 @@ priv struct ConsoleState {
     placing: i32 = 0
     scouting: bool = false
     tools: i32 = 0
+    soldier_menu: u64 = 0
+    confirm_withdraw: bool = false
+    armory: bool = false
+    command_link: bool = false
+    operator_id: u64 = 0
+    corner: Point = Point { x: 0.0, y: 0.0 }
 }
 
 priv fn stat(x: i32, w: i32, title: str, value: str) needs { Desktop } {
