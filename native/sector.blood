@@ -22,6 +22,7 @@ priv struct Grid {
     elevation: Elevation = Elevation {}
     damage_revision: u64 = 0
     smokes: Vec<SmokeCloud> = []
+    campfires: Vec<Campfire> = []
     scars: Vec<Point> = []
     tracks: Vec<Track> = []
     wrecks: Vec<Wreck> = []
@@ -188,7 +189,7 @@ priv fn valid_grid(grid: Grid, number: u64) -> bool {
     let size = (grid.cols == 40 && grid.rows == 30) ||
         (grid.cols == 60 && grid.rows == 40) ||
         (grid.cols == 80 && grid.rows == 60)
-    grid.scars.len() <= 256 && grid.tracks.len() <= 256 && grid.wrecks.len() <= 24 &&
+    grid.scars.len() <= 256 && grid.tracks.len() <= 256 && grid.wrecks.len() <= 24 && valid_campfires(grid) &&
         number > 0 && size && grid.cell == 24 && grid.kinds.len() == grid.cols * grid.rows &&
         grid.blocked.len() == grid.kinds.len()
 }
@@ -346,7 +347,7 @@ priv fn weather_step(mut team: Vec<Soldier>, rate: f64, grid: Grid) {
     for i in 0..team.len() {
         if team[i].aboard != 0 || team[i].health <= 0.0 || is_vehicle_role(team[i].role) { continue }
         let p = team[i].pos
-        let sheltered = team[i].poncho || team[i].building_site > 0 || in_work(grid, p, 2) || in_work(grid, p, 3) || in_work(grid, p, 4) || in_work(grid, p, 6)
+        let sheltered = team[i].poncho || team[i].building_site > 0 || in_work(grid, p, 2) || in_work(grid, p, 3) || in_work(grid, p, 4) || in_work(grid, p, 6) || campfire_sheltered(grid, p)
         if rate > 0.0 && !sheltered {
             team[i].weather_exposure = std.num.min(100.0, team[i].weather_exposure + rate / 30.0)
             let chill = std.num.clamp((team[i].weather_exposure - 55.0) / 45.0, 0.0, 1.0)

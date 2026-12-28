@@ -141,7 +141,7 @@ priv fn camera_row(y: i32, decrease: i32, increase: i32, title: str) needs { Des
     Desktop.label(1294, y, 32, 30, increase, "+")
 }
 
-priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], scene: Scene, planning: bool) needs { Desktop } {
+priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], scene: Scene, planning: bool, tick: u64) needs { Desktop } {
     let t = theme()
     frame_panel(1344, 105, 251, 786)
     for i in 0..3 {
@@ -188,6 +188,9 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], s
                     else if u.specialty == 11 && u.transport_retry > 0 { "Stop unreachable · retrying" }
                     else if u.specialty == 11 { "Seats ${u.transport_passengers}/4 · Stops ${u.stops.len()}/4" }
                     else if u.specialty == 3 { "Crates ${u.supply_stock} · Forward stock ${u.duty_stock.to_u64()}" }
+                    else if u.specialty == 12 && u.duty { "Observation post · ${if u.building_site != 0 { 620u64 } else { 540u64 }} px" }
+                    else if u.specialty == 12 { "Scouting · 420 px · Reports 12s" }
+                    else if burning_campfire(sector.grid, u.id) is .Some(fire) { "Fire burning · ${(fire.ticks_remaining + 29) / 30}s" }
                     else if u.dropoff > 0 { "Jeep destination D${u.dropoff}" }
                     else { "Stamina ${(u.stamina * 100.0).to_i32()}% · Range ${weapon_range(u).to_i32()}" }
                 Desktop.line(1354, y + 85, 226, 13, t.text_dim, status)
@@ -225,7 +228,8 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], s
                     Desktop.label(1472, actions + step, 111, 29, 1533, "Clear route")
                 } else if rider(u) {
                     if name != "" {
-                        let title = if u.duty { "Cancel $name" } else if u.role_cooldown > 0 { "Ready in ${(u.role_cooldown + 29) / 30}s" }
+                        let title = if u.duty { if u.specialty == 12 { "Stop observing" } else { "Cancel $name" } }
+                            else if u.role_cooldown > 0 { "Ready in ${(u.role_cooldown + 29) / 30}s" }
                             else if u.specialty == 3 { "Supply (3 pt)" } else { name }
                         let key: i32 = if !u.duty && (u.specialty == 1 || u.specialty == 13) { 1535 } else { 1534 }
                         Desktop.label(1354, actions, 111, 29, key, title)
@@ -240,6 +244,17 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], s
                         let label = if k == 0 { "Off" } else { "D$k" }
                         if k == u.dropoff { accent_button(x, actions + step, 42, 29, 1540 + k.to_i32(), label) }
                         else { Desktop.label(x, actions + step, 42, 29, 1540 + k.to_i32(), label) }
+                    }
+                    if order.len() <= 6 {
+                        let fire_y = actions + 2 * step
+                        let fire_text = campfire_hint(u, sector.grid, tick)
+                        if campfire_error(u, sector.grid, tick) == "" {
+                            Desktop.label(1354, fire_y, 229, 29, 1588, fire_text)
+                        } else if burning_campfire(sector.grid, u.id) is .Some(_) {
+                            Desktop.text(1354, fire_y + 8, 229, 13, t.text_muted, fire_text)
+                        } else {
+                            Desktop.text(1354, fire_y + 8, 229, 13, t.text_muted, "Light fire · $fire_text")
+                        }
                     }
                 }
                 break
@@ -311,7 +326,7 @@ priv fn toolbar(ui: ConsoleState, view: Orbit, planning: bool, selected: bool, v
     }
 }
 
-priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldier>, index: u64, active: bool, grid: Grid) needs { Desktop } {
+priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldier>, index: u64, active: bool, grid: Grid, tick: u64) needs { Desktop } {
     let u = team[index]
     let role = army_role(u.specialty)
     let supply = role.grenades > 0 || ammo_capacity(u.specialty) > 0
@@ -347,7 +362,15 @@ priv fn soldier_options(ui: ConsoleState, team: Vec<Soldier>, crossed: Vec<Soldi
     }
     let allow = active && can_withdraw(team, u.id, crossed)
     if active {
-        Desktop.label(1068, actions, 258, 32, 1567, "Fire order · ${fire_order_name(u.fire_order)}")
+        Desktop.label(1068, actions, 126, 32, 1567, "Fire order · ${fire_order_name(u.fire_order)}")
+        let fire_text = campfire_hint(u, grid, tick)
+        if campfire_error(u, grid, tick) == "" {
+            Desktop.label(1200, actions, 126, 32, 1588, fire_text)
+        } else {
+            Desktop.panel(1200, actions, 126, 32, 0x30382f)
+            Desktop.line(1208, actions + 6, 110, 12, 0xb7c1ae,
+                if burning_campfire(grid, u.id) is .Some(_) { fire_text } else { "Fire · $fire_text" })
+        }
         if carries_smoke(u.specialty) {
             Desktop.label(1068, actions + 38, 126, 32, if u.smoke_used { 0 } else { 1564 },
                 if u.smoke_used { "Smoke used" } else { "Throw smoke" })

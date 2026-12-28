@@ -235,6 +235,30 @@ priv fn ts_works(mut grid: Grid, root: std.json.Cursor) -> bool fails { std.json
     true
 }
 
+// Copy the reference campfire list into the regenerated map. Firelight and
+// weather shelter are shared with the native simulation.
+priv fn ts_campfires(mut grid: Grid, root: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let .Some(field) = root.opt_field("campfires")? else { return true }
+    if !(field.kind()? is .Array) { return false }
+    let iter = field
+    loop {
+        let .Some(elem) = iter.next_elem()? else { break }
+        if !(elem.kind()? is .Object) { return false }
+        let .Some(id) = elem.opt_u64("id")? else { return false }
+        let .Some(unit_id) = elem.opt_u64("unitId")? else { return false }
+        let .Some(pos_node) = elem.opt_field("pos")? else { return false }
+        let .Some(pos) = ts_point(pos_node)? else { return false }
+        let radius = elem.opt_f64("radius")? ?? 0.0
+        let ticks = elem.opt_u64("ticksRemaining")? ?? 0
+        if id == 0 || unit_id == 0 || radius != campfire_radius() || ticks == 0 || ticks > campfire_duration() {
+            return false
+        }
+        for fire in grid.campfires { if fire.unit_id == unit_id { return false } }
+        grid.campfires.push(Campfire { id, unit_id, pos, radius, ticks_remaining: ticks })
+    }
+    valid_campfires(grid)
+}
+
 priv fn ts_nearest_bridge_target(grid: Grid, p: Point) -> Option<DemolitionTarget> {
     let cell = grid.cell.to_f64()
     let col = (p.x / cell).to_i64()
@@ -643,6 +667,7 @@ priv fn convert_ts_inner(text: str, fixture: Sector) -> Option<Snapshot> fails {
         }
     }
     if !ts_works(mut built, root)? { return .None }
+    if !ts_campfires(mut built, root)? { return .None }
 
     let friendly: Vec<Soldier> = []
     let enemies: Vec<Soldier> = []
@@ -1136,6 +1161,23 @@ priv fn ts_migration_check(fixture: Sector) -> u8 fails { std.json.Bad } {
     }
     if !(jeep_seen && passenger_seen && medic_seen && supply_seen && engineer_seen && officer_seen) { return 10 }
     0
+}
+
+test "browser campfire list restores fires and rejects invalid entries" {
+    let grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0), day_night_start: 1 }
+    let json = r#"{"campfires":[{"id":40,"unitId":17,"pos":{"x":324,"y":588},"radius":70,"ticksRemaining":1200}]}"#
+    let bytes = std.bytes.of_str(json)
+    let cursor = std.json.Cursor.new(bytes.view_of())
+    assert ts_campfires(mut grid, cursor)?
+    assert grid.campfires.len() == 1 && grid.campfires[0].id == 40 && grid.campfires[0].unit_id == 17
+    assert grid.campfires[0].pos.x == 324.0 && grid.campfires[0].ticks_remaining == 1200
+    let duplicate = r#"{"campfires":[{"id":1,"unitId":17,"pos":{"x":100,"y":100},"radius":70,"ticksRemaining":100},{"id":2,"unitId":17,"pos":{"x":120,"y":100},"radius":70,"ticksRemaining":100}]}"#
+    let dup_bytes = std.bytes.of_str(duplicate)
+    let dup_cursor = std.json.Cursor.new(dup_bytes.view_of())
+    let bad_grid = Grid { cols: 40, rows: 30, cell: 24,
+        kinds: Vec.filled<u64>(1200, 0), blocked: Vec.filled<u64>(1200, 0) }
+    assert !ts_campfires(mut bad_grid, dup_cursor)?
 }
 
 test "browser built bridge restores deck cells and a completed bridge work" {

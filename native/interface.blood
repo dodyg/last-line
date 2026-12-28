@@ -259,9 +259,9 @@ priv fn draw_panel(page: i32, ui: ConsoleState, prefs: Preferences) needs { Desk
         let selection: Vec<str> = [
             "Drag a box to select   /   Shift-click to add   /   ${key_label(prefs.keys.panel)} cycles panels",
             "Right-click to move or enter a building with infantry   /   Double right-click to run",
-            "Shift-right-click queues a waypoint   /   T toggles range",
-            "Position sets the building floor, facing, balcony or roof   /   Leave exits",
-            "P stages or commits orders   /   Esc discards staged orders",
+            "Shift-right-click queues a waypoint   /   T toggles range   /   B map overlay",
+            "Position sets building floor, facing, balcony or roof   /   Leave exits",
+            "Soldier menu lights a night fire   /   P stages orders",
             "R recruits at the pointer below the gold line   /   C calls a wave"
         ]
         for line in selection { Desktop.line(x, y, 560, 14, t.text_dim, line); y += 26 }

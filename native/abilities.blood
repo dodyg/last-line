@@ -7,9 +7,20 @@ priv fn ability_name(job: u64) -> str {
         3 => "Forward supply"
         6 => "Repair nearby"
         8 => "Rally troops"
-        12 => "Observe"
+        12 => "Observation post"
         _ => ""
     }
+}
+
+priv fn duty_radius(u: Soldier) -> f64 {
+    let job = u.specialty
+    if job == 12 { if u.building_site != 0 { 620.0 } else { 540.0 } }
+    else if job == 3 { 90.0 } else if job == 1 || job == 13 { 55.0 }
+    else if job == 6 || job == 8 { 160.0 } else { 0.0 }
+}
+
+priv fn duty_center(u: Soldier) -> Point {
+    if u.specialty == 1 || u.specialty == 13 { u.duty_target } else { u.pos }
 }
 
 priv fn visible_ground(u: Soldier, p: Point, grid: Grid) -> bool {
@@ -39,6 +50,7 @@ priv fn role_command(mut u: Soldier, mut d: Defense, grid: Grid, p: Point) -> st
     u.role_cooldown = if job == 8 { 1350 } else if suppress { 600 } else { 0 }
     u.duty_stock = if job == 3 { 12.0 } else { 0.0 }
     u.route.clear()
+    u.patrol.clear()
     u.running = false
     "$name active"
 }

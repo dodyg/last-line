@@ -239,6 +239,7 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     let current: Vec<Motion> = []
     wear_models(mut data, sector.grid)
     work_models(mut data, sector.grid)
+    campfire_models(mut data, sector.grid, b.tick)
     let advanced = scene.tick != b.tick
     if scene.pov_id != 0 {
         let friendly: Vec<Soldier> = []
@@ -258,6 +259,7 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     if scene.ambient && scene.weather_motion { air_particles(mut data, scene, sector.grid, sky[1].to_f64()) }
     headlights(mut data, scene.motion, sector.grid, b.tick)
     if scene.particles { effects_data(mut data, scene.effects, b.tick) }
+    campfire_particles(mut data, sector.grid, b.tick)
     for cloud in sector.grid.smokes {
         let z = surface(sector.grid.elevation, cloud.pos).height
         for k in 0..12 {

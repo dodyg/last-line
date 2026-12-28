@@ -490,7 +490,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         if page == 0 && ui.soldier_menu != 0 && key != 0 {
             let keep = false
             let menu_action = (key >= 1561 && key <= 1567) || key == 1569 || (key >= 1570 && key <= 1578) ||
-                (key >= 1580 && key <= 1587) || (key >= 1900 && key < 1920)
+                (key >= 1580 && key <= 1587) || key == 1588 || (key >= 1900 && key < 1920)
             if menu_action && !paused && !planning && d.integrity > 0 {
                 for i in 0..sector.initial.units.len() {
                     let id = sector.initial.units[i].id
@@ -538,6 +538,9 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                         keep = true
                         ui.confirm_withdraw = false
                         dirty = true
+                    } else if key == 1588 {
+                        note = light_campfire(mut sector, battle.tick, i)
+                        dirty = true
                     } else if key == 1566 && !sector.initial.units[i].patrol.is_empty() {
                         sector.initial.units[i].patrol.clear()
                         sector.initial.units[i].route.clear()
@@ -562,7 +565,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 }
             }
             if !keep { ui.soldier_menu = 0; ui.confirm_withdraw = false; ui.armory = false; ui.building_picker = false }
-            if key == 27 || key == 1 || key == 2 || key == 1803 || key == 1560 || menu_action { key = 0 }
+            if key == 27 || key == 1 || key == 2 || key == 98 || key == 1803 || key == 1560 || menu_action { key = 0 }
         }
         let adjusting = ui.tools == 1512 && ((key >= 1550 && key <= 1553) ||
             key_matches(prefs.keys.zoomIn, camera_key) || key_matches(prefs.keys.zoomOut, camera_key) ||
@@ -979,6 +982,17 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             selected.clear()
             for u in sector.initial.units { if u.aboard == 0 && u.health > 0.0 { selected.push(u.id) } }
         }
+        if key == 1588 && running && !planning {
+            for i in 0..sector.initial.units.len() {
+                let u = sector.initial.units[i]
+                if u.health > 0.0 && selected_id(selected.view_of(), u.id) {
+                    note = light_campfire(mut sector, battle.tick, i)
+                    note_until = now + 2500.0
+                    dirty = true
+                    break
+                }
+            }
+        }
         if key == 108 && running && !planning {
             let on = for u in sector.initial.units {
                 if is_vehicle_role(u.role) && selected_id(selected.view_of(), u.id) && !u.headlights_on { break true }
@@ -1013,6 +1027,11 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             adjust_orbit(mut camera, sector.grid, key)
         }
         if key == 116 && !planning { scene.show_range = !scene.show_range }
+        if key == 98 && page == 0 && !planning && !ui.pov {
+            let mode = cycle_map_overlay(mut scene)
+            note = if scene.map_overlay == 0 { "Map overlay off" } else { "Map overlay · $mode" }
+            note_until = now + 2000.0
+        }
         if key == 120 {
             for u in sector.initial.units {
                 if u.health > 0.0 && selected_id(selected.view_of(), u.id) {
@@ -1349,6 +1368,11 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             else if ui.placing >= 2200 { "${support_name((ui.placing - 2200).to_u64())} · Choose a target · Esc cancels" }
             else if ui.placing >= 2100 { "${army_role((ui.placing - 2100).to_u64()).label} · Click below the gold line · Esc cancels" }
             else if now < note_until { note } else { "" }
+        let overlay = map_overlay_name(scene.map_overlay)
+        if overlay != "Overview" && now >= note_until && !ui.pov {
+            visible_note = if visible_note.len() > 0 { "Map · $overlay · B   /   $visible_note" }
+                else { "Map · $overlay · B" }
+        }
         if ui.scouting {
             draw_field(mut scene, sector, battle, d, camera.zoom.to_f32(), selected.view_of(), false)
             scout_controls(ui, scene.orbit, sector, d)
@@ -1372,12 +1396,12 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
         if inside && !ui.pov && ui.placing >= 2200 && page == 0 {
             support_preview((ui.placing - 2200).to_u64(), pos, sector.grid, scene.orbit)
         }
-        if d.integrity > 0 && !d.campaign.victory { sidebar(ui, sector, d, selected.view_of(), scene, planning) }
+        if d.integrity > 0 && !d.campaign.victory { sidebar(ui, sector, d, selected.view_of(), scene, planning, battle.tick) }
         else { ui.soldier_menu = 0; ui.armory = false; ui.building_picker = false }
         if ui.soldier_menu != 0 {
             let found = for i in 0..sector.initial.units.len() {
                 if sector.initial.units[i].id == ui.soldier_menu && sector.initial.units[i].health > 0.0 && page == 0 {
-                    soldier_options(ui, sector.initial.units, battle.crossed, i, running && !planning, sector.grid)
+                    soldier_options(ui, sector.initial.units, battle.crossed, i, running && !planning, sector.grid, battle.tick)
                     break true
                 }
             } else { false }
@@ -1418,7 +1442,18 @@ priv fn draw_field(mut scene: Scene, sector: Sector, battle: Battle, d: Defense,
         scene.orbit = Orbit { lift: 0.0 }
         overhead(sector.grid)
     }
+    if scene.map_overlay != 0 { draw_map_overlay(mut scene, sector, battle, d, selected) }
     support_draw(d, sector.grid, scene.orbit)
+    campfire_draw(sector.grid, scene.orbit, battle.tick)
+    for unit in sector.initial.units {
+        if unit.duty && unit.health > 0.0 && selected_id(selected, unit.id) {
+            let radius = duty_radius(unit)
+            if radius > 0.0 {
+                let color: u32 = if unit.specialty == 1 || unit.specialty == 13 { 0xe4a052 } else { 0x8bbfb4 }
+                support_ring(duty_center(unit), sector.grid, scene.orbit, radius, color)
+            }
+        }
+    }
     sapper_draw(battle, sector.grid, scene.orbit)
     field_line(sector.grid, scene.orbit, height(sector.grid) - 160.0, 0xffdd8a, true)
     field_line(sector.grid, scene.orbit, height(sector.grid) - 56.0, 0xff9574, true)

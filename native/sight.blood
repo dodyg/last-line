@@ -219,10 +219,11 @@ priv fn sees_at_range(shooter: Soldier, target: Soldier, grid: Grid, tick: u64, 
     let spotted = shooter.specialty == 12 || target.spotted
     let foliage = foliage_factor(grid, shooter.pos, target.pos)
     let visible = sight * (if spotted { std.num.max(0.85, foliage) } else { foliage })
+    let lit_by_fire = campfire_lit(grid, target.pos, tick)
     if is_vehicle_role(target.role) && day_night_night(tick, grid.day_night_start) {
-        visible *= if target.headlights_on { 1.25 } else { 0.75 }
+        visible *= if target.headlights_on { 1.25 } else if lit_by_fire { 1.0 } else { 0.75 }
     }
-    if !spotted && visible > 0.0 && target.revealed_until <= tick {
+    if !spotted && !lit_by_fire && visible > 0.0 && target.revealed_until <= tick {
         visible /= target.training.stealth
         if target.perk == "camouflage" { visible *= 0.75 }
     }

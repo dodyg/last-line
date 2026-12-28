@@ -354,11 +354,12 @@ priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, fr
         if targets[best].fire_order == 5 { targets[best].fire_order = 0 }
     }
     shooter.flash = 4
-    let dark_vehicle = armored && !targets[best].headlights_on && day_night_night(tick, grid.day_night_start)
+    let fire_lit = campfire_lit(grid, targets[best].pos, tick)
+    let dark_vehicle = armored && !targets[best].headlights_on && day_night_night(tick, grid.day_night_start) && !fire_lit
     let braced = friendly && shooter.specialty == 1 && in_work(grid, shooter.pos, 3)
     let moving = friendly && shooter.specialty == 10 && !shooter.route.is_empty()
     let sniper: f64 = if friendly && shooter.specialty == 5 {
-        if !targets[best].illuminated && day_night_night(tick, grid.day_night_start) { 0.65 } else { 1.2 }
+        if !targets[best].illuminated && !fire_lit && day_night_night(tick, grid.day_night_start) { 0.65 } else { 1.2 }
     } else { 1.0 }
     let accuracy = weapon.accuracy * sniper * (if moving { 0.6 } else { 1.0 }) * (if braced { 1.35 } else { 1.0 }) * (if dark_vehicle { 0.8 } else { 1.0 })
     let distance = std.f64.sqrt(limit)
@@ -736,6 +737,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         sector.grid.smokes = move clouds
     }
     if d.support.used { support_tick(mut d, mut sector, mut b) }
+    update_campfires(mut sector.grid, b.tick + 1)
     let lull = !b.active && !captured(d, sector)
     if !captured(d, sector) {
         for unit in mut sector.initial.units {

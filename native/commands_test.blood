@@ -179,6 +179,24 @@ test "scout reports persist without granting stale targeting priority" {
     assert !b.attackers[0].observed && b.attackers[0].report_pos.x == 600.0
 }
 
+test "observation post extends scout range in elevated buildings and cancels patrol" {
+    assert ability_name(12) == "Observation post"
+    let sector = support_fixture()
+    let d = Defense {}
+    let p = sector.initial.units[0].pos
+    let far = Point { x: 750.0, y: 180.0 }
+    let b = Battle { rng: 11, attackers: [Soldier { id: 3, health: 70.0, pos: far }] }
+    sector.initial.units[0].specialty = 12
+    sector.initial.units[0].patrol.push(far)
+    let _observe = role_command(mut sector.initial.units[0], mut d, sector.grid, p)
+    assert sector.initial.units[0].duty && sector.initial.units[0].patrol.is_empty()
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 1)
+    assert !b.attackers[0].observed
+    sector.initial.units[0].building_site = 1
+    duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, 2)
+    assert b.attackers[0].observed && b.attackers[0].spotted
+}
+
 test "area suppression checks range and uses a burst without damage" {
     let sector = support_fixture()
     let d = Defense {}

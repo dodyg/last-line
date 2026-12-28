@@ -7,6 +7,9 @@ priv struct Scene {
     tick: u64 = 0
     enabled: bool = true
     show_range: bool = false
+    map_overlay: u64 = 0
+    map_key: str = ""
+    map_values: Vec<u8> = []
     fade: bool = true
     weather_motion: bool = true
     ambient: bool = true
