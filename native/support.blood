@@ -390,6 +390,14 @@ priv fn support_ring(pos: Point, grid: Grid, view: Orbit, radius: f64, color: u3
     }
 }
 
+// Four values for the ground and model shader: x, y, radius and strength.
+priv fn flare_shader_light(d: Defense, grid: Grid, tick: u64) -> Vec<f32> {
+    if d.support.light_ticks == 0 || !day_night_night(tick, grid.day_night_start) {
+        return [0.0f32, 0.0f32, 180.0f32, 0.0f32]
+    }
+    [d.support.light.x.to_f32(), d.support.light.y.to_f32(), 180.0f32, 1.0f32]
+}
+
 priv fn support_preview(index: u64, point: Point, grid: Grid, view: Orbit) needs { Desktop } {
     let pos = radio_target(index, point, grid)
     if index == 10 {
@@ -507,6 +515,19 @@ test "support air strike spacing flare and cooldowns" {
     assert sector.grid.scars.len() == 3 && b.attackers[0].revealed_until == 0
     support_tick(mut d, mut sector, mut b)
     assert b.attackers[0].revealed_until > 0 && d.support.flare == 825
+}
+
+test "flare light reaches the shader only while burning at night" {
+    let d = Defense {}
+    d.support.light = Point { x: 320.0, y: 240.0 }
+    d.support.light_ticks = 300
+    let grid = Grid { cols: 20, rows: 10, cell: 24, kinds: Vec.filled<u64>(200, 0),
+        blocked: Vec.filled<u64>(200, 0), day_night_start: 1 }
+    let light = flare_shader_light(d, grid, 5401)
+    assert light[0] == 320.0 && light[1] == 240.0 && light[2] == 180.0 && light[3] == 1.0
+    assert flare_shader_light(d, grid, 200)[3] == 0.0
+    d.support.light_ticks = 0
+    assert flare_shader_light(d, grid, 5401)[3] == 0.0
 }
 
 test "support bridge spans narrow axis and sandbags provide cover" {

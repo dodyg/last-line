@@ -402,7 +402,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
                 if menu_key == 91 || menu_key == 93 { menu_row = std.num.min(2, menu_country.to_i32() / 2) }
                 if menu_key >= 49 && menu_key <= 51 { dropdown = false }
                 prepare_scene(mut scene, sector, d.campaign)
-                if scene.enabled { draw_models(mut scene, sector, battle) }
+                if scene.enabled { draw_models(mut scene, sector, battle, d) }
                 if !scene.enabled { overhead(sector.grid) }
                 draw_menu(menu_country, menu_mode, menu_row, dropdown, returning)
                 Desktop.present()
@@ -1423,7 +1423,7 @@ priv fn draw_field(mut scene: Scene, sector: Sector, battle: Battle, d: Defense,
     prepare_scene(mut scene, sector, d.campaign)
     if scene.pov_id != 0 && scene.enabled {
         Desktop.clear_focus()
-        draw_models(mut scene, sector, battle)
+        draw_models(mut scene, sector, battle, d)
         pov_overlay(sector, selected)
         return
     }
@@ -1437,7 +1437,7 @@ priv fn draw_field(mut scene: Scene, sector: Sector, battle: Battle, d: Defense,
             }
         }
     }
-    if scene.enabled { draw_models(mut scene, sector, battle) }
+    if scene.enabled { draw_models(mut scene, sector, battle, d) }
     if !scene.enabled {
         scene.orbit = Orbit { lift: 0.0 }
         overhead(sector.grid)

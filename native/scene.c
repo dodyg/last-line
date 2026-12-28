@@ -289,7 +289,7 @@ void ll_pov(bool active, float x, float y, float z, float fx, float fy, float fz
     pov_forward[0]=fx; pov_forward[1]=fy; pov_forward[2]=fz;
 }
 
-bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, const float *data, size_t length, const float *sky, size_t opaque) {
+bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, const float *data, size_t length, const float *sky, size_t sky_len, size_t opaque) {
     if (opaque > length || opaque % PART_FLOATS) return false;
     if (length % PART_FLOATS || length > SDL_MAX_UINT32 / sizeof(float)) return false;
     if (!pipeline || !vertices) return false;
@@ -315,12 +315,15 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, const floa
             view[2] = zoom;
             view[3] = pov_active ? 1.0f : 0.0f;
             SDL_BindGPUFragmentSamplers(pass, 0, &shadows, 1);
-            float light[20];
+            float light[24];
             SDL_memcpy(light,sky,8*sizeof(float));
             SDL_memcpy(light+8,focus,sizeof focus);
             SDL_memcpy(light+12,sky+8,4*sizeof(float));
             float quality[4] = { shadows_enabled ? 1.0f : 0.0f, render_scale, 0, 0 };
             SDL_memcpy(light+16,quality,sizeof quality);
+            float local[4] = { 0.0f, 0.0f, 180.0f, 0.0f };
+            if (sky_len >= 16) SDL_memcpy(local,sky+12,4*sizeof(float));
+            SDL_memcpy(light+20,local,sizeof local);
             focus[3]=0;
             SDL_PushGPUFragmentUniformData(cmd, 0, light, sizeof light);
         }

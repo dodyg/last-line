@@ -1,5 +1,5 @@
 cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; float4 basis; float4 eye; float4 forward; };
-cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; float4 fadeBasis; float4 quality; };
+cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; float4 fadeBasis; float4 quality; float4 localLight; };
 
 // Match projected() in scene.blood for geometry, trails and occlusion.
 float2 screenDelta(float3 d, float4 b) {
@@ -158,6 +158,10 @@ float4 fragment(Fragment f) : SV_Target {
     float direct = smoothstep(0,.14,abs(sky.y)) * (1 - cloud * .65);
     float3 light = ambient * (1 - .19 * shade - cloud * .23)
         + key * direct * (.24 + .26 * sun) * (1 - shade);
+    float2 flareDelta = f.world.xy - localLight.xy;
+    float flareRadius = max(localLight.z, 1.0);
+    float flare = saturate(1.0 - dot(flareDelta, flareDelta) / (flareRadius * flareRadius));
+    light += float3(1.0, .79, .46) * localLight.w * flare * flare * (1.0 - .85 * day) * .8;
     light *= 1 + .055 * grain + .022 * moss;
     uint rgb = f.pigment & 0xffffff;
     float3 albedo = float3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.0;

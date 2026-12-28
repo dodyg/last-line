@@ -234,7 +234,7 @@ priv fn team_models(mut data: Vec<f32>, mut current: Vec<Motion>, previous: [Mot
     }
 }
 
-priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop } {
+priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle, d: Defense) needs { Desktop } {
     let data: Vec<f32> = []
     let current: Vec<Motion> = []
     wear_models(mut data, sector.grid)
@@ -274,6 +274,8 @@ priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop
     sky.push(scene.orbit.s.to_f32())
     sky.push(scene.orbit.scale.to_f32())
     sky.push(scene.orbit.lift.to_f32())
+    let flare = flare_shader_light(d, sector.grid, b.tick)
+    for value in flare { sky.push(value) }
     scene.enabled = Desktop.scene(data.view_of(), sky.view_of(), opaque)
 }
 

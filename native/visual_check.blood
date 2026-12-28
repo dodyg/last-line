@@ -226,6 +226,14 @@ priv fn visual_matrix(fixture: Sector, dir: str) -> u8 needs { Desktop, std.sys.
     scene.map_key = ""
     if !visual_capture(mut scene, sector, d, b, camp_camera, scout_ids.view_of(), false, false, "$dir/native-morale-map.png") { return 12 }
     written += 1
+    d.support.used = true
+    d.support.light = Point { x: fire_pos.x + 120.0, y: fire_pos.y - 60.0 }
+    d.support.light_ticks = 900
+    scene.map_overlay = 0
+    scene.map_key = ""
+    let flare_camera = visual_camera(sector.grid, d.support.light, 1.5)
+    if !visual_capture(mut scene, sector, d, b, flare_camera, scout_ids.view_of(), false, false, "$dir/native-flare.png") { return 13 }
+    written += 1
     std.sys.Stdio.write_out("Wrote $written visual captures to $dir\n")?
     0
 }

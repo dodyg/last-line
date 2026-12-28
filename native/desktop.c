@@ -10,7 +10,7 @@ bool sound_init(MIX_Mixer *mixer);
 void sound_close(void);
 bool sound_check(void);
 bool scene_open(SDL_Renderer *);
-bool scene_draw(SDL_Renderer *, float, float, float, const float *, size_t, const float *, size_t);
+bool scene_draw(SDL_Renderer *, float, float, float, const float *, size_t, const float *, size_t, size_t);
 bool scene_quality(float, bool);
 void scene_close(void);
 static bool gpu_ready;
@@ -802,8 +802,8 @@ bool ll_quality(float scale, bool shadows) {
 }
 
 bool ll_scene(const float *data, size_t length, const float *sky, size_t sky_len, Uint64 opaque) {
-    if (sky_len != 12) return false;
-    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, data, length, sky, opaque);
+    if (sky_len != 12 && sky_len != 16) return false;
+    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, data, length, sky, sky_len, opaque);
     if (!gpu_drawn) report("3D scene");
     return gpu_drawn;
 }
