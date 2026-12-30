@@ -230,7 +230,7 @@ priv fn sidebar(ui: ConsoleState, sector: Sector, d: Defense, selected: [u64], s
                     if name != "" {
                         let title = if u.duty { if u.specialty == 12 { "Stop observing" } else { "Cancel $name" } }
                             else if u.role_cooldown > 0 { "Ready in ${(u.role_cooldown + 29) / 30}s" }
-                            else if u.specialty == 3 { "Supply (3 pt)" } else { name }
+                            else if u.specialty == 3 { "Supply (3 pt)" } else { name.clone() }
                         let key: i32 = if !u.duty && (u.specialty == 1 || u.specialty == 13) { 1535 } else { 1534 }
                         Desktop.label(1354, actions, 111, 29, key, title)
                     }

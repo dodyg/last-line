@@ -11,7 +11,7 @@ From the project root in PowerShell 7, run
 ./native/out/arm64/LastLine.exe
 ```
 
-Keep the executable with its DLLs, audio files, `vertex.dxil`, `part.dxil`, `caster.dxil`, `fragment.dxil`, `particle.dxil`, `plume.dxil`, `first-sector.json` and `second-sector.json`. The build uses Windows Blood 0.0.25, Visual Studio 18 Build Tools with ARM64 C++ runtime libraries, Clang and the Windows SDK including the DirectX shader compiler (`dxc.exe`). The first build downloads pinned SDL packages into artifacts and checks their SHA-256 digests. The game uses Segoe UI and Bahnschrift where available. If no mixer opens, gameplay continues silently. The audio smoke test requires a working output device.
+Keep the executable with its DLLs, audio files, `vertex.dxil`, `part.dxil`, `caster.dxil`, `fragment.dxil`, `particle.dxil`, `plume.dxil`, `first-sector.json` and `second-sector.json`. The build uses Windows Blood 0.0.28, Visual Studio 18 Build Tools with ARM64 C++ runtime libraries, Clang and the Windows SDK including the DirectX shader compiler (`dxc.exe`). The first build downloads pinned SDL packages into artifacts and checks their SHA-256 digests. The game uses Segoe UI and Bahnschrift where available. If no mixer opens, gameplay continues silently. The audio smoke test requires a working output device.
 
 Run `./native/package.ps1` to build a portable Windows ARM64 archive. It runs the release smoke suite, packages the executable and dependencies, then launches the extracted game with a system-only PATH and a temporary save. A second launch checks that the game resumes combat with no working audio driver. To play, extract the whole folder and launch `LastLine.exe`.
 

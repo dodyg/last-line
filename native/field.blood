@@ -1367,7 +1367,7 @@ priv fn play(save: str, gate: bool) -> u8 needs { Desktop, std.sys.Fs, std.sys.S
             else if ui.placing == 1535 { "Mark visible ground to suppress    /    Esc cancels" }
             else if ui.placing >= 2200 { "${support_name((ui.placing - 2200).to_u64())} · Choose a target · Esc cancels" }
             else if ui.placing >= 2100 { "${army_role((ui.placing - 2100).to_u64()).label} · Click below the gold line · Esc cancels" }
-            else if now < note_until { note } else { "" }
+            else if now < note_until { note.clone() } else { "" }
         let overlay = map_overlay_name(scene.map_overlay)
         if overlay != "Overview" && now >= note_until && !ui.pov {
             visible_note = if visible_note.len() > 0 { "Map · $overlay · B   /   $visible_note" }
