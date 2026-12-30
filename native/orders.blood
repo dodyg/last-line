@@ -45,3 +45,154 @@ test "double right-click uses time and distance thresholds" {
     assert !is_double_right(500.0, 400.0, 140.0, 100.0, 100.0, 100.0)
 }
 
+
+priv fn can_withdraw(team: Vec<Soldier>, id: u64, crossed: Vec<Soldier>) -> bool {
+    for u in team { if u.id != id && u.health > 0.0 { return true } }
+    for u in crossed { if u.health > 0.0 { return true } }
+    false
+}
+
+priv fn withdraw_soldier(mut sector: Sector, mut battle: Battle, index: u64) -> bool {
+    let id = sector.initial.units[index].id
+    if !can_withdraw(sector.initial.units, id, battle.crossed) { return false }
+    let jeep = sector.initial.units[index].aboard
+    if sector.initial.units[index].specialty == 11 {
+        let _riders = unload(mut sector.initial.units, sector.grid, index, 0)
+    }
+    for u in mut sector.initial.units {
+        if u.id == jeep && u.transport_passengers > 0 { u.transport_passengers -= 1 }
+        if u.target_id == id { u.target_id = 0 }
+        if u.pickup_jeep == id { release_pickup(mut u); u.route.clear() }
+        if u.dispatch_to == id {
+            u.dispatch_to = 0
+            release_pickup(mut u)
+            u.route.clear()
+        }
+    }
+    for enemy in mut battle.attackers { if enemy.target_id == id { enemy.target_id = 0 } }
+    for i in (index + 1)..sector.initial.units.len() {
+        sector.initial.units[i - 1] = sector.initial.units[i].clone()
+    }
+    let _removed = sector.initial.units.pop() ?? Soldier { id: 0, pos: Point { x: 0.0, y: 0.0 }, health: 0.0 }
+    true
+}
+
+priv fn patrol_role(job: u64) -> bool { job == 0 || job == 2 || job == 5 || job == 12 }
+
+priv fn fire_order_name(order: u64) -> str {
+    match order {
+        1 => "Anti-armor"
+        2 => "Stop breakthrough"
+        3 => "Hold grenades"
+        4 => "Seek gunfire"
+        5 => "Return fire"
+        _ => "Automatic"
+    }
+}
+
+priv fn cycle_fire_order(mut u: Soldier) {
+    if u.fire_order == 4 { u.route.clear(); u.running = false }
+    u.fire_order = (u.fire_order + 1) % 6
+    if is_vehicle_role(u.role) && u.fire_order == 3 { u.fire_order = 5 }
+    if u.fire_order == 4 && (u.specialty == 2 || u.specialty == 9 || u.specialty == 13 || u.specialty == 15) {
+        u.fire_order = 5
+    }
+    if u.fire_order == 4 {
+        u.patrol.clear()
+        u.route.clear()
+        u.duty = false
+        u.dispatch_to = 0
+        release_pickup(mut u)
+    }
+    u.target_id = 0
+}
+
+priv fn patrol_order(mut u: Soldier, grid: Grid, a: Point, b: Point) -> str {
+    if !patrol_role(u.specialty) || u.pinned || u.aboard != 0 { return "Soldier unavailable" }
+    let left = std.num.min(a.x, b.x)
+    let right = std.num.max(a.x, b.x)
+    let top = std.num.min(a.y, b.y)
+    let bottom = std.num.max(a.y, b.y)
+    if right - left < 48.0 || bottom - top < 48.0 { return "Patrol needs at least 48 × 48 px" }
+    let bounded = grid.clone()
+    for i in 0..bounded.blocked.len() {
+        let p = center(i, grid)
+        if p.x < left || p.x > right || p.y < top || p.y > bottom { bounded.blocked[i] = 1 }
+    }
+    let corners: Vec<Point> = [Point { x: left, y: top }, Point { x: right, y: top },
+        Point { x: right, y: bottom }, Point { x: left, y: bottom }]
+    let stops: Vec<Point> = []
+    for corner in corners {
+        let best: f64 = 1e20
+        let goal = corner
+        for i in 0..bounded.blocked.len() {
+            if bounded.blocked[i] != 0 { continue }
+            let p = center(i, grid)
+            if distance2(p, corner) < best { goal = p; best = distance2(p, corner) }
+        }
+        if best == 1e20 { return "No open patrol ground" }
+        let duplicate = for p in stops { if distance2(p, goal) < 1.0 { break true } } else { false }
+        if !duplicate { stops.push(goal) }
+    }
+    if stops.len() < 2 { return "Need two accessible stations" }
+    let path: Vec<Point> = []
+    for i in 0..stops.len() {
+        let leg = route(bounded, stops[i], stops[(i + 1) % stops.len()])
+        if leg.is_empty() { return "Patrol route blocked" }
+        for j in 0..leg.len() { path.push(leg[leg.len() - j - 1]) }
+    }
+    let first = route(grid, u.pos, stops[0])
+    if first.is_empty() { return "Cannot reach patrol" }
+    u.route = move first
+    u.patrol = move path
+    u.patrol_next = 0
+    u.duty = false
+    u.fire_order = 0
+    "Patrol active"
+}
+
+priv fn follow_orders(mut u: Soldier, grid: Grid, enemies: Vec<Soldier>, tick: u64) {
+    if u.health <= 0.0 || u.pinned || u.aboard != 0 || u.dispatch_to != 0 || u.duty { return }
+    if u.fire_order == 4 && tick % 30 == 0 {
+        let nearest: f64 = 1e20
+        let goal = u.pos
+        for enemy in enemies {
+            if enemy.health <= 0.0 || enemy.pos.y < 0.0 || enemy.heard_until <= tick { continue }
+            if can_see(u, enemy, grid, tick) { u.route.clear(); u.running = false; return }
+            let distance = distance2(u.pos, enemy.shot_origin)
+            if distance < nearest { nearest = distance; goal = enemy.shot_origin }
+        }
+        if nearest < 1e20 { u.route = route(grid, u.pos, goal); u.running = true }
+    }
+    if u.patrol.is_empty() || !u.route.is_empty() || tick % 15 != 0 { return }
+    for enemy in enemies {
+        if u.specialty != 2 && enemy.pos.y >= 0.0 && can_see(u, enemy, grid, tick) { return }
+    }
+    let next = u.patrol_next % u.patrol.len()
+    u.route = route(grid, u.pos, u.patrol[next])
+    u.patrol_next = (next + 1) % u.patrol.len()
+}
+
+// Sample coverage once per movement order. All receivers share the delay.
+priv fn command_delay(team: Vec<Soldier>, selected: [u64]) -> u64 {
+    let direct = true
+    let veteran = true
+    let radio = false
+    let disrupted = false
+    for u in team {
+        if u.health <= 0.0 { continue }
+        if u.specialty == 7 {
+            if u.pinned || u.panic_ticks > 0 { disrupted = true } else { radio = true }
+        }
+        if u.specialty == 8 && u.pinned { disrupted = true }
+        if !selected_id(selected, u.id) { continue }
+        if u.xp < 3 { veteran = false }
+        let covered = for officer in team {
+            if officer.specialty == 8 && officer.health > 0.0 && !officer.pinned && officer.panic_ticks == 0 &&
+                distance2(u.pos, officer.pos) <= 19600.0 { break true }
+        } else { false }
+        if !covered { direct = false }
+    }
+    let seconds: f64 = if direct { 0.15 } else if radio { 0.4 } else if disrupted { 1.8 } else { 1.15 }
+    std.f64.floor(seconds * 30.0 * (if veteran { 0.75 } else { 1.0 }) + 0.5).to_u64()
+}

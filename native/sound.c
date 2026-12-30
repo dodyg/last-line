@@ -9,7 +9,7 @@ enum { CONTACT, CLEAR, BREAKTHROUGH, AMBIENT, ROGER, RADIO_LINES, MAX_TAKES = 32
 enum { RATE = 24000, VOICES = 14 };
 static struct {
     MIX_Audio *clip[CLIPS], *takes[MAX_TAKES], *lines[RADIO_LINES][2];
-    MIX_Track *radio, *result;
+    MIX_Track *radio, *result, *preview;
     int count, outcome;
     unsigned take, variation;
     uint64_t chatter_tick, integrity;
@@ -154,6 +154,7 @@ void sound_close(void)
         if (sound.voice[i]) MIX_DestroyTrack(sound.voice[i]);
     if (sound.radio) MIX_DestroyTrack(sound.radio);
     if (sound.result) MIX_DestroyTrack(sound.result);
+    if (sound.preview) MIX_DestroyTrack(sound.preview);
     for (int i=0; i<sound.count; ++i) MIX_DestroyAudio(sound.takes[i]);
     for (int i=0; i<RADIO_LINES; ++i)
         for (int j=0; j<2; ++j)
@@ -186,7 +187,8 @@ bool sound_init(MIX_Mixer *mixer)
     }
     sound.radio = MIX_CreateTrack(mixer);
     sound.result = MIX_CreateTrack(mixer);
-    if (!sound.radio || !sound.result) goto fail;
+    sound.preview = MIX_CreateTrack(mixer);
+    if (!sound.radio || !sound.result || !sound.preview) goto fail;
     const char *names[RADIO_LINES][2] = {
         {"michael-contact-1.wav","puck-contact-2.wav"},
         {"michael-clear-1.wav","puck-clear-2.wav"},
@@ -299,6 +301,17 @@ void ll_radio(uint64_t tick, uint32_t seed, bool active, uint64_t integrity, int
     sound.integrity = integrity;
 }
 
+// Play the bundled American radio check on its own track so the settings
+// preview does not disturb active battle radio or fight the mixer gains.
+bool ll_voice_preview(double volume)
+{
+    if (!sound.preview || !sound.lines[ROGER][0] || gain(volume) <= 0.0f) return false;
+    MIX_StopTrack(sound.preview, 0);
+    if (!MIX_SetTrackAudio(sound.preview, sound.lines[ROGER][0])) return false;
+    if (!MIX_SetTrackGain(sound.preview, gain(volume))) return false;
+    return MIX_PlayTrack(sound.preview, 0);
+}
+
 // Consume the snapshot even at zero volume so resuming never replays events.
 uint64_t ll_sound_mix(uint64_t tick, uint32_t seed, uint64_t wave, bool active,
                       double effects, double ambient, double music, double rain,
@@ -343,6 +356,9 @@ bool sound_check(void)
         ll_radio(2,11,false,20,outcome,0,0,false,.3,.3);
         if (MIX_TrackPlaying(sound.result)) return false;
     }
-    SDL_Log("Verified %d selection takes, mute and both result cues",sound.count);
+    if (!ll_voice_preview(.5) || !MIX_TrackPlaying(sound.preview)) return false;
+    if (ll_voice_preview(0)) return false;
+    MIX_StopTrack(sound.preview, 0);
+    SDL_Log("Verified %d selection takes, mute, preview and both result cues",sound.count);
     return true;
 }

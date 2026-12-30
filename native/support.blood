@@ -8,7 +8,8 @@ priv struct FieldWork {
     pos: Point = Point { x: 0.0, y: 0.0 }
     remaining: u64 = 0
     builder: u64 = 0
-    cut_ticks: u64 = 0
+    heavy: bool = false
+    cut_ticks: u32 = 0
 }
 
 @derive(Copy, std.Json)
@@ -16,6 +17,8 @@ priv struct SupportState {
     seed: u32 = 0
     used: bool = false
     artillery: u64 = 0
+    artillery_impact: u64 = 645
+    air_advance: u64 = 0
     air: u64 = 0
     flare: u64 = 0
     food: u64 = 0
@@ -106,8 +109,8 @@ priv fn support_wait(index: u64, s: SupportState) -> u64 {
     }
 }
 
-priv fn support_label(index: u64, d: Defense) -> str {
-    let name = match index {
+priv fn support_name(index: u64) -> str {
+    match index {
         0 => "Barbed wire"
         1 => "Sandbags"
         2 => "Shelter"
@@ -123,9 +126,12 @@ priv fn support_label(index: u64, d: Defense) -> str {
         12 => "Rations +5"
         _ => "Unknown"
     }
+}
+
+priv fn support_cost_label(index: u64, d: Defense) -> str {
     let price = support_price(index)
     let seconds = (support_wait(index, d.support) + 29) / 30
-    if seconds > 0 { "$name  $price pt (${seconds}s)" } else { "$name  $price pt" }
+    if seconds > 0 { "$price pt (${seconds}s)" } else { "$price pt" }
 }
 
 priv fn support_water(kind: u64) -> bool { kind == 5 || kind == 9 }
@@ -149,6 +155,8 @@ priv fn support_apply(index: u64, pos: Point, mut d: Defense, mut sector: Sector
     if support_wait(index, d.support) > 0 { return "Radio request cooling down" }
     let cost = support_price(index)
     if d.points < cost { return "Not enough points" }
+    let observer = false
+    let signal = false
     let worker: u64 = 0
     if index < 9 {
         let reason = placement_error(index, pos, sector.grid)
@@ -159,9 +167,13 @@ priv fn support_apply(index: u64, pos: Point, mut d: Defense, mut sector: Sector
             return "Need an available Combat Support Engineer within 112 px"
         }
     } else {
-        let radio = for u in sector.initial.units {
-            if u.specialty == 7 && u.health > 0.0 && !u.pinned && u.aboard == 0 { break true }
-        } else { false }
+        let radio = false
+        for u in sector.initial.units {
+            if u.specialty != 7 || u.health <= 0.0 || u.pinned || u.aboard != 0 { continue }
+            radio = true
+            if u.perk == "forwardObserver" { observer = true }
+            if u.perk == "signalOfficer" { signal = true }
+        }
         if !radio { return "Deploy an unpinned Combat Radio Engineer" }
     }
     d.support.seed = sector.initial.seed
@@ -174,13 +186,15 @@ priv fn support_apply(index: u64, pos: Point, mut d: Defense, mut sector: Sector
         return "Building - keep builder nearby"
     }
     if index == 9 {
-        d.support.artillery = 720
+        d.support.artillery = if signal { 576 } else { 720 }
+        d.support.artillery_impact = d.support.artillery - (if observer { 53 } else { 75 })
         d.support.shell = radio_target(index, pos, sector.grid)
         sector.initial.nextEntityId += 1
         return "Artillery inbound - clear blast zone"
     }
     if index == 10 {
         d.support.air = 1350
+        d.support.air_advance = if observer { 14 } else { 0 }
         d.support.bombs = radio_target(index, pos, sector.grid)
         sector.initial.nextEntityId += 3
         return "Bombs inbound - clear blast zones"
@@ -222,8 +236,9 @@ priv fn support_hits(mut team: Vec<Soldier>, mut grid: Grid, tick: u64,
     total
 }
 
-priv fn support_blast(pos: Point, kind: u64, mut d: Defense, mut sector: Sector, mut b: Battle) {
+priv fn support_blast(pos: Point, kind: u64, heavy: bool, mut d: Defense, mut sector: Sector, mut b: Battle) {
     let damage: f64 = if kind == 7 { 90.0 } else if kind == 8 { 150.0 } else if kind == 9 { 130.0 } else { 118.0 }
+    if heavy { damage *= 1.25 }
     let radius: f64 = if kind == 7 { 44.0 } else if kind == 8 { 50.0 } else if kind == 9 { 85.0 } else { 32.0 }
     scorch(mut sector.grid, pos)
     damage_works(mut sector.grid, pos, radius, damage)
@@ -317,17 +332,17 @@ priv fn support_tick(mut d: Defense, mut sector: Sector, mut battle: Battle) {
     if d.support.food > 0 { d.support.food -= 1 }
     if d.support.artillery > 0 {
         d.support.artillery -= 1
-        if d.support.artillery == 645 {
+        if d.support.artillery == d.support.artillery_impact {
             let pos = d.support.shell
-            support_blast(pos, 9, mut d, mut sector, mut battle)
+            support_blast(pos, 9, false, mut d, mut sector, mut battle)
         }
     }
     if d.support.air > 0 {
         d.support.air -= 1
         for n in 0..3 {
-            if d.support.air == support_bomb_time(n) {
+            if d.support.air == support_bomb_time(n) + d.support.air_advance {
                 let pos = support_bomb(d.support.bombs, n)
-                support_blast(pos, 10, mut d, mut sector, mut battle)
+                support_blast(pos, 10, false, mut d, mut sector, mut battle)
             }
         }
     }
@@ -352,7 +367,7 @@ priv fn support_tick(mut d: Defense, mut sector: Sector, mut battle: Battle) {
         let site = sector.grid.works[i]
         if site.remaining == 0 && site.kind >= 7 && support_trigger(site, battle.attackers) {
             remove_work(mut sector.grid, i)
-            support_blast(site.pos, site.kind, mut d, mut sector, mut battle)
+            support_blast(site.pos, site.kind, site.heavy, mut d, mut sector, mut battle)
             // Blasts can also remove earlier fortifications.
             i = std.num.min(i, sector.grid.works.len())
         }
@@ -365,38 +380,46 @@ priv fn support_tick(mut d: Defense, mut sector: Sector, mut battle: Battle) {
     crush_works(mut sector.grid, battle.attackers)
 }
 
-priv fn support_ring(pos: Point, grid: Grid, raised: bool, radius: f64, color: u32) needs { Desktop } {
+priv fn support_ring(pos: Point, grid: Grid, view: Orbit, radius: f64, color: u32) needs { Desktop } {
     for j in 0..48 {
         let angle = j.to_f64() * 6.283185307 / 48.0
         let at = Point { x: pos.x + radius * std.f64.cos(angle), y: pos.y + radius * std.f64.sin(angle) }
         if at.x < 0.0 || at.y < 0.0 || at.x >= width(grid) || at.y >= height(grid) { continue }
-        let p = projected(grid, at, raised)
+        let p = projected(grid, at, view)
         Desktop.rect(p.x.to_f32() - 1.5, p.y.to_f32() - 1.5, 3.0, 3.0, color)
     }
 }
 
-priv fn support_preview(index: u64, point: Point, grid: Grid, raised: bool) needs { Desktop } {
-    let pos = radio_target(index, point, grid)
-    if index == 10 {
-        for n in 0..3 { support_ring(support_bomb(pos, n), grid, raised, 32.0, 0xff6340) }
-    } else if index == 9 { support_ring(pos, grid, raised, 85.0, 0xff6340) }
-    else if index == 11 { support_ring(pos, grid, raised, 180.0, 0xffee99) }
-    else { support_ring(pos, grid, raised, 12.0, 0xefbc62) }
+// Four values for the ground and model shader: x, y, radius and strength.
+priv fn flare_shader_light(d: Defense, grid: Grid, tick: u64) -> Vec<f32> {
+    if d.support.light_ticks == 0 || !day_night_night(tick, grid.day_night_start) {
+        return [0.0f32, 0.0f32, 180.0f32, 0.0f32]
+    }
+    [d.support.light.x.to_f32(), d.support.light.y.to_f32(), 180.0f32, 1.0f32]
 }
 
-priv fn support_draw(d: Defense, grid: Grid, raised: bool) needs { Desktop } {
+priv fn support_preview(index: u64, point: Point, grid: Grid, view: Orbit) needs { Desktop } {
+    let pos = radio_target(index, point, grid)
+    if index == 10 {
+        for n in 0..3 { support_ring(support_bomb(pos, n), grid, view, 32.0, 0xff6340) }
+    } else if index == 9 { support_ring(pos, grid, view, 85.0, 0xff6340) }
+    else if index == 11 { support_ring(pos, grid, view, 180.0, 0xffee99) }
+    else { support_ring(pos, grid, view, 12.0, 0xefbc62) }
+}
+
+priv fn support_draw(d: Defense, grid: Grid, view: Orbit) needs { Desktop } {
     let s = d.support
     if !s.used { return }
-    if s.artillery > 645 { support_ring(s.shell, grid, raised, 85.0, 0xff6340) }
+    if s.artillery > s.artillery_impact { support_ring(s.shell, grid, view, 85.0, 0xff6340) }
     for n in 0..3 {
-        if s.air > support_bomb_time(n) { support_ring(support_bomb(s.bombs, n), grid, raised, 32.0, 0xff6340) }
+        if s.air > support_bomb_time(n) + s.air_advance { support_ring(support_bomb(s.bombs, n), grid, view, 32.0, 0xff6340) }
     }
-    if s.flare > 825 { support_ring(s.pending, grid, raised, 12.0, 0xffdc62) }
-    if s.light_ticks > 0 { support_ring(s.light, grid, raised, 180.0, 0xffee99) }
+    if s.flare > 825 { support_ring(s.pending, grid, view, 12.0, 0xffdc62) }
+    if s.light_ticks > 0 { support_ring(s.light, grid, view, 180.0, 0xffee99) }
     for site in grid.works {
         if site.kind >= 9 { continue }
-        if site.remaining == 0 && (site.kind == 5 || (raised && site.kind < 7)) { continue }
-        let p = projected(grid, site.pos, raised)
+        if site.remaining == 0 && (site.kind == 5 || (view.lift != 0.0 && site.kind < 7)) { continue }
+        let p = projected(grid, site.pos, view)
         let x = p.x.to_f32()
         let y = p.y.to_f32()
         if site.remaining > 0 {
@@ -441,7 +464,7 @@ test "support unused leaves simulation untouched" {
     let before = std.json.encode(sector)
     support_tick(mut d, mut sector, mut b)
     assert !d.support.used && b.rng == 42 && before == std.json.encode(sector)
-    assert support_count() == 13 && support_label(9, d) == "Artillery  8 pt"
+    assert support_count() == 13 && support_name(9) == "Artillery" && support_cost_label(9, d) == "8 pt"
 }
 
 test "support radio costs delays and friendly fire" {
@@ -492,6 +515,19 @@ test "support air strike spacing flare and cooldowns" {
     assert sector.grid.scars.len() == 3 && b.attackers[0].revealed_until == 0
     support_tick(mut d, mut sector, mut b)
     assert b.attackers[0].revealed_until > 0 && d.support.flare == 825
+}
+
+test "flare light reaches the shader only while burning at night" {
+    let d = Defense {}
+    d.support.light = Point { x: 320.0, y: 240.0 }
+    d.support.light_ticks = 300
+    let grid = Grid { cols: 20, rows: 10, cell: 24, kinds: Vec.filled<u64>(200, 0),
+        blocked: Vec.filled<u64>(200, 0), day_night_start: 1 }
+    let light = flare_shader_light(d, grid, 5401)
+    assert light[0] == 320.0 && light[1] == 240.0 && light[2] == 180.0 && light[3] == 1.0
+    assert flare_shader_light(d, grid, 200)[3] == 0.0
+    d.support.light_ticks = 0
+    assert flare_shader_light(d, grid, 5401)[3] == 0.0
 }
 
 test "support bridge spans narrow axis and sandbags provide cover" {

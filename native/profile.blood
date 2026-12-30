@@ -7,7 +7,7 @@ namespace lastline
 @derive(std.Json)
 priv struct PrefKeys {
     pause: str = "Space"
-    panel: str = "KeyC"
+    panel: str = "Tab"
     resetCamera: str = "Digit0"
     zoomIn: str = "Equal"
     zoomOut: str = "Minus"
@@ -126,7 +126,8 @@ priv fn valid_key_code(code: str) -> bool {
 
 priv fn pref_key(mut taken: Vec<str>, value: Option<str>, fallback: str) -> str {
     let .Some(code) = value else { return fallback.clone() }
-    if !valid_key_code(code) { return fallback.clone() }
+    // C calls the next wave in the native field, so it cannot be rebound.
+    if !valid_key_code(code) || code == "KeyC" { return fallback.clone() }
     for existing in taken { if existing == code { return fallback.clone() } }
     taken.push(code.clone())
     code.clone()
@@ -152,6 +153,16 @@ priv fn pref_keys(node: Option<std.json.Cursor>) -> PrefKeys fails { std.json.Ba
         return PrefKeys {}
     }
     keys
+}
+
+priv fn choose_graphics_preset(mut prefs: Preferences, level: str) {
+    prefs.graphics = level.clone()
+    if level != "auto" {
+        prefs.shadows = level != "low"
+        prefs.particles = level != "low"
+        prefs.weatherEffects = level != "low"
+        prefs.renderScale = if level == "low" { 0.6 } else if level == "medium" { 0.8 } else { 1.0 }
+    }
 }
 
 priv fn parse_prefs_fields(c: std.json.Cursor) -> Preferences fails { std.json.Bad } {
@@ -217,6 +228,125 @@ priv fn object_text(text: str) -> bool {
     let c = std.json.Cursor.new(bytes.view_of())
     let kind = c.kind() catch { std.json.Bad { .. } => .Null }
     kind is .Object
+}
+
+priv fn key_code_value(code: str) -> i32 {
+    if code == "Space" { return 32 }
+    if code == "Tab" { return 9 }
+    if code == "Equal" { return 61 }
+    if code == "Minus" { return 45 }
+    if code == "ArrowUp" { return 0x40000052 }
+    if code == "ArrowDown" { return 0x40000051 }
+    if code == "ArrowLeft" { return 0x40000050 }
+    if code == "ArrowRight" { return 0x4000004f }
+    let letters: Vec<str> = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH",
+        "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR",
+        "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ"]
+    for i in 0..letters.len() { if code == letters[i] { return 97 + i.to_i32() } }
+    let digits: Vec<str> = ["Digit0", "Digit1", "Digit2", "Digit3", "Digit4",
+        "Digit5", "Digit6", "Digit7", "Digit8", "Digit9"]
+    for i in 0..digits.len() { if code == digits[i] { return 48 + i.to_i32() } }
+    0
+}
+
+priv fn key_code_name(key: i32) -> str {
+    if key == 32 { return "Space" }
+    if key == 9 { return "Tab" }
+    if key == 61 || key == 43 { return "Equal" }
+    if key == 45 { return "Minus" }
+    if (key >= 97 && key <= 122) || (key >= 65 && key <= 90) {
+        let letters: Vec<str> = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH",
+            "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR",
+            "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ"]
+        let index = if key >= 97 { key - 97 } else { key - 65 }
+        return letters[index.to_u64()].clone()
+    }
+    if key >= 48 && key <= 57 {
+        let digits: Vec<str> = ["Digit0", "Digit1", "Digit2", "Digit3", "Digit4",
+            "Digit5", "Digit6", "Digit7", "Digit8", "Digit9"]
+        return digits[(key - 48).to_u64()].clone()
+    }
+    if key == 0x40000052 { return "ArrowUp" }
+    if key == 0x40000051 { return "ArrowDown" }
+    if key == 0x40000050 { return "ArrowLeft" }
+    if key == 0x4000004f { return "ArrowRight" }
+    ""
+}
+
+priv fn key_matches(code: str, key: i32) -> bool {
+    let expected = key_code_value(code)
+    if expected == 0 { return false }
+    if code == "Equal" && key == 43 { return true }
+    key == expected
+}
+
+priv fn key_label(code: str) -> str {
+    if code == "Equal" { return "+" }
+    if code == "Minus" { return "−" }
+    if code == "ArrowUp" { return "Up" }
+    if code == "ArrowDown" { return "Down" }
+    if code == "ArrowLeft" { return "Left" }
+    if code == "ArrowRight" { return "Right" }
+    if code.len() == 4 && code.byte(0) == 75u8 && code.byte(1) == 101u8 && code.byte(2) == 121u8 {
+        return code[3..4].clone()
+    }
+    if code.len() == 6 && code.byte(0) == 68u8 && code.byte(1) == 105u8 && code.byte(2) == 103u8 &&
+        code.byte(3) == 105u8 && code.byte(4) == 116u8 {
+        return code[5..6].clone()
+    }
+    code.clone()
+}
+
+priv fn binding_code(keys: PrefKeys, action: i32) -> str {
+    if action == 0 { keys.pause.clone() }
+    else if action == 1 { keys.panel.clone() }
+    else if action == 2 { keys.resetCamera.clone() }
+    else if action == 3 { keys.zoomIn.clone() }
+    else if action == 4 { keys.zoomOut.clone() }
+    else { "" }
+}
+
+priv fn set_binding(mut keys: PrefKeys, action: i32, code: str) {
+    if action == 0 { keys.pause = code.clone() }
+    else if action == 1 { keys.panel = code.clone() }
+    else if action == 2 { keys.resetCamera = code.clone() }
+    else if action == 3 { keys.zoomIn = code.clone() }
+    else if action == 4 { keys.zoomOut = code.clone() }
+}
+
+priv fn key_used_by_other(keys: PrefKeys, action: i32, code: str) -> bool {
+    for i in 0..5 {
+        if i.to_i32() != action && binding_code(keys, i.to_i32()) == code { return true }
+    }
+    false
+}
+
+priv fn hex_value(c: u8) -> u32 {
+    if c >= 48u8 && c <= 57u8 { return (c - 48u8).to_u32() }
+    if c >= 65u8 && c <= 70u8 { return (c - 55u8).to_u32() }
+    (c - 87u8).to_u32()
+}
+
+priv fn color_value(text: str) -> u32 {
+    if text.len() != 7 { return 0x7fa8d8 }
+    let value: u32 = 0
+    for i in 1..7 { value = value * 16 + hex_value(text.byte(i)) }
+    value
+}
+
+priv fn next_color(current: str, palette: Vec<str>) -> str {
+    for i in 0..palette.len() {
+        if palette[i] == current { return palette[(i + 1) % palette.len()].clone() }
+    }
+    palette[0].clone()
+}
+
+priv fn next_friendly_color(current: str) -> str {
+    next_color(current, ["#7fa8d8", "#63c7b2", "#8fd16a", "#f0c36a", "#c39be8", "#e58ca8"])
+}
+
+priv fn next_enemy_color(current: str) -> str {
+    next_color(current, ["#d86a4a", "#e65b5b", "#e08a3c", "#c76bd8", "#d6a23f", "#b85d85"])
 }
 
 // Profile files sit beside the run save. `name` is the file name, such as
@@ -312,9 +442,29 @@ test "preferences validate each field and fall back per field" {
     assert partial.friendlyColor == "#aabbcc" && partial.enemyColor == "#d86a4a"
     let bad = parse_prefs("{\"volume\":\"loud\",\"uiScale\":1.5,\"keys\":{\"pause\":\"KeyP\",\"panel\":\"KeyP\",\"zoomIn\":\"Nope\"}}")
     assert bad.volume == 0.8 && bad.uiScale == 1.5
-    assert bad.keys.pause == "KeyP" && bad.keys.panel == "KeyC" && bad.keys.zoomIn == "Equal"
+    assert bad.keys.pause == "KeyP" && bad.keys.panel == "Tab" && bad.keys.zoomIn == "Equal"
     let collision = parse_prefs("{\"keys\":{\"pause\":\"KeyC\"}}")
-    assert collision.keys.pause == "Space" && collision.keys.panel == "KeyC"
+    assert collision.keys.pause == "Space" && collision.keys.panel == "Tab"
+    let legacy = parse_prefs("{\"keys\":{\"panel\":\"KeyC\",\"pause\":\"KeyP\"}}")
+    assert legacy.keys.panel == "Tab" && legacy.keys.pause == "KeyP"
+    assert key_code_value("KeyC") == 99 && key_code_value("Digit0") == 48
+    assert key_code_value("Equal") == 61 && key_matches("Equal", 43) && key_matches("Minus", 45)
+    assert key_code_name(97) == "KeyA" && key_code_name(57) == "Digit9"
+    assert key_label("KeyM") == "M" && key_label("Digit0") == "0" && key_label("Equal") == "+"
+    let preset = default_prefs()
+    choose_graphics_preset(mut preset, "low")
+    assert preset.graphics == "low" && !preset.shadows && !preset.particles && preset.renderScale == 0.6
+    choose_graphics_preset(mut preset, "medium")
+    assert preset.shadows && preset.particles && preset.renderScale == 0.8
+    choose_graphics_preset(mut preset, "high")
+    assert preset.renderScale == 1.0
+    let keys = PrefKeys {}
+    assert !key_used_by_other(keys, 0, "Space") && !key_used_by_other(keys, 1, "KeyC")
+    let rebound = PrefKeys {}
+    set_binding(mut rebound, 0, "KeyZ")
+    assert rebound.pause == "KeyZ" && key_used_by_other(rebound, 1, "KeyZ")
+    assert color_value("#7fa8d8") == 0x7fa8d8 && next_friendly_color("#7fa8d8") == "#63c7b2"
+    assert next_enemy_color("#d86a4a") == "#e65b5b"
     assert parse_prefs("{\"pause\":\"KeyP\"}").keys.pause == "Space"
 }
 

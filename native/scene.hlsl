@@ -1,7 +1,11 @@
-// Orthographic view. Compensate for foreshortening on the ground plane so
-// the same map coordinates, zoom and pan work in both tactical views.
-cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; };
-cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; };
+cbuffer View : register(b0, space1) { float4 camera; float4 orbit; float4 map; float4 basis; float4 eye; float4 forward; };
+cbuffer Sky : register(b0, space3) { float4 sky; float4 environment; float4 focus; float4 fadeBasis; float4 quality; float4 localLight; };
+
+// Match projected() in scene.blood for geometry, trails and occlusion.
+float2 screenDelta(float3 d, float4 b) {
+    return float2(b.x*d.x - b.y*d.y, (b.y*d.x + b.x*d.y)*b.z - d.z*b.w);
+}
+
 Texture2D<float> shadowMap : register(t0, space2);
 SamplerComparisonState shadowFilter : register(s0, space2);
 
@@ -46,8 +50,22 @@ Fragment vertex(float4 data : TEXCOORD0) {
         f.clip = float4(uv.xy * float2(2,-2) + float2(-1,1), uv.z, 1);
         return f;
     }
-    float2 pixel = (data.xy - camera.xy - float2(0, data.z * camera.w)) * camera.z;
-    float depth = 0.85 - (data.z + camera.w * data.y) / 640;
+    if (camera.w > .5) {
+        float3 fwd = normalize(forward.xyz);
+        float3 right = normalize(cross(float3(0,0,1), fwd));
+        float3 up = cross(fwd, right);
+        float3 rel = f.world - eye.xyz;
+        float camZ = dot(rel, fwd);
+        float focal = 1.55;
+        float aspect = 1120.0 / 720.0;
+        float nz = saturate((camZ - 0.5) / 4000.0);
+        f.clip = float4(dot(rel, right) * focal / aspect, dot(rel, up) * focal, nz * camZ, camZ);
+        return f;
+    }
+    float2 center = map.zw * .5;
+    float3 delta = float3(data.xy - center, data.z);
+    float2 pixel = (center + screenDelta(delta, basis) - camera.xy) * camera.z;
+    float depth = .5 - (delta.z*basis.z + dot(delta.xy, basis.yx)*basis.w) / (length(map.zw) + 512);
     f.clip = float4(pixel / float2(560, -360) + float2(-1, 1), depth, 1);
     return f;
 }
@@ -128,7 +146,7 @@ float4 fragment(Fragment f) : SV_Target {
     float dawn = step(0, sky.x) * (1 - smoothstep(.04, .43, abs(sky.y - .06)));
     float rain = max(0,sky.z), snow = max(0,-sky.z), fog = sky.w, t = max(0, environment.x);
     float cloud = min(.85, fog * .55 + rain * .45);
-    float visibility = shadowVisibility(f.world, n);
+    float visibility = quality.x > .5 ? shadowVisibility(f.world, n) : 1.0;
     float shade = (1 - visibility) * smoothstep(.025, .16, abs(sky.y)) * (1 - cloud * .6);
     float sun = saturate(dot(n, lightDirection(sky.xy)));
     float grain = noise(floor(f.world.xy * 1.35)) - .5;
@@ -140,6 +158,10 @@ float4 fragment(Fragment f) : SV_Target {
     float direct = smoothstep(0,.14,abs(sky.y)) * (1 - cloud * .65);
     float3 light = ambient * (1 - .19 * shade - cloud * .23)
         + key * direct * (.24 + .26 * sun) * (1 - shade);
+    float2 flareDelta = f.world.xy - localLight.xy;
+    float flareRadius = max(localLight.z, 1.0);
+    float flare = saturate(1.0 - dot(flareDelta, flareDelta) / (flareRadius * flareRadius));
+    light += float3(1.0, .79, .46) * localLight.w * flare * flare * (1.0 - .85 * day) * .8;
     light *= 1 + .055 * grain + .022 * moss;
     uint rgb = f.pigment & 0xffffff;
     float3 albedo = float3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255.0;
@@ -167,8 +189,7 @@ float4 fragment(Fragment f) : SV_Target {
     }
     // Cut a stippled sight window through opaque scenery above the selected unit.
     if (f.pigment == rgb && focus.w > 0 && f.world.z > focus.z + 3) {
-        float2 delta = f.world.xy - focus.xy;
-        delta.y -= (f.world.z - focus.z) * (10.8 / 38);
+        float2 delta = screenDelta(f.world - focus.xyz, fadeBasis);
         float fade = 1 - smoothstep(10, 21, length(delta));
         clip(noise(floor(f.clip.xy)) - fade * .88);
     }
@@ -255,6 +276,15 @@ struct Particle {
     nointerpolation float3 style : TEXCOORD2;
 };
 
+float2 povPlane(float3 world) {
+    float3 fwd = normalize(forward.xyz);
+    float3 right = normalize(cross(float3(0,0,1), fwd));
+    float3 up = cross(fwd, right);
+    float3 rel = world - eye.xyz;
+    float d = max(dot(rel, fwd), .1);
+    return float2(dot(rel, right) / (d * (1120.0 / 720.0)), dot(rel, up) / d);
+}
+
 Particle particle(float4 start : TEXCOORD0, float4 end : TEXCOORD1,
                   float4 shape : TEXCOORD2, uint id : SV_VertexID) {
     static const float2 corners[6] = {
@@ -268,14 +298,37 @@ Particle particle(float4 start : TEXCOORD0, float4 end : TEXCOORD1,
     p.tint = float4(float3(rgb >> 16, (rgb >> 8) & 255, rgb & 255) / 255, end.w);
     float3 world = start.xyz;
     float2 offset = p.uv * shape.x;
-    if (shape.y == 0 || shape.y == 5) {
+    float2 povOffset = float2(0, 0);
+    bool streak = shape.y == 0 || shape.y == 5;
+    if (streak) {
         float3 d = end.xyz - start.xyz;
-        float2 axis = float2(d.x, d.y - camera.w * d.z);
-        world += d * (.5 + .5 * p.uv.x);
-        offset = float2(-axis.y, axis.x) * (p.uv.y * shape.x / max(.01, length(axis)));
+        if (camera.w > .5) {
+            float2 a = povPlane(start.xyz);
+            float2 b = povPlane(end.xyz);
+            float2 dir = b - a;
+            float len = length(dir);
+            float2 perp = len > .0001 ? float2(-dir.y, dir.x) / len : float2(0, 1);
+            world += d * (.5 + .5 * p.uv.x);
+            float aspect = 1120.0 / 720.0;
+            povOffset = float2(perp.x * p.uv.y * shape.x * 1.55 / aspect,
+                               perp.y * p.uv.y * shape.x * 1.55);
+        } else {
+            float2 axis = screenDelta(d, basis);
+            world += d * (.5 + .5 * p.uv.x);
+            offset = float2(-axis.y, axis.x) * (p.uv.y * shape.x / max(.01, length(axis)));
+        }
     }
     p.clip = vertex(float4(world, 0)).clip;
-    p.clip.xy += offset * camera.z / float2(560, -360);
+    if (camera.w > .5) {
+        if (streak) {
+            p.clip.xy += povOffset;
+        } else {
+            p.clip.xy += float2(p.uv.x * shape.x * 1.55 / (1120.0 / 720.0),
+                                -p.uv.y * shape.x * 1.55);
+        }
+    } else {
+        p.clip.xy += offset * camera.z / float2(560, -360);
+    }
     return p;
 }
 

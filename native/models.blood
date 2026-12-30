@@ -62,7 +62,7 @@ priv fn part(mut data: Vec<f32>, pose: Pose, x: f64, y: f64, z: f64,
     data.push(taper.to_f32())
 }
 
-priv fn infantry(mut data: Vec<f32>, pose: Pose, unit: Soldier, m: Motion, enemy: bool) {
+priv fn infantry(mut data: Vec<f32>, pose: Pose, unit: Soldier, m: Motion, enemy: bool, team_color: u32) {
     let jacket: u32 = if enemy { 0x97544a } else { 0x436452 }
     let helmet: u32 = if enemy { 0x625350 } else { 0x75815a }
     let webbing: u32 = if enemy { 0x603b32 } else { 0x665337 }
@@ -93,7 +93,7 @@ priv fn infantry(mut data: Vec<f32>, pose: Pose, unit: Soldier, m: Motion, enemy
     part(mut data, pose, 0.0, head + 0.9, shoulder + 2.0, 5.2, 6.0, 5.0, 0xc59770, 1.0, 0.0)
     part(mut data, pose, 0.0, head, shoulder + 3.5, 9.4, 10.0, 1.5, 0x303932, 1.0, 0.0)
     part(mut data, pose, 0.0, head, shoulder + 5.3, 9.2, 9.6, 3.6, helmet, 0.52, 0.0)
-    part(mut data, pose, 0.0, head, shoulder + 7.1, 1.4, 4.0, 0.3, if enemy { 0xeb8171 } else { 0xb7d99d }, -1.0, 0.0)
+    part(mut data, pose, 0.0, head, shoulder + 7.1, 1.4, 4.0, 0.3, team_color, -1.0, 0.0)
     // Rolled blanket, webbing and specialist equipment follow the torso.
     part(mut data, pose, 0.0, -5.0, shoulder + 2.0, 9.0, 3.0, 3.0, 0x938564, 0.9, 0.0)
     for i in 0..2 {
@@ -201,7 +201,7 @@ priv fn vehicle(mut data: Vec<f32>, hull: Pose, aim: Pose, unit: Soldier, m: Mot
 }
 
 priv fn team_models(mut data: Vec<f32>, mut current: Vec<Motion>, previous: [Motion],
-    team: Vec<Soldier>, opponents: Vec<Soldier>, grid: Grid, enemy: bool, advanced: bool) {
+    team: Vec<Soldier>, opponents: Vec<Soldier>, grid: Grid, enemy: bool, team_color: u32, advanced: bool) {
     for unit in team {
         if unit.health <= 0.0 || unit.aboard != 0 { continue }
         let m = motion(unit, previous, enemy, advanced)
@@ -209,6 +209,7 @@ priv fn team_models(mut data: Vec<f32>, mut current: Vec<Motion>, previous: [Mot
         m.damaged = unit.health < enemy_health(unit.role) * 0.5
         current.push(m)
         let base = ground_vertex(grid, unit.pos.x, unit.pos.y)
+        base.z += unit_building_offset(grid, unit)
         let hull = Pose { base, facing: m.facing }
         let aim = hull
         if unit.firing_at is .Some(target) {
@@ -228,27 +229,54 @@ priv fn team_models(mut data: Vec<f32>, mut current: Vec<Motion>, previous: [Mot
             }
             vehicle(mut data, hull, aim, unit, m)
         } else {
-            infantry(mut data, aim, unit, m, enemy)
+            infantry(mut data, aim, unit, m, enemy, team_color)
         }
     }
 }
 
-priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle) needs { Desktop } {
+priv fn draw_models(mut scene: Scene, sector: Sector, b: Battle, d: Defense) needs { Desktop } {
     let data: Vec<f32> = []
     let current: Vec<Motion> = []
     wear_models(mut data, sector.grid)
     work_models(mut data, sector.grid)
+    campfire_models(mut data, sector.grid, b.tick)
     let advanced = scene.tick != b.tick
-    team_models(mut data, mut current, scene.motion.view_of(), sector.initial.units, b.attackers, sector.grid, false, advanced)
-    team_models(mut data, mut current, scene.motion.view_of(), b.attackers, sector.initial.units, sector.grid, true, advanced)
+    if scene.pov_id != 0 {
+        let friendly: Vec<Soldier> = []
+        for unit in sector.initial.units {
+            if unit.id != scene.pov_id { friendly.push(unit.clone()) }
+        }
+        team_models(mut data, mut current, scene.motion.view_of(), friendly, b.attackers, sector.grid, false, scene.friendly_color, advanced)
+        for m in scene.motion { if m.id == scene.pov_id { current.push(m); break } }
+    } else {
+        team_models(mut data, mut current, scene.motion.view_of(), sector.initial.units, b.attackers, sector.grid, false, scene.friendly_color, advanced)
+    }
+    team_models(mut data, mut current, scene.motion.view_of(), b.attackers, sector.initial.units, sector.grid, true, scene.enemy_color, advanced)
     scene.motion = move current
     scene.tick = b.tick
     let opaque = data.len()
     let sky = sky_uniforms(sector.grid, b.tick, scene.weather_motion)
     if scene.ambient && scene.weather_motion { air_particles(mut data, scene, sector.grid, sky[1].to_f64()) }
     headlights(mut data, scene.motion, sector.grid, b.tick)
-    effects_data(mut data, scene.effects, b.tick)
-    scene.enabled = Desktop.scene(tilt().to_f32(), data.view_of(), sky.view_of(), opaque)
+    if scene.particles { effects_data(mut data, scene.effects, b.tick) }
+    campfire_particles(mut data, sector.grid, b.tick)
+    for cloud in sector.grid.smokes {
+        let z = surface(sector.grid.elevation, cloud.pos).height
+        for k in 0..12 {
+            let angle = k.to_f64() * 2.4
+            let radius = k.to_f64() * 4.0
+            let at = Vertex { x: cloud.pos.x + radius * std.f64.cos(angle), y: cloud.pos.y + radius * std.f64.sin(angle), z: z + 15.0 }
+            particle(mut data, at, at, 0xc6c7bc, std.num.min(0.85, cloud.ticks.to_f64() / 36.0), 46.0, 2.0,
+                angle, (240.0 - cloud.ticks.to_f64()) / 240.0)
+        }
+    }
+    sky.push(scene.orbit.c.to_f32())
+    sky.push(scene.orbit.s.to_f32())
+    sky.push(scene.orbit.scale.to_f32())
+    sky.push(scene.orbit.lift.to_f32())
+    let flare = flare_shader_light(d, sector.grid, b.tick)
+    for value in flare { sky.push(value) }
+    scene.enabled = Desktop.scene(data.view_of(), sky.view_of(), opaque)
 }
 
 // Fixed visual fixture, isolated from the player's roster and save files.
@@ -321,15 +349,15 @@ test "unloading removes six passengers and destroyed vehicles emit no parts" {
     let previous: Vec<Motion> = []
     let current: Vec<Motion> = []
     let data: Vec<f32> = []
-    team_models(mut data, mut current, previous.view_of(), team, empty, grid, true, true)
+    team_models(mut data, mut current, previous.view_of(), team, empty, grid, true, 0xeb8171, true)
     let loaded = data.len()
     assert loaded % 12 == 0
     team[0].transport_passengers = 0
     data.clear()
-    team_models(mut data, mut current, previous.view_of(), team, empty, grid, true, true)
+    team_models(mut data, mut current, previous.view_of(), team, empty, grid, true, 0xeb8171, true)
     assert data.len() > 0 && data.len() + 6 * 2 * 12 == loaded
     data.clear()
     team[0].health = 0.0
-    team_models(mut data, mut current, previous.view_of(), team, empty, grid, true, true)
+    team_models(mut data, mut current, previous.view_of(), team, empty, grid, true, 0xeb8171, true)
     assert data.is_empty()
 }

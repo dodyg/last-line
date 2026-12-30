@@ -13,8 +13,26 @@ priv fn field_point(p: Point, grid: Grid) -> bool {
 }
 
 priv fn valid_orders(sector: Sector) -> bool {
+    for cloud in sector.grid.smokes {
+        if cloud.ticks == 0 || cloud.ticks > 240 || !field_point(cloud.pos, sector.grid) { return false }
+    }
     if !valid_transport(sector.initial.units) { return false }
     for u in sector.initial.units {
+        if u.fire_order > 5 || u.aim_level > 3 || u.reload_level > 3 || u.damage_level > 3 ||
+            u.upgrade_ticks > 90 || u.comfort_item > 5 { return false }
+        if u.issued_weapon != "" || u.pending_weapon != "" {
+            let choices = weapon_choices(u.specialty)
+            for name in [u.issued_weapon.clone(), u.pending_weapon.clone()] {
+                if name == "" { continue }
+                let trained = for choice in choices { if name == choice { break true } } else { false }
+                if !trained { return false }
+            }
+        }
+        if u.perk != "" {
+            let allowed = for perk in specializations(u.specialty) { if perk == u.perk { break true } } else { false }
+            if !allowed { return false }
+        }
+        for p in u.patrol { if !field_point(p, sector.grid) { return false } }
         if !u.stops.is_empty() && u.next_stop >= u.stops.len() { return false }
         for p in u.stops { if !field_point(p, sector.grid) { return false } }
         if u.role_cooldown > 1350 || u.duty_stock < 0.0 || u.duty_stock > 40.0 { return false }

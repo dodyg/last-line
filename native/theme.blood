@@ -1,0 +1,63 @@
+namespace lastline
+
+// Shared visual tokens for the native SDL panels. The drawing primitives in
+// desktop.c consume the same palette for hover and focus states.
+@derive(Copy)
+priv struct Theme {
+    bg: u32 = 0x111712
+    panel: u32 = 0x171e18
+    surface: u32 = 0x1c241d
+    raised: u32 = 0x242d22
+    border: u32 = 0x3b4838
+    border_hi: u32 = 0x55644d
+    divider: u32 = 0x2d372c
+    accent: u32 = 0xefbc62
+    accent_hi: u32 = 0xf6d28d
+    accent_dim: u32 = 0x9a8250
+    text: u32 = 0xf0efdf
+    text_dim: u32 = 0xb7c1ae
+    text_muted: u32 = 0x8c9983
+    success: u32 = 0x9bce83
+    danger: u32 = 0xff8975
+    info: u32 = 0x7fa8d8
+}
+
+priv fn theme() -> Theme {
+    Theme {}
+}
+
+priv fn frame_panel(x: i32, y: i32, w: i32, h: i32) needs { Desktop } {
+    let t = theme()
+    Desktop.panel(x + 3, y + 4, w, h, 0x0c110d)
+    Desktop.panel(x, y, w, h, t.border)
+    Desktop.panel(x + 1, y + 1, w - 2, h - 2, t.panel)
+    Desktop.panel(x + 1, y + 1, w - 2, 1, 0x2b3528)
+}
+
+priv fn accent_button(x: i32, y: i32, w: i32, h: i32, key: i32, title: str) needs { Desktop } {
+    let t = theme()
+    Desktop.panel(x + 2, y + 2, w, h, 0x0c110d)
+    Desktop.panel(x, y, w, h, t.accent_hi)
+    Desktop.panel(x + 1, y + 1, w - 2, h - 2, t.accent)
+    Desktop.panel(x + 1, y + 1, w - 2, 1, 0xfbdc9a)
+    // Reuse the centered label layout so selected buttons and tabs align with
+    // their unselected peers. Key -2 is a dark, non-interactive label.
+    Desktop.label(x, y, w, h, -2, title)
+    Desktop.hit(x, y, w, h, key)
+}
+
+priv fn card_frame(x: i32, y: i32, w: i32, h: i32, selected: bool) needs { Desktop } {
+    let t = theme()
+    Desktop.panel(x, y, w, h, if selected { t.accent } else { t.border })
+    Desktop.panel(x + 1, y + 1, w - 2, h - 2, if selected { 0x273021 } else { t.surface })
+    Desktop.panel(x + 1, y + 1, w - 2, 1, if selected { 0x39462f } else { 0x2a3428 })
+    if selected { Desktop.panel(x + 1, y + 1, 2, h - 2, t.accent) }
+}
+
+priv fn theme_rule(x: i32, y: i32, w: i32) needs { Desktop } {
+    Desktop.panel(x, y, w, 1, theme().divider)
+}
+
+priv fn theme_vrule(x: i32, y: i32, h: i32) needs { Desktop } {
+    Desktop.panel(x, y, 1, h, theme().divider)
+}

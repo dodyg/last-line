@@ -1,0 +1,225 @@
+namespace lastline
+
+@derive(Copy, std.Json)
+priv struct Campfire {
+    id: u64 = 0
+    unit_id: u64 = 0
+    pos: Point = Point { x: 0.0, y: 0.0 }
+    radius: f64 = 70.0
+    ticks_remaining: u64 = 0
+}
+
+priv fn campfire_radius() -> f64 { 70.0 }
+priv fn campfire_duration() -> u64 { 1800 }
+
+priv fn burning_campfire(grid: Grid, unit_id: u64) -> Option<Campfire> {
+    for fire in grid.campfires {
+        if fire.unit_id == unit_id && fire.ticks_remaining > 0 { return .Some(fire) }
+    }
+    .None
+}
+
+priv fn campfire_error(unit: Soldier, grid: Grid, tick: u64) -> str {
+    if unit.health <= 0.0 || unit.aboard != 0 || is_vehicle_role(unit.role) {
+        return "Select one living infantry soldier"
+    }
+    if !day_night_night(tick, grid.day_night_start) { return "Small fires can only be lit at night" }
+    if unit.pinned { return "Pinned soldiers cannot light a fire" }
+    if unit.building_site != 0 || unit.order is .Some(_) { return "Leave the building before lighting a fire" }
+    if unit.pos.x < 4.0 || unit.pos.y < 4.0 || unit.pos.x > width(grid) - 4.0 || unit.pos.y > height(grid) - 4.0 {
+        return "Light fires inside the battlefield"
+    }
+    if burning_campfire(grid, unit.id) is .Some(_) { return "This soldier already has a fire burning" }
+    ""
+}
+
+priv fn campfire_hint(unit: Soldier, grid: Grid, tick: u64) -> str {
+    if burning_campfire(grid, unit.id) is .Some(fire) {
+        return "Burning · ${(fire.ticks_remaining + 29) / 30}s"
+    }
+    let reason = campfire_error(unit, grid, tick)
+    if reason == "" { return "Light fire" }
+    if !day_night_night(tick, grid.day_night_start) { return "Night only" }
+    if unit.pinned { return "Pinned" }
+    if unit.building_site != 0 || unit.order is .Some(_) { return "Leave building" }
+    if unit.health <= 0.0 || unit.aboard != 0 || is_vehicle_role(unit.role) { return "Infantry only" }
+    "Unavailable"
+}
+
+priv fn light_campfire(mut sector: Sector, tick: u64, index: u64) -> str {
+    if index >= sector.initial.units.len() { return "Select one living infantry soldier" }
+    let unit = sector.initial.units[index]
+    let reason = campfire_error(unit, sector.grid, tick)
+    if reason != "" { return reason }
+    let id = sector.initial.nextEntityId
+    sector.initial.nextEntityId += 1
+    sector.grid.campfires.push(Campfire { id, unit_id: unit.id, pos: unit.pos,
+        radius: campfire_radius(), ticks_remaining: campfire_duration() })
+    "Small fire lit · 60 seconds"
+}
+
+priv fn update_campfires(mut grid: Grid, tick: u64) {
+    if !day_night_night(tick, grid.day_night_start) {
+        if !grid.campfires.is_empty() { grid.campfires.clear() }
+        return
+    }
+    for i in 0..grid.campfires.len() {
+        if grid.campfires[i].ticks_remaining > 0 { grid.campfires[i].ticks_remaining -= 1 }
+    }
+    let kept: Vec<Campfire> = []
+    for fire in grid.campfires {
+        if fire.ticks_remaining > 0 { kept.push(fire) }
+    }
+    grid.campfires = kept
+}
+
+// Firelight reveals both armies, unlike illumination flares that help the player.
+priv fn campfire_lit(grid: Grid, p: Point, tick: u64) -> bool {
+    if !day_night_night(tick, grid.day_night_start) { return false }
+    for fire in grid.campfires {
+        if fire.ticks_remaining > 0 && distance2(fire.pos, p) <= fire.radius * fire.radius { return true }
+    }
+    false
+}
+
+priv fn campfire_sheltered(grid: Grid, p: Point) -> bool {
+    for fire in grid.campfires {
+        if fire.ticks_remaining > 0 && distance2(fire.pos, p) <= fire.radius * fire.radius { return true }
+    }
+    false
+}
+
+priv fn valid_campfires(grid: Grid) -> bool {
+    if grid.campfires.len() > 200 { return false }
+    let owners: Vec<u64> = []
+    for fire in grid.campfires {
+        if fire.id == 0 || fire.unit_id == 0 || fire.radius != campfire_radius() ||
+            fire.ticks_remaining == 0 || fire.ticks_remaining > campfire_duration() ||
+            fire.pos.x != fire.pos.x || fire.pos.y != fire.pos.y ||
+            fire.pos.x < 0.0 || fire.pos.y < 0.0 || fire.pos.x > width(grid) || fire.pos.y > height(grid) {
+            return false
+        }
+        for owner in owners { if owner == fire.unit_id { return false } }
+        owners.push(fire.unit_id)
+    }
+    true
+}
+
+priv fn campfire_models(mut data: Vec<f32>, grid: Grid, tick: u64) {
+    if !day_night_night(tick, grid.day_night_start) { return }
+    for fire in grid.campfires {
+        if fire.ticks_remaining == 0 { continue }
+        let base = ground_vertex(grid, fire.pos.x, fire.pos.y)
+        let pose = Pose { base, facing: Point { x: 0.55, y: -0.835 } }
+        part(mut data, pose, 0.0, 0.0, 1.8, 3.0, 15.0, 2.4, 0x4a3022, 1.0, 0.0)
+        pose.facing = Point { x: -0.55, y: -0.835 }
+        part(mut data, pose, 0.0, 0.0, 2.2, 2.8, 15.0, 2.2, 0x5b3b28, 1.0, 0.0)
+        for i in 0..5 {
+            let angle = i.to_f64() * 1.2566370614
+            let coal = Pose { base, facing: Point { x: std.f64.cos(angle), y: std.f64.sin(angle) } }
+            part(mut data, coal, 0.0, 6.0, 1.0, 4.2, 3.0, 1.6,
+                if i % 2 == 0 { 0x35251e } else { 0x684631 }, 1.0, 0.0)
+        }
+    }
+}
+
+priv fn campfire_particles(mut data: Vec<f32>, grid: Grid, tick: u64) {
+    if !day_night_night(tick, grid.day_night_start) { return }
+    for fire in grid.campfires {
+        if fire.ticks_remaining == 0 { continue }
+        let base = ground_vertex(grid, fire.pos.x, fire.pos.y)
+        let flicker = 0.88 + 0.12 * std.f64.sin(tick.to_f64() * 0.8 + fire.id.to_f64())
+        let glow = Vertex { x: base.x, y: base.y, z: base.z + 5.0 }
+        particle(mut data, glow, glow, 0xff9c47, 0.30, 25.0 * flicker, 1.0, fire.id.to_f64(), 0.0)
+        let flame = Vertex { x: base.x, y: base.y, z: base.z + 1.0 }
+        particle(mut data, flame, flame, 0xff7a20, 0.94, 10.0 * flicker, 3.0, fire.id.to_f64(), 0.0)
+        particle(mut data, flame, flame, 0xffdc78, 0.98, 5.4 * flicker, 3.0, fire.id.to_f64() + 3.0, 0.0)
+        for i in 0..3 {
+            let phase = tick.to_f64() * 0.11 + i.to_f64() * 2.1 + fire.id.to_f64()
+            let lift = phase - std.f64.floor(phase / 5.0) * 5.0
+            let ember = Vertex { x: base.x + 4.0 * std.f64.sin(phase), y: base.y + 3.0 * std.f64.cos(phase * 1.3),
+                z: base.z + 7.0 + lift }
+            particle(mut data, ember, ember, 0xffba55, 0.85, 1.7, 1.0, fire.id.to_f64(), 0.0)
+        }
+    }
+}
+
+priv fn campfire_draw(grid: Grid, view: Orbit, tick: u64) needs { Desktop } {
+    if !day_night_night(tick, grid.day_night_start) { return }
+    for fire in grid.campfires {
+        if fire.ticks_remaining == 0 { continue }
+        support_ring(fire.pos, grid, view, fire.radius, 0x6f583c)
+        let p = projected(grid, fire.pos, view)
+        let flicker = 0.84 + 0.16 * std.f64.sin(tick.to_f64() * 0.8 + fire.id.to_f64())
+        let x = p.x.to_f32()
+        let y = p.y.to_f32()
+        Desktop.rect(x - 5.0, y, 10.0, 2.0, 0x4a3022)
+        Desktop.rect(x - 3.0, y - 11.0 * flicker.to_f32(), 6.0, 11.0 * flicker.to_f32(), 0xff8a2c)
+        Desktop.rect(x - 1.5, y - 6.5 * flicker.to_f32(), 3.0, 6.5 * flicker.to_f32(), 0xffe18b)
+    }
+}
+
+test "campfires need night, infantry and open ground and last sixty seconds" {
+    let grid = Grid { cols: 20, rows: 10, cell: 24, kinds: Vec.filled<u64>(200, 0),
+        blocked: Vec.filled<u64>(200, 0), day_night_start: 1 }
+    let unit = Soldier { id: 17, pos: Point { x: 120.0, y: 120.0 }, health: 100.0 }
+    let sector = Sector { grid, initial: Deployment { units: [unit], points: 0, integrity: 20,
+        nextEntityId: 18, seed: 11 }, waves: [] }
+    let battle = Battle { rng: 11, tick: 5401 }
+    assert campfire_error(sector.initial.units[0], sector.grid, battle.tick) == ""
+    assert campfire_hint(sector.initial.units[0], sector.grid, battle.tick) == "Light fire"
+    assert campfire_hint(sector.initial.units[0], sector.grid, 10) == "Night only"
+    assert campfire_error(sector.initial.units[0], sector.grid, 10) == "Small fires can only be lit at night"
+    let lit = light_campfire(mut sector, battle.tick, 0)
+    assert lit == "Small fire lit · 60 seconds" && sector.initial.nextEntityId == 19
+    let fire = sector.grid.campfires[0]
+    assert fire.unit_id == 17 && fire.pos.x == 120.0 && fire.radius == 70.0 && fire.ticks_remaining == 1800
+    assert campfire_error(sector.initial.units[0], sector.grid, battle.tick) == "This soldier already has a fire burning"
+    assert campfire_hint(sector.initial.units[0], sector.grid, battle.tick) == "Burning · 60s"
+    assert campfire_lit(sector.grid, Point { x: 180.0, y: 120.0 }, battle.tick)
+    assert !campfire_lit(sector.grid, Point { x: 200.0, y: 120.0 }, battle.tick)
+    assert campfire_sheltered(sector.grid, Point { x: 170.0, y: 120.0 })
+    update_campfires(mut sector.grid, 5401)
+    assert sector.grid.campfires[0].ticks_remaining == 1799
+    for tick in 5402..7200 { update_campfires(mut sector.grid, tick) }
+    assert !sector.grid.campfires.is_empty()
+    update_campfires(mut sector.grid, 7200)
+    assert sector.grid.campfires.is_empty()
+    sector.initial.units[0].building_site = 1
+    assert campfire_error(sector.initial.units[0], sector.grid, battle.tick) == "Leave the building before lighting a fire"
+}
+
+test "campfires expose concealed units and go out at dawn" {
+    let mut_grid = Grid { cols: 12, rows: 1, cell: 24, kinds: Vec.filled<u64>(12, 0),
+        blocked: Vec.filled<u64>(12, 0), day_night_start: 1 }
+    let fire = Soldier { id: 3, pos: Point { x: 216.0, y: 12.0 }, health: 70.0 }
+    fire.training.stealth = 2.0
+    let shooter = Soldier { id: 1, pos: Point { x: 126.0, y: 12.0 }, health: 100.0 }
+    assert !sees_at_range(shooter, fire, mut_grid, 5401, 100.0)
+    mut_grid.campfires.push(Campfire { id: 5, unit_id: 2, pos: Point { x: 216.0, y: 12.0 },
+        radius: campfire_radius(), ticks_remaining: 300 })
+    assert sees_at_range(shooter, fire, mut_grid, 5401, 100.0)
+    update_campfires(mut mut_grid, 10)
+    assert mut_grid.campfires.is_empty()
+}
+
+test "campfires shelter weather exposure and draw models and effects" {
+    let grid = Grid { cols: 12, rows: 1, cell: 24, kinds: Vec.filled<u64>(12, 0),
+        blocked: Vec.filled<u64>(12, 0), day_night_start: 1,
+        campfires: [Campfire { id: 3, unit_id: 1, pos: Point { x: 120.0, y: 12.0 },
+            radius: campfire_radius(), ticks_remaining: 900 }] }
+    let team: Vec<Soldier> = [
+        Soldier { id: 1, pos: Point { x: 130.0, y: 12.0 }, health: 100.0 },
+        Soldier { id: 2, pos: Point { x: 240.0, y: 12.0 }, health: 100.0 }
+    ]
+    weather_step(mut team, 1.0, grid)
+    assert team[0].weather_exposure == 0.0 && team[1].weather_exposure > 0.0
+    let data: Vec<f32> = []
+    campfire_models(mut data, grid, 5401)
+    assert !data.is_empty() && data.len() % 12 == 0
+    data.clear()
+    campfire_particles(mut data, grid, 5401)
+    assert !data.is_empty() && data.len() % 12 == 0
+    assert valid_campfires(Grid { cols: 12, rows: 1, cell: 24, kinds: Vec.filled<u64>(12, 0),
+        blocked: Vec.filled<u64>(12, 0), campfires: [Campfire {}] }) == false
+}

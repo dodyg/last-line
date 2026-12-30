@@ -174,6 +174,9 @@ priv fn build_step(mut sector: Sector, mut d: Defense, i: u64) {
         if replacement == 0 { return }
         sector.grid.works[i].builder = replacement
         if mine { return }
+        for j in 0..sector.initial.units.len() {
+            if sector.initial.units[j].id == replacement { worker = j; break }
+        }
     } else if mine {
         let pos = sector.initial.units[worker].pos
         let heading = !sector.initial.units[worker].route.is_empty() && distance2(sector.initial.units[worker].route[0], site.pos) <= 112.0 * 112.0
@@ -188,9 +191,13 @@ priv fn build_step(mut sector: Sector, mut d: Defense, i: u64) {
             sector.initial.units[worker].running = false
         }
     }
+    if sector.initial.units[worker].perk == "rapidBuilder" && sector.grid.works[i].remaining % 3 == 2 {
+        sector.grid.works[i].remaining -= 1
+    }
     sector.grid.works[i].remaining -= 1
     if sector.grid.works[i].remaining == 0 {
         sector.grid.works[i].health = work_health(site.kind)
+        if mine && sector.initial.units[worker].perk == "heavyCharges" { sector.grid.works[i].heavy = true }
         support_finish(site, mut sector.grid)
     }
 }

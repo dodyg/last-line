@@ -1,23 +1,72 @@
 namespace lastline
 
+priv fn delivery_range(u: Soldier) -> f64 {
+    if u.specialty == 3 { 36.0 } else if u.perk == "fieldMedic" { 63.0 } else { 42.0 }
+}
+
 priv fn needs_delivery(u: Soldier, job: u64) -> bool {
     if u.health <= 0.0 || u.aboard != 0 || is_vehicle_role(u.role) { return false }
     if job == 2 { return u.health < army_role(u.specialty).health }
-    u.grenades < army_role(u.specialty).grenades || u.special_ammo < ammo_capacity(u.specialty)
+    u.pending_weapon != "" || u.grenades < army_role(u.specialty).grenades || u.special_ammo < ammo_capacity(u.specialty)
+}
+
+priv fn supply_name(job: u64) -> str {
+    match job {
+        4 => "Rocket"
+        9 => "Mortar"
+        16 => "Rifle grenade"
+        17 => "Fuel"
+        _ => "Grenade"
+    }
+}
+
+priv fn delivery_reason(team: Vec<Soldier>, index: u64, job: u64) -> str {
+    let patient = team[index]
+    if patient.aboard != 0 { return "Disembark first" }
+    if is_vehicle_role(patient.role) { return "Medics cannot treat vehicles" }
+    if !needs_delivery(patient, job) { return if job == 2 { "Full health" } else { "Fully supplied" } }
+    let request = if job == 2 { patient.medical_request } else { patient.ammo_request }
+    let available = false
+    let stocked = false
+    for u in team {
+        if u.id == patient.id || u.specialty != job || u.health <= 0.0 || u.duty { continue }
+        if u.dispatch_to == patient.id { return if job == 2 { "Medic assigned" } else { "Supply officer assigned" } }
+        available = true
+        if u.supply_stock > 0 { stocked = true }
+    }
+    if request != 0 {
+        let position: u64 = 1
+        for i in 0..team.len() {
+            let other = if job == 2 { team[i].medical_request } else { team[i].ammo_request }
+            if other == 0 || other > request || (other == request && i >= index) { continue }
+            let assigned = for u in team {
+                if u.specialty == job && u.dispatch_to == team[i].id && u.health > 0.0 { break true }
+            } else { false }
+            if !assigned { position += 1 }
+        }
+        return "Waiting in queue · #$position"
+    }
+    if !available { return if job == 2 { "No medic available" } else { "No supply officer available" } }
+    if job == 3 && !stocked { return "No supply crates left" }
+    ""
 }
 
 priv fn request_delivery(mut team: Vec<Soldier>, index: u64, job: u64, tick: u64) -> str {
-    if !needs_delivery(team[index], job) { return "No delivery needed" }
-    let available = for i in 0..team.len() {
-        if i == index || team[i].specialty != job || team[i].health <= 0.0 || team[i].duty { continue }
-        if job == 2 || team[i].supply_stock > 0 { break true }
-    } else { false }
-    if !available { return "No available specialist with supplies" }
+    let reason = delivery_reason(team, index, job)
+    if reason != "" { return reason }
+    // Multiple calls can arrive before the next simulation tick.
+    let stamp = tick + 1
+    for u in team {
+        let queued = if job == 2 { u.medical_request } else { u.ammo_request }
+        if queued >= stamp && queued < std.u64.MAX { stamp = queued + 1 }
+    }
     if job == 2 {
-        if team[index].medical_request == 0 { team[index].medical_request = tick + 1 }
+        team[index].medical_request = stamp
+        team[index].medic_retry = tick + 300
         return "Medic requested"
     }
-    if team[index].ammo_request == 0 { team[index].ammo_request = tick + 1 }
+    team[index].ammo_request = stamp
+    team[index].supply_retry = tick + 300
     "Ammunition requested"
 }
 
@@ -94,7 +143,51 @@ priv fn dispatch_path(mut team: Vec<Soldier>, i: u64, goal: Point, grid: Grid, r
     if team[i].pickup_jeep == 0 || distance2(p, dest) > 2500.0 { team[i].route = route(grid, p, dest) }
 }
 
-priv fn dispatch_team(mut team: Vec<Soldier>, grid: Grid) {
+// Ammunition takes priority over comforts. Only dispatch comfort runs in prep.
+priv fn automatic_calls(mut team: Vec<Soldier>, tick: u64, waves: u64, lull: bool, weather: str) {
+    let stocked = for u in team {
+        if u.specialty == 3 && u.health > 0.0 && !u.duty && u.supply_stock > 0 { break true }
+    } else { false }
+    let wet = weather == "rain" || weather == "lightRain" || weather == "heavyRain" ||
+        weather == "snow" || weather == "lightSnow" || weather == "heavySnow"
+    for i in 0..team.len() {
+        if team[i].health <= 0.0 || team[i].aboard != 0 || is_vehicle_role(team[i].role) { continue }
+        if team[i].xp >= 3 {
+            if team[i].medical_request == 0 && tick >= team[i].medic_retry && needs_delivery(team[i], 2) {
+                let _call = request_delivery(mut team, i, 2, tick)
+            }
+            if stocked && team[i].ammo_request == 0 && tick >= team[i].supply_retry &&
+                team[i].special_ammo == 0 && team[i].grenades == 0 && needs_delivery(team[i], 3) {
+                let _ammo = request_delivery(mut team, i, 3, tick)
+            }
+        }
+        if !stocked || team[i].specialty == 3 || team[i].comfort_item != 0 { continue }
+        if wet && !team[i].poncho { team[i].comfort_item = 3 }
+        else if lull && tick >= team[i].comfort_ready && (team[i].morale < 80.0 || team[i].stamina < 0.8) {
+            let count: u64 = if team[i].poncho { 4 } else { 5 }
+            let item = 1 + (team[i].id + waves) % count
+            team[i].comfort_item = if team[i].poncho && item >= 3 { item + 1 } else { item }
+        }
+    }
+}
+
+priv fn deliver_comfort(mut u: Soldier, tick: u64) {
+    let item = u.comfort_item
+    let morale: f64 = match item { 1 => 9.0, 2 => 3.0, 3 => 5.0, 4 => 4.0, _ => 6.0 }
+    let stamina: f64 = match item { 1 => 0.04, 2 => 0.22, 3 => 0.12, 4 => 0.25, _ => 0.1 }
+    u.morale = std.num.min(100.0, u.morale + morale)
+    u.stamina = std.num.min(1.0, u.stamina + stamina)
+    if item == 3 { u.poncho = true }
+    u.comfort_item = 0
+    u.comfort_ready = tick + 1350
+}
+
+priv fn idle_specialist(u: Soldier, job: u64) -> bool {
+    u.specialty == job && u.health > 0.0 && !u.duty && !u.pinned && u.aboard == 0 && u.dropoff == 0 &&
+        u.dispatch_to == 0 && (job == 2 || u.supply_stock > 0) && u.route.is_empty() && u.order.is_none()
+}
+
+priv fn dispatch_team(mut team: Vec<Soldier>, grid: Grid, lull: bool) {
     for i in 0..team.len() {
         if team[i].medical_request != 0 && !needs_delivery(team[i], 2) { team[i].medical_request = 0 }
         if team[i].ammo_request != 0 && !needs_delivery(team[i], 3) { team[i].ammo_request = 0 }
@@ -106,11 +199,14 @@ priv fn dispatch_team(mut team: Vec<Soldier>, grid: Grid) {
             continue
         }
         if team[i].pinned || team[i].dropoff != 0 && team[i].pickup_jeep == 0 { continue }
+        if team[i].dispatch_to == 0 && (!team[i].route.is_empty() || team[i].order is .Some(_)) { continue }
         let target = team.len()
         let oldest = std.u64.MAX
         for j in 0..team.len() {
             let request = if job == 2 { team[j].medical_request } else { team[j].ammo_request }
-            if i == j || request == 0 || !needs_delivery(team[j], job) { continue }
+            let comfort = job == 3 && lull && team[j].comfort_item != 0 && team[j].health > 0.0 && team[j].aboard == 0
+            if i == j || (!comfort && (request == 0 || !needs_delivery(team[j], job))) { continue }
+            if request == 0 { request = std.u64.MAX - 1 }
             if team[i].dispatch_to == team[j].id { target = j; break }
             if request >= oldest { continue }
             let taken = for other in team {
@@ -123,9 +219,38 @@ priv fn dispatch_team(mut team: Vec<Soldier>, grid: Grid) {
             continue
         }
         let goal = team[target].pos
-        let reach: f64 = if job == 2 { 42.0 } else { 36.0 }
+        let reach = delivery_range(team[i])
         let assigned = team[i].dispatch_to == team[target].id
+        if !assigned {
+            let distance = distance2(team[i].pos, goal)
+            let nearer = for other in team {
+                if other.id == team[target].id || other.id == team[i].id || !idle_specialist(other, job) { continue }
+                let other_distance = distance2(other.pos, goal)
+                if other_distance < distance || (other_distance == distance && other.id < team[i].id) { break true }
+            } else { false }
+            if nearer { continue }
+            team[i].patrol.clear()
+            if team[i].fire_order == 4 { team[i].fire_order = 0 }
+        }
         team[i].dispatch_to = team[target].id
+        if team[target].building_site != 0 && team[target].building_site != team[i].building_site {
+            if team[i].order is .Some(_) { continue }
+            if team[i].building_site != 0 && !leave_building(mut team[i], grid) { continue }
+            let site = team[target].building_site - 1
+            if site < grid.buildings.len() {
+                for entry in building_doors(grid, grid.buildings[site]) {
+                    let path = route(grid, team[i].pos, entry)
+                    if path.is_empty() { continue }
+                    team[i].route = move path
+                    team[i].order = .Some(Garrison { site, entrance: entry, window: goal, climb: 30,
+                        level: team[target].building_level, roof: team[target].building_roof,
+                        balcony: team[target].building_balcony, slot: team[target].building_slot })
+                    break
+                }
+            }
+            continue
+        }
+        if team[i].building_site != 0 && team[target].building_site == 0 && !leave_building(mut team[i], grid) { continue }
         if distance2(team[i].pos, goal) <= reach * reach {
             release_pickup(mut team[i])
             team[i].route.clear()
@@ -141,4 +266,23 @@ priv fn dispatch_team(mut team: Vec<Soldier>, grid: Grid) {
         release_pickup(mut team[i])
         if snap(grid, goal, 3) is .Some(dest) { dispatch_path(mut team, i, dest, grid, reach) }
     }
+}
+
+priv fn request_weapon(mut team: Vec<Soldier>, index: u64, slot: u64, points: u64, tick: u64) -> str {
+    let choices = weapon_choices(team[index].specialty)
+    if slot >= choices.len() || team[index].pending_weapon != "" { return "Weapon unavailable" }
+    let name = choices[slot]
+    if name == current_weapon(team[index]) { return "Already equipped" }
+    if team[index].pinned || team[index].aboard != 0 || team[index].upgrade_ticks > 0 || team[index].order is .Some(_) {
+        return "Soldier unavailable"
+    }
+    if points < issue_price(name) { return "Not enough points" }
+    let available = for officer in team {
+        if officer.id != team[index].id && officer.specialty == 3 && officer.health > 0.0 &&
+            !officer.duty && officer.supply_stock > 0 { break true }
+    } else { false }
+    if !available { return "Need a supply officer with a crate" }
+    team[index].pending_weapon = name.clone()
+    if team[index].ammo_request == 0 { let _request = request_delivery(mut team, index, 3, tick) }
+    "Weapon delivery requested"
 }

@@ -6,6 +6,12 @@ priv struct Point {
     y: f64
 }
 
+@derive(Copy, std.Json)
+priv struct SmokeCloud {
+    pos: Point
+    ticks: u64 = 240
+}
+
 @derive(std.Json)
 priv struct Grid {
     cols: u64
@@ -15,6 +21,8 @@ priv struct Grid {
     blocked: Vec<u64>
     elevation: Elevation = Elevation {}
     damage_revision: u64 = 0
+    smokes: Vec<SmokeCloud> = []
+    campfires: Vec<Campfire> = []
     scars: Vec<Point> = []
     tracks: Vec<Track> = []
     wrecks: Vec<Wreck> = []
@@ -54,6 +62,7 @@ priv struct Soldier {
     building_site: u64 = 0
     building_level: u64 = 0
     building_roof: bool = false
+    building_balcony: bool = false
     building_slot: u64 = 0
     crawling: bool = false
     terrain_crawling: bool = false
@@ -98,7 +107,28 @@ priv struct Soldier {
     role_cooldown: u64 = 0
     report_until: u64 = 0
     report_pos: Point = Point { x: 0.0, y: 0.0 }
+    spotted: bool = false
     observed: bool = false
+    smoke_used: bool = false
+    fire_order: u64 = 0
+    perk: str = ""
+    issued_weapon: str = ""
+    pending_weapon: str = ""
+    aim_level: u64 = 0
+    reload_level: u64 = 0
+    damage_level: u64 = 0
+    upgrade_ticks: u64 = 0
+    shot_origin: Point = Point { x: 0.0, y: 0.0 }
+    heard_until: u64 = 0
+    illuminated: bool = false
+    patrol: Vec<Point> = []
+    patrol_next: u64 = 0
+    order_delay: u64 = 0
+    poncho: bool = false
+    comfort_item: u64 = 0
+    comfort_ready: u64 = 0
+    medic_retry: u64 = 0
+    supply_retry: u64 = 0
     transport_passengers: u64 = 0
     transport_drop_x: f64 = 0.0
     transport_drop_y: f64 = 0.0
@@ -159,7 +189,7 @@ priv fn valid_grid(grid: Grid, number: u64) -> bool {
     let size = (grid.cols == 40 && grid.rows == 30) ||
         (grid.cols == 60 && grid.rows == 40) ||
         (grid.cols == 80 && grid.rows == 60)
-    grid.scars.len() <= 256 && grid.tracks.len() <= 256 && grid.wrecks.len() <= 24 &&
+    grid.scars.len() <= 256 && grid.tracks.len() <= 256 && grid.wrecks.len() <= 24 && valid_campfires(grid) &&
         number > 0 && size && grid.cell == 24 && grid.kinds.len() == grid.cols * grid.rows &&
         grid.blocked.len() == grid.kinds.len()
 }
@@ -317,7 +347,7 @@ priv fn weather_step(mut team: Vec<Soldier>, rate: f64, grid: Grid) {
     for i in 0..team.len() {
         if team[i].aboard != 0 || team[i].health <= 0.0 || is_vehicle_role(team[i].role) { continue }
         let p = team[i].pos
-        let sheltered = team[i].building_site > 0 || in_work(grid, p, 2) || in_work(grid, p, 3) || in_work(grid, p, 4) || in_work(grid, p, 6)
+        let sheltered = team[i].poncho || team[i].building_site > 0 || in_work(grid, p, 2) || in_work(grid, p, 3) || in_work(grid, p, 4) || in_work(grid, p, 6) || campfire_sheltered(grid, p)
         if rate > 0.0 && !sheltered {
             team[i].weather_exposure = std.num.min(100.0, team[i].weather_exposure + rate / 30.0)
             let chill = std.num.clamp((team[i].weather_exposure - 55.0) / 45.0, 0.0, 1.0)
@@ -333,6 +363,7 @@ priv fn weather_step(mut team: Vec<Soldier>, rate: f64, grid: Grid) {
 priv fn cohesion(mut team: Vec<Soldier>) {
     for i in 0..team.len() {
         if team[i].aboard != 0 || team[i].health <= 0.0 { continue }
+        if team[i].upgrade_ticks > 0 { team[i].upgrade_ticks -= 1 }
         if team[i].grenade_timer > 0 { team[i].grenade_timer -= 1 }
         if team[i].cooldown > 0 { team[i].cooldown -= 1 }
         if team[i].shot_timer > 0 { team[i].shot_timer -= 1 }

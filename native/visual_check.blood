@@ -35,7 +35,7 @@ priv fn visual_capture(mut scene: Scene, sector: Sector, d: Defense, b: Battle, 
     Desktop.view(camera.x.to_f32(), camera.y.to_f32(), camera.zoom.to_f32())
     if !fade || selected.is_empty() { Desktop.focus(-9999.0, -9999.0, -9999.0) }
     draw(mut scene, sector, b, d, camera.zoom.to_f32(), selected, false, true, false, "")
-    sidebar(ConsoleState {}, sector, d, selected)
+    sidebar(ConsoleState {}, sector, d, selected, scene, false, b.tick)
     let bytes = std.bytes.of_str(path)
     let ok = Desktop.capture_named(bytes.view_of())
     Desktop.present()
@@ -194,6 +194,46 @@ priv fn visual_matrix(fixture: Sector, dir: str) -> u8 needs { Desktop, std.sys.
         if !visual_capture(mut scene, sector, d, b, camera, none.view_of(), false, false, path) { return 7 }
         written += 1
     }
+
+    // Night fire, observation post and battlefield overlays.
+    sector.grid.day_night_start = 13592
+    b.tick = 18992
+    let fire_pos = Point { x: sector.initial.units[0].pos.x + 42.0, y: sector.initial.units[0].pos.y - 28.0 }
+    sector.grid.campfires.push(Campfire { id: 600, unit_id: sector.initial.units[1].id,
+        pos: fire_pos, radius: campfire_radius(), ticks_remaining: 1200 })
+    sector.initial.units[0].specialty = 12
+    sector.initial.units[0].duty = true
+    sector.initial.units[0].duty_origin = sector.initial.units[0].pos
+    let scout_ids: Vec<u64> = [sector.initial.units[0].id]
+    let camp_camera = visual_camera(sector.grid, sector.initial.units[0].pos, 1.5)
+    scene.map_overlay = 0
+    scene.map_key = ""
+    if !visual_capture(mut scene, sector, d, b, camp_camera, scout_ids.view_of(), false, false, "$dir/native-campfire.png") { return 8 }
+    written += 1
+    scene.map_overlay = 1
+    scene.map_key = ""
+    if !visual_capture(mut scene, sector, d, b, camp_camera, scout_ids.view_of(), false, false, "$dir/native-visibility-map.png") { return 9 }
+    written += 1
+    scene.map_overlay = 2
+    scene.map_key = ""
+    if !visual_capture(mut scene, sector, d, b, camp_camera, scout_ids.view_of(), false, false, "$dir/native-cover-map.png") { return 10 }
+    written += 1
+    scene.map_overlay = 3
+    scene.map_key = ""
+    if !visual_capture(mut scene, sector, d, b, camp_camera, scout_ids.view_of(), false, false, "$dir/native-concealment-map.png") { return 11 }
+    written += 1
+    scene.map_overlay = 4
+    scene.map_key = ""
+    if !visual_capture(mut scene, sector, d, b, camp_camera, scout_ids.view_of(), false, false, "$dir/native-morale-map.png") { return 12 }
+    written += 1
+    d.support.used = true
+    d.support.light = Point { x: fire_pos.x + 120.0, y: fire_pos.y - 60.0 }
+    d.support.light_ticks = 900
+    scene.map_overlay = 0
+    scene.map_key = ""
+    let flare_camera = visual_camera(sector.grid, d.support.light, 1.5)
+    if !visual_capture(mut scene, sector, d, b, flare_camera, scout_ids.view_of(), false, false, "$dir/native-flare.png") { return 13 }
+    written += 1
     std.sys.Stdio.write_out("Wrote $written visual captures to $dir\n")?
     0
 }

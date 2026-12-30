@@ -3,7 +3,12 @@
 // The SDL renderer owns the device and the color target. A submitted GPU
 // pass fills the target before SDL composites it with the tactical overlays.
 static SDL_GPUDevice *device;
+static SDL_Renderer *view_renderer;
 static SDL_Texture *image;
+static float render_scale = 1.0f;
+static bool shadows_enabled = true;
+static bool pov_active;
+static float pov_eye[3], pov_forward[3];
 static SDL_GPUTexture *color, *depth, *shadow;
 static SDL_GPUSampler *filter;
 static SDL_GPUGraphicsPipeline *terrain_shadow, *unit_shadow;
@@ -33,6 +38,9 @@ static SDL_GPUShader *shader(const char *name, SDL_GPUShaderStage stage) {
 }
 
 bool scene_open(SDL_Renderer *renderer) {
+    view_renderer = renderer;
+    render_scale = 1.0f;
+    shadows_enabled = true;
     device = SDL_GetGPURendererDevice(renderer);
     if (!device || !(SDL_GetGPUShaderFormats(device) & SDL_GPU_SHADERFORMAT_DXIL)) return false;
     image = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 1120, 720);
@@ -121,6 +129,42 @@ bool scene_open(SDL_Renderer *renderer) {
     return pipeline && parts && terrain_shadow && unit_shadow && effects;
 }
 
+bool scene_quality(float scale, bool shadows) {
+    shadows_enabled = shadows;
+    if (!view_renderer || !device) return false;
+    if (scale < .5f) scale = .5f;
+    if (scale > 1.5f) scale = 1.5f;
+    if (SDL_fabsf(scale - render_scale) < .0001f) return true;
+    Uint32 w = (Uint32)(1120.0f * scale + .5f), h = (Uint32)(720.0f * scale + .5f);
+    if (!w) w = 1;
+    if (!h) h = 1;
+    SDL_WaitForGPUIdle(device);
+    SDL_Texture *next = SDL_CreateTexture(view_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
+    if (!next) return false;
+    SDL_GPUTexture *next_color = SDL_GetPointerProperty(SDL_GetTextureProperties(next),
+        SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, NULL);
+    SDL_GPUTextureCreateInfo ds = {0};
+    ds.type = SDL_GPU_TEXTURETYPE_2D;
+    ds.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    ds.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    ds.width = w;
+    ds.height = h;
+    ds.layer_count_or_depth = ds.num_levels = 1;
+    SDL_GPUTexture *next_depth = SDL_CreateGPUTexture(device, &ds);
+    if (!next_color || !next_depth) {
+        if (next_depth) SDL_ReleaseGPUTexture(device, next_depth);
+        SDL_DestroyTexture(next);
+        return false;
+    }
+    if (depth) SDL_ReleaseGPUTexture(device, depth);
+    SDL_DestroyTexture(image);
+    image = next;
+    color = next_color;
+    depth = next_depth;
+    render_scale = scale;
+    return true;
+}
+
 void scene_close(void) {
     if (device) {
         SDL_WaitForGPUIdle(device);
@@ -147,6 +191,12 @@ void scene_close(void) {
     pipeline = NULL;
     depth = NULL;
     device = NULL;
+    view_renderer = NULL;
+    render_scale = 1.0f;
+    shadows_enabled = true;
+    pov_active = false;
+    SDL_zero(pov_eye);
+    SDL_zero(pov_forward);
 }
 
 bool ll_mesh(const float *data, size_t length) {
@@ -198,6 +248,31 @@ static bool upload_parts(SDL_GPUCommandBuffer *cmd, const float *data, Uint32 si
     return true;
 }
 
+static float smooth_range(float low, float high, float value) {
+    float t = (value - low) / (high - low);
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    return t * t * (3 - 2 * t);
+}
+
+static SDL_FColor sky_clear_color(const float *sky) {
+    float sun = sky[1];
+    float day = smooth_range(-.12f, .45f, sun);
+    float absSun = sun < 0 ? -sun : sun;
+    float dusk = 1.0f - smooth_range(0.0f, .38f, absSun);
+    float rain = sky[2] > 0 ? sky[2] : 0;
+    float cloud = sky[3] * .55f + rain * .45f;
+    if (cloud > .85f) cloud = .85f;
+    float r = .09f + .42f * day + .30f * dusk;
+    float g = .13f + .50f * day + .14f * dusk;
+    float b = .22f + .52f * day + .02f * dusk;
+    float gray = .34f + .24f * day;
+    r = r * (1 - cloud) + gray * cloud;
+    g = g * (1 - cloud) + (gray + .03f) * cloud;
+    b = b * (1 - cloud) + (gray + .05f) * cloud;
+    return (SDL_FColor){r, g, b, 1};
+}
+
 static float focus[4];
 void ll_focus(float x, float y, float z) {
     focus[0]=x;
@@ -205,8 +280,16 @@ void ll_focus(float x, float y, float z) {
     focus[2]=z;
     focus[3]=1;
 }
+void ll_focus_clear(void) {
+    focus[3]=0;
+}
+void ll_pov(bool active, float x, float y, float z, float fx, float fy, float fz) {
+    pov_active = active;
+    pov_eye[0]=x; pov_eye[1]=y; pov_eye[2]=z;
+    pov_forward[0]=fx; pov_forward[1]=fy; pov_forward[2]=fz;
+}
 
-bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt, const float *data, size_t length, const float *sky, size_t opaque) {
+bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, const float *data, size_t length, const float *sky, size_t sky_len, size_t opaque) {
     if (opaque > length || opaque % PART_FLOATS) return false;
     if (length % PART_FLOATS || length > SDL_MAX_UINT32 / sizeof(float)) return false;
     if (!pipeline || !vertices) return false;
@@ -216,22 +299,31 @@ bool scene_draw(SDL_Renderer *renderer, float x, float y, float zoom, float tilt
         SDL_CancelGPUCommandBuffer(cmd);
         return false;
     }
-    float view[12] = {x, y, 0, tilt};
-    SDL_memcpy(view + 4, sky, 8 * sizeof(float));
-    SDL_GPUColorTargetInfo out = { .texture = color, .clear_color = {.12f,.17f,.15f,1},
+    float view[24] = {x, y};
+    SDL_memcpy(view + 4, sky, 12 * sizeof(float));
+    SDL_memcpy(view + 16, pov_eye, sizeof pov_eye);
+    SDL_memcpy(view + 20, pov_forward, sizeof pov_forward);
+    SDL_GPUColorTargetInfo out = { .texture = color, .clear_color = sky_clear_color(sky),
         .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = SDL_GPU_STOREOP_STORE };
     SDL_GPUTextureSamplerBinding shadows = { .texture = shadow, .sampler = filter };
-    for (int camera = 0; camera <= 1; ++camera) {
+    for (int camera = shadows_enabled ? 0 : 1; camera <= 1; ++camera) {
         SDL_GPUDepthStencilTargetInfo z = { .texture = camera ? depth : shadow, .clear_depth = 1,
             .load_op = SDL_GPU_LOADOP_CLEAR, .store_op = camera ? SDL_GPU_STOREOP_DONT_CARE : SDL_GPU_STOREOP_STORE };
         SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, camera ? &out : NULL, camera, &z);
         SDL_BindGPUGraphicsPipeline(pass, camera ? pipeline : terrain_shadow);
         if (camera) {
             view[2] = zoom;
+            view[3] = pov_active ? 1.0f : 0.0f;
             SDL_BindGPUFragmentSamplers(pass, 0, &shadows, 1);
-            float light[12];
+            float light[24];
             SDL_memcpy(light,sky,8*sizeof(float));
             SDL_memcpy(light+8,focus,sizeof focus);
+            SDL_memcpy(light+12,sky+8,4*sizeof(float));
+            float quality[4] = { shadows_enabled ? 1.0f : 0.0f, render_scale, 0, 0 };
+            SDL_memcpy(light+16,quality,sizeof quality);
+            float local[4] = { 0.0f, 0.0f, 180.0f, 0.0f };
+            if (sky_len >= 16) SDL_memcpy(local,sky+12,4*sizeof(float));
+            SDL_memcpy(light+20,local,sizeof local);
             focus[3]=0;
             SDL_PushGPUFragmentUniformData(cmd, 0, light, sizeof light);
         }

@@ -10,7 +10,8 @@ bool sound_init(MIX_Mixer *mixer);
 void sound_close(void);
 bool sound_check(void);
 bool scene_open(SDL_Renderer *);
-bool scene_draw(SDL_Renderer *, float, float, float, float, const float *, size_t, const float *, size_t);
+bool scene_draw(SDL_Renderer *, float, float, float, const float *, size_t, const float *, size_t, size_t);
+bool scene_quality(float, bool);
 void scene_close(void);
 static bool gpu_ready;
 static bool gpu_drawn;
@@ -31,7 +32,9 @@ enum { FIELD_X = 140, FIELD_Y = 126, FIELD_W = 1120, FIELD_H = 720 };
 static bool dragging, selecting;
 static float start_x, start_y;
 static TTF_Font *body_font, *display_font;
-static int modal_start;
+static int modal_start, focus_start;
+// Panel backgrounds consume pointer clicks but aren't keyboard actions.
+enum { PANEL_BACKGROUND = 1599 };
 static bool modal;
 static bool shift_click;
 static bool field_test, italy_test;
@@ -66,6 +69,12 @@ static int button_at(float x, float y) {
         if (labels[i].key > 0 && SDL_PointInRectFloat(&point,&labels[i].bounds)) return labels[i].key;
     return 0;
 }
+// Roster actions use the underlying unit index even when cards are grouped.
+static int soldier_menu(int key) {
+    if (key >= 2000 && key < 2028) return key + 300;
+    return key >= 2300 && key < 2328 ? key : -1;
+}
+
 static void read_labels(int first, int end, const SDL_FRect *within) {
     char message[8192] = "";
     for (int i=first; i<end; ++i) {
@@ -82,15 +91,16 @@ static void read_labels(int first, int end, const SDL_FRect *within) {
 // Walk only controls on the active layer. Custom cards consist of a hit
 // rectangle and the preceding text fragments drawn inside that rectangle.
 static void cycle_focus(bool reverse) {
-    int n = label_count-modal_start;
-    int i = focus < modal_start ? (reverse ? label_count : modal_start-1) : focus;
+    int n = label_count-focus_start;
+    int i = focus < focus_start ? (reverse ? label_count : focus_start-1) : focus;
     for (int j=0; j<n; ++j) {
-        i = modal_start + (i-modal_start+n+(reverse ? -1 : 1))%n;
+        i = focus_start + (i-focus_start+n+(reverse ? -1 : 1))%n;
         Label *l = &labels[i];
-        if (l->key <= 0) continue;
+        if (l->key <= 0 || l->key == PANEL_BACKGROUND) continue;
         focus = i;
         focus_key = l->key;
-        if (l->hit) read_labels(modal_start,i,&l->bounds);
+        if (l->key >= 2300 && l->key < 2328) announce(window,"Soldier options");
+        else if (l->hit) read_labels(focus_start,i,&l->bounds);
         else announce(window,l->text);
         return;
     }
@@ -119,7 +129,12 @@ static int touch_input(const SDL_TouchFingerEvent *event) {
     if (event->type == SDL_EVENT_FINGER_MOTION || event->type == SDL_EVENT_FINGER_DOWN) return 0;
     touching = selecting = false;
     if (event->type == SDL_EVENT_FINGER_CANCELED) return 0;
-    if (touch_key) return button_at(x,y) == touch_key ? touch_key : 0;
+    if (touch_key) {
+        if (button_at(x,y) != touch_key) return 0;
+        if (event->timestamp >= down_ns + 450000000ULL && soldier_menu(touch_key) > 0)
+            return soldier_menu(touch_key);
+        return touch_key;
+    }
     if (modal) return 0;
     if (SDL_fabsf(x-start_x)>12 || SDL_fabsf(y-start_y)>12) return 1803;
     return event->timestamp >= down_ns + 450000000ULL ? 2 : 1;
@@ -252,7 +267,12 @@ int ll_frame(void) {
         }
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             if (e.key.key == SDLK_F6) { cycle_focus((e.key.mod & SDL_KMOD_SHIFT) != 0); break; }
-            if (e.key.key == SDLK_F7) { read_labels(modal_start,label_count,NULL); break; }
+            if (e.key.key == SDLK_F7) { read_labels(focus_start,label_count,NULL); break; }
+            if (focus >= modal_start && (e.key.key == SDLK_APPLICATION || e.key.key == SDLK_MENU ||
+                (e.key.key == SDLK_F10 && (e.key.mod & SDL_KMOD_SHIFT)))) {
+                action = soldier_menu(focus_key);
+                break;
+            }
             if (focus >= modal_start && e.key.key == SDLK_RETURN) {
                 shift_click = (e.key.mod & SDL_KMOD_SHIFT) != 0;
                 action = focus_key;
@@ -307,7 +327,7 @@ int ll_frame(void) {
             action = e.button.button == SDL_BUTTON_RIGHT ? 2 : 1;
             if (!smoke) {
                 int key = button_at(pointer_x,pointer_y);
-                if (key) action = action == 1 ? key : -1;
+                if (key) action = action == 1 ? key : soldier_menu(key);
                 else if (!modal && action == 1 && pointer_x>=FIELD_X && pointer_x<FIELD_X+FIELD_W &&
                          pointer_y>=FIELD_Y && pointer_y<FIELD_Y+FIELD_H) {
                     start_x=pointer_x; start_y=pointer_y;
@@ -358,11 +378,11 @@ int ll_frame(void) {
                 action=test_touch(1450,125,0,100000000);
             }
             if (frame == 2) {
-                if (!strstr(hud_text,"REINFORCEMENTS")) return -1;
+                if (!strstr(hud_text,"REINFORCEMENTS") || button_at(1370,190)!=2100 || button_at(1510,780)!=2117) return -1;
                 action=button_at(1550,125);
             }
             if (frame == 3) {
-                if (!strstr(hud_text,"FIELD SUPPORT")) return -1;
+                if (!strstr(hud_text,"FIELD SUPPORT") || button_at(1370,190)!=2200 || button_at(1370,650)!=2212) return -1;
                 action=button_at(1380,125);
             }
             if (frame == 4) action=32;
@@ -375,7 +395,15 @@ int ll_frame(void) {
                 if (!strstr(hud_text,"Historical campaign")) return -1;
                 action=1453;
             }
-            if (frame == 8) return strstr(hud_text,"Return to briefing") ? 0 : -1;
+            if (frame == 8) {
+                if (!strstr(hud_text,"Return to briefing") || button_at(1380,125) || button_at(65,865)) return -1;
+                action = 112;
+            }
+            if (frame == 9) {
+                if (!strstr(hud_text,"Return to briefing") || strstr(hud_text,"PLANNING")) return -1;
+                action = test_touch(1420,45,0,100000000);
+            }
+            if (frame == 10) return strstr(hud_text,"Field briefing") ? 0 : -1;
         } else {
         if (frame == 1) { action=1; pointer_x=404; pointer_y=588; }
         if (frame == 2) { action=2; pointer_x=410; pointer_y=576; }
@@ -406,8 +434,8 @@ int ll_frame(void) {
             action=118;
         }
         if (frame == 19) {
-            if (gpu_drawn) return -1;
-            action=118;
+            if (!gpu_drawn) return -1;
+            action=109;
         }
         if (frame == 20) {
             if (!gpu_drawn) return -1;
@@ -426,30 +454,196 @@ int ll_frame(void) {
             action = button_at(1480,30);
         }
         if (frame == 23) {
-            if (!strstr(hud_text,"Display and camera")) return -1;
-            action = button_at(760,295);
+            if (!strstr(hud_text,"Settings") || !strstr(hud_text,"Master volume") ||
+                !strstr(hud_text,"Effects volume") || !strstr(hud_text,"Preview American voice")) return -1;
+            action = button_at(916,206);
         }
         if (frame == 24) {
-            if (!strstr(hud_text,"obstructions    Off")) return -1;
+            if (!strstr(hud_text,"Reduced motion") || !strstr(hud_text,"Fade obstructions    On")) return -1;
+            action = button_at(700,406);
+        }
+        if (frame == 25) {
+            if (!strstr(hud_text,"Fade obstructions    Off")) return -1;
             action = 27;
         }
-        if (frame == 25) action = button_at(1405,30);
-        if (frame == 26) {
+        if (frame == 26) action = button_at(1405,30);
+        if (frame == 27) {
             if (!strstr(hud_text,"Field manual")) return -1;
             action = 27;
         }
-        if (frame == 27) action = 110;
-        if (frame == 28) {
+        if (frame == 28) action = 110;
+        if (frame == 29) {
             if (!strstr(hud_text,"Start a new run?")) return -1;
             action = 27;
         }
-        if (frame == 29) return gpu_drawn ? 0 : -1;
+        if (frame == 30) action = button_at(1280,865);
+        if (frame >= 31 && frame <= 36) action = button_at(1310,660);
+        if (frame == 37) action = button_at(1310,698);
+        if (frame == 38) {
+            if (!gpu_drawn || !strstr(hud_text,"Tilt 46") || !strstr(hud_text,"Rotate 15")) return -1;
+            action = button_at(1220,810);
+        }
+        if (frame == 39) {
+            if (!gpu_drawn || !strstr(hud_text,"Tilt 16") || !strstr(hud_text,"Rotate 0")) return -1;
+            action = soldier_menu(button_at(1390,200));
+        }
+        if (frame == 40) {
+            if (!strstr(hud_text,"Call medic") || !strstr(hud_text,"Grenade supplies")) return -1;
+            action = 27;
+        }
+        if (frame == 41) {
+            if (strstr(hud_text,"Withdraw soldier")) return -1;
+            action = test_touch(1390,200,0,500000000);
+        }
+        if (frame == 42) {
+            if (!gpu_drawn || !strstr(hud_text,"Withdraw soldier")) return -1;
+            action = button_at(1140,615);
+        }
+        if (frame == 43) {
+            if (!strstr(hud_text,"WEAPON DELIVERY")) return -1;
+            action = 27;
+        }
+        if (frame == 44) action = button_at(1390,200);
+        if (frame == 45) action = button_at(1390,200);
+        if (frame == 46) {
+            if (!gpu_drawn || !strstr(hud_text,"Call medic") || button_at(1080,255)!=PANEL_BACKGROUND) return -1;
+            cycle_focus(false);
+            if (focus_key != 1560) return -1;
+            action = 27;
+        }
+        if (frame == 47) action=button_at(1300,30);
+        if (frame == 48) {
+            if (button_at(1095,150)!=PANEL_BACKGROUND || button_at(1150,150)!=1001) return -1;
+            action=27;
+        }
+        if (frame == 49) action=112;
+        if (frame == 50) action=button_at(1450,125);
+        if (frame == 51) {
+            if (!strstr(hud_text,"Finish planning") || button_at(1370,190)) return -1;
+            action=27;
+        }
+        if (frame == 52) {
+            if (!gpu_drawn || button_at(1370,190)!=2100) return -1;
+            action = button_at(1480,30);
+        }
+        if (frame == 53) {
+            if (!strstr(hud_text,"Settings") || !strstr(hud_text,"Master volume")) return -1;
+            if (button_at(802,354)!=1610) return -1;
+            action = button_at(802,354);
+        }
+        if (frame == 54) {
+            if (!strstr(hud_text,"Effects volume") || !strstr(hud_text,"95%")) return -1;
+            if (button_at(650,544)!=1606) return -1;
+            action = button_at(650,544);
+        }
+        if (frame == 55) {
+            if (!strstr(hud_text,"Played the bundled American radio voice.")) return -1;
+            if (button_at(682,206)!=1601) return -1;
+            action = button_at(682,206);
+        }
+        if (frame == 56) {
+            if (!strstr(hud_text,"Quality preset    Auto") || !strstr(hud_text,"Render resolution") ||
+                !strstr(hud_text,"100%")) return -1;
+            action = button_at(700,262);
+        }
+        if (frame == 57) {
+            if (!strstr(hud_text,"Quality preset    Low") || !strstr(hud_text,"Shadows    Off") ||
+                !strstr(hud_text,"Render resolution") || !strstr(hud_text,"60%")) return -1;
+            if (button_at(1040,452)!=1635) return -1;
+            action = button_at(1040,452);
+        }
+        if (frame == 58) {
+            if (!gpu_drawn || !strstr(hud_text,"Render resolution") || !strstr(hud_text,"70%")) return -1;
+            action = button_at(799,206);
+        }
+        if (frame == 59) {
+            if (!strstr(hud_text,"Zoom sensitivity") || !strstr(hud_text,"Pan speed") ||
+                !strstr(hud_text,"100%")) return -1;
+            action = button_at(1040,310);
+        }
+        if (frame == 60) {
+            if (!strstr(hud_text,"Pan speed") || !strstr(hud_text,"125%")) return -1;
+            action = button_at(916,206);
+        }
+        if (frame == 61) {
+            if (!strstr(hud_text,"Friendly color    #7fa8d8")) return -1;
+            action = button_at(700,454);
+        }
+        if (frame == 62) {
+            if (!strstr(hud_text,"Friendly color    #63c7b2")) return -1;
+            action = button_at(1033,206);
+        }
+        if (frame == 63) {
+            if (!strstr(hud_text,"Pause / resume    Space") || !strstr(hud_text,"Cycle panels    Tab")) return -1;
+            action = button_at(700,262);
+        }
+        if (frame == 64) {
+            if (!strstr(hud_text,"Pause / resume    Press a key...")) return -1;
+            action = 80;
+        }
+        if (frame == 65) {
+            if (!strstr(hud_text,"Pause / resume    P") || !strstr(hud_text,"Shortcut saved.")) return -1;
+            action = button_at(700,310);
+        }
+        if (frame == 66) {
+            if (!strstr(hud_text,"Cycle panels    Press a key...")) return -1;
+            action = 99;
+        }
+        if (frame == 67) {
+            if (!strstr(hud_text,"C calls the next wave. Choose another key.") ||
+                !strstr(hud_text,"Cycle panels    Press a key...")) return -1;
+            action = 27;
+        }
+        if (frame == 68) {
+            if (!strstr(hud_text,"Shortcut change cancelled") ||
+                !strstr(hud_text,"Cycle panels    Tab")) return -1;
+            action = 1655;
+        }
+        if (frame == 69) {
+            if (!strstr(hud_text,"Settings reset to defaults.") ||
+                !strstr(hud_text,"Pause / resume    Space")) return -1;
+            action = 27;
+        }
+        if (frame == 70) {
+            if (!gpu_drawn || strstr(hud_text,"Reset defaults") || button_at(1370,190)!=2100) return -1;
+            action = 2000;
+        }
+        if (frame == 71) {
+            if (!gpu_drawn || strstr(hud_text,"No unit selected") || button_at(1106,867)!=1513) return -1;
+            action = button_at(1106,867);
+        }
+        if (frame == 72) {
+            if (!gpu_drawn || !strstr(hud_text,"Exit POV") || !strstr(hud_text,"POV ·") ||
+                !strstr(hud_text,"V or Esc returns")) return -1;
+            action = 27;
+        }
+        if (frame == 73) {
+            if (!gpu_drawn || strstr(hud_text,"Exit POV") || button_at(1370,190)!=2100) return -1;
+            action = 2; pointer_x = 350; pointer_y = 185;
+        }
+        if (frame == 74) {
+            if (!strstr(hud_text,"Moving to Floor")) return -1;
+            action = 1500;
+        }
+        if (frame == 75) {
+            if (!strstr(hud_text,"Position") || button_at(1450,700)!=2400) return -1;
+            action = button_at(1450,700);
+        }
+        if (frame == 76) {
+            if (!strstr(hud_text,"FIGHTING POSITION") || button_at(850,480)!=1900) return -1;
+            action = button_at(850,480);
+        }
+        if (frame == 77) {
+            if (!gpu_drawn || strstr(hud_text,"FIGHTING POSITION") || !strstr(hud_text,"Moving to Floor")) return -1;
+            action = 27;
+        }
+        if (frame == 78) return 0;
         }
     }
     if (field_test && (action==1 || action==2 || action==114)) {
         pointer_x+=FIELD_X; pointer_y+=FIELD_Y;
     }
-    modal_start=0;
+    modal_start=focus_start=0;
     modal=false;
     if (smoke && SDL_GetTicks()-start >= 1100) {
         printf("renderer=%s clicks=%d\n",SDL_GetRendererName(renderer),clicks);
@@ -507,14 +701,17 @@ bool ll_capture_named(const unsigned char *path, size_t len) {
 }
 
 void ll_present(void) {
-    if (focus < modal_start || focus >= label_count || labels[focus].key != focus_key) focus = -1;
+    if (focus < focus_start || focus >= label_count || labels[focus].key != focus_key) focus = -1;
     if (focus >= 0) {
         SDL_FRect box = labels[focus].bounds;
-        SDL_SetRenderDrawColor(renderer,255,229,140,255);
-        for (int i=0; i<3; ++i) {
-            box.x--; box.y--; box.w+=2; box.h+=2;
-            SDL_RenderRect(renderer,&box);
-        }
+        SDL_FRect halo = {box.x-3,box.y-3,box.w+6,box.h+6};
+        SDL_SetRenderDrawColor(renderer,12,17,12,255);
+        SDL_RenderRect(renderer,&halo);
+        SDL_FRect outer = {box.x-2,box.y-2,box.w+4,box.h+4};
+        SDL_SetRenderDrawColor(renderer,255,231,179,255);
+        SDL_RenderRect(renderer,&outer);
+        SDL_FRect inner = {box.x-1,box.y-1,box.w+2,box.h+2};
+        SDL_RenderRect(renderer,&inner);
     }
     if (selecting) {
         SDL_FRect sel = {SDL_min(start_x,pointer_x),SDL_min(start_y,pointer_y),
@@ -527,9 +724,18 @@ void ll_present(void) {
     if (italy_test && frame == 0 && prep_frames == ITALY_PREP_FRAMES) capture_frame("italy-deployment.png");
     if (italy_test && frame == 1) capture_frame("army.png");
     if (italy_test && frame == 2) capture_frame("support.png");
+    if (italy_test && frame == 7) capture_frame("scout.png");
+    if (field_test && !italy_test && frame == 26) capture_frame("manual.png");
+    if (field_test && !italy_test && frame == 47) capture_frame("commands.png");
     if (italy_test && frame == 6) capture_frame("italy-sources.png");
+    if (field_test && frame == 39 && !capture_frame("soldier-options.png")) gpu_drawn = false;
+    if (field_test && frame == 37 && !capture_frame("orbit.png")) gpu_drawn = false;
     if (field_test && frame == 20 && !capture_frame("roster.png")) gpu_drawn = false;
     if (field_test && frame == 22 && !capture_frame("settings.png")) gpu_drawn = false;
+    if (field_test && !italy_test && frame == 23 && !capture_frame("settings-accessibility.png")) gpu_drawn = false;
+    if (field_test && !italy_test && frame == 57 && !capture_frame("settings-graphics.png")) gpu_drawn = false;
+    if (field_test && !italy_test && frame == 64 && !capture_frame("settings-controls.png")) gpu_drawn = false;
+    if (field_test && !italy_test && frame == 71 && !capture_frame("pov.png")) gpu_drawn = false;
     if (field_test && frame == 8) {
         printf("3D scene=%d\n", (int)gpu_drawn);
         if (!capture_frame("deployment.png")) gpu_drawn = false;
@@ -590,9 +796,14 @@ Uint64 ll_peak_bytes(void) {
 
 bool ll_gpu_ready(void) { return gpu_ready; }
 
-bool ll_scene(float tilt, const float *data, size_t length, const float *sky, size_t sky_len, Uint64 opaque) {
-    if (sky_len != 8) return false;
-    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, tilt, data, length, sky, opaque);
+bool ll_quality(float scale, bool shadows) {
+    if (!gpu_ready) return false;
+    return scene_quality(scale, shadows);
+}
+
+bool ll_scene(const float *data, size_t length, const float *sky, size_t sky_len, Uint64 opaque) {
+    if (sky_len != 12 && sky_len != 16) return false;
+    gpu_drawn = scene_draw(renderer, camera_x, camera_y, zoom, data, length, sky, sky_len, opaque);
     if (!gpu_drawn) report("3D scene");
     return gpu_drawn;
 }
@@ -641,8 +852,10 @@ void ll_label(int x, int y, int w, int h, int key, const unsigned char *bytes, s
     SDL_FPoint mouse = {pointer_x,pointer_y};
     bool hot = key > 0 && SDL_PointInRectFloat(&mouse,&item->bounds);
     if (key > 0) {
-        ll_panel(x,y,w,h,hot ? 0xefbc62 : 0x424f41);
-        ll_panel(x+1,y+1,w-2,h-2,hot ? 0xefbc62 : 0x272e20);
+        ll_panel(x,y,w,h,hot ? 0xefbc62 : 0x3f4c3b);
+        ll_panel(x+1,y+1,w-2,h-2,hot ? 0x2f3928 : 0x1e261f);
+        ll_panel(x+1,y+1,w-2,1,hot ? 0x45543a : 0x2a3427);
+        if (hot && w > 44) ll_panel(x+1,y+1,2,h-2,0xefbc62);
     }
     if (!item->texture || item->font_size || strlen(item->text)!=len || memcmp(item->text,bytes,len)) {
         item->font_size = 0;
@@ -658,17 +871,19 @@ void ll_label(int x, int y, int w, int h, int key, const unsigned char *bytes, s
     }
     if (field_test) SDL_strlcat(hud_text,item->text,sizeof hud_text);
     SDL_Texture *tex = item->texture;
-    if (hot) SDL_SetTextureColorMod(tex,20,34,31);
+    if (hot) SDL_SetTextureColorMod(tex,255,246,221);
+    else if (key == -2) SDL_SetTextureColorMod(tex,18,25,18);
     else if (key < 0) SDL_SetTextureColorMod(tex,241,198,124);
-    else SDL_SetTextureColorMod(tex,235,240,221);
-    float scale = SDL_min((float)(w-10)/tex->w,(float)(key>0 ? SDL_min(17,h-7) : h)/tex->h);
+    else SDL_SetTextureColorMod(tex,238,240,224);
+    float cap = key > 0 || key == -2 ? SDL_min(17,h-7) : h;
+    float scale = SDL_min((float)(w-10)/tex->w,cap/tex->h);
     SDL_FRect r = {x+(w-scale*tex->w)/2,y+(h-scale*tex->h)/2,scale*tex->w,scale*tex->h};
     SDL_RenderTexture(renderer,tex,NULL,&r);
 }
 
 void ll_shade(void) {
     modal=true;
-    modal_start=label_count;
+    modal_start=focus_start=label_count;
     selecting=false;
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer,0,0,0,182);
@@ -678,40 +893,61 @@ void ll_shade(void) {
 
 void ll_hit(int x,int y,int w,int h,int key) {
     if (label_count >= SDL_arraysize(labels)) return;
+    if (key == PANEL_BACKGROUND) focus_start=label_count;
     Label *item=&labels[label_count++];
     item->bounds=(SDL_FRect){(float)x,(float)y,(float)w,(float)h};
     item->key=key;
     item->hit=true;
+    SDL_FPoint mouse = {pointer_x,pointer_y};
+    if (key > 0 && key != PANEL_BACKGROUND && SDL_PointInRectFloat(&mouse,&item->bounds)) {
+        SDL_SetRenderDrawColor(renderer,255,231,179,255);
+        SDL_RenderRect(renderer,&item->bounds);
+    }
 }
 
 // Negative sizes select the display face. Wrap at the measured logical width.
-int ll_text(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,size_t len) {
+static int render_text(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,size_t len,bool single) {
+    int wrap = single ? 0 : w;
     if (!len || len >= sizeof labels[0].text || label_count>=SDL_arraysize(labels)) return 0;
     Label *item=&labels[label_count++];
     item->key=0;
     item->hit=false;
     TTF_Font *font=size<0 ? (display_font ? display_font : hud_font) : body_font;
     int px=size<0 ? -size : size;
-    if (!item->texture || item->wrap!=w || item->font_size!=size ||
+    if (!item->texture || item->wrap!=wrap || item->font_size!=size ||
         strlen(item->text)!=len || memcmp(item->text,bytes,len)) {
         if (!TTF_SetFontSize(font,(float)px*2)) return 0;
         SDL_Surface *surface=TTF_RenderText_Blended_Wrapped(font,(const char *)bytes,len,
-            (SDL_Color){255,255,255,255},w*2);
+            (SDL_Color){255,255,255,255},wrap*2);
         if (!surface) return 0;
         SDL_DestroyTexture(item->texture);
         item->texture=SDL_CreateTextureFromSurface(renderer,surface);
         SDL_DestroySurface(surface);
         if (!item->texture) return 0;
-        item->wrap=w; item->font_size=size;
+        item->wrap=wrap; item->font_size=size;
         memcpy(item->text,bytes,len); item->text[len]=0;
     }
     if (field_test) SDL_strlcat(hud_text,item->text,sizeof hud_text);
     SDL_Texture *t=item->texture;
     SDL_SetTextureColorMod(t,rgb>>16,(rgb>>8)&255,rgb&255);
     SDL_FRect r={(float)x,(float)y,t->w*.5f,t->h*.5f};
+    if (single && r.w > w) {
+        float height = r.h * w / r.w;
+        r.y += (r.h - height) * .5f;
+        r.w = (float)w;
+        r.h = height;
+    }
     item->bounds=r;
     SDL_RenderTexture(renderer,t,NULL,&r);
     return (t->h+1)/2;
+}
+
+int ll_text(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,size_t len) {
+    return render_text(x,y,w,size,rgb,bytes,len,false);
+}
+
+void ll_line(int x,int y,int w,int size,unsigned rgb,const unsigned char *bytes,size_t len) {
+    render_text(x,y,w,size,rgb,bytes,len,true);
 }
 
 size_t ll_load_sector(int number, unsigned char *dest, size_t capacity) {
@@ -755,7 +991,6 @@ int ll_remove_file(const unsigned char *path, size_t len) {
     if (!ll_wide_path(path,len,wide,1024)) return 0;
     return DeleteFileW(wide) ? 1 : 0;
 }
-
 
 
 

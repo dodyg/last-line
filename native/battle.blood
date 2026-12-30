@@ -251,14 +251,14 @@ priv fn arrival(mut b: Battle, d: Defense) -> Option<Arrival> {
 
 priv fn weapon_range(shooter: Soldier) -> f64 {
     if shooter.role == 1 { return 355.0 }
-    if shooter.specialty == 0 { return 280.0 }
-    army_weapon(equipped(shooter)).reach
+    if shooter.specialty == 0 && shooter.issued_weapon == "" { return 280.0 }
+    firearm(shooter).reach
 }
 
 priv fn shot_weapon(shooter: Soldier, friendly: bool, armored: bool) -> ArmyWeapon {
     if friendly {
         if shooter.specialty == 4 && !armored { return army_weapon(0) }
-        return army_weapon(equipped(shooter))
+        return firearm(shooter)
     }
     if shooter.role == 1 {
         return ArmyWeapon { damage: 8.0, reach: 355.0, accuracy: 0.46, reload: 129.0,
@@ -291,7 +291,8 @@ priv fn kill_value(role: u64) -> u64 { if role == 1 { 22 } else { 10 } }
 priv fn reload_ticks(shooter: Soldier, interval: f64, grid: Grid) -> u32 {
     let reload_level = std.num.min(shooter.xp, 5).to_f64()
     let reload_factor = 1.0 - std.num.min(0.5, reload_level * 0.02)
-    let base_ticks = std.f64.floor(interval * reload_factor + 0.5)
+    let upgrade = (1.0 - 0.08 * shooter.reload_level.to_f64()) * (if shooter.perk == "fastReload" { 0.85 } else { 1.0 })
+    let base_ticks = std.f64.floor(interval * reload_factor * upgrade + 0.5)
     let kind = grid.kinds[index_at(shooter.pos, grid)]
     let soft = if kind == 10 { 0.0 } else if kind == 9 { 1.8 } else if kind == 5 { 1.45 } else if !on_road(grid, shooter.pos) && (kind == 6 || in_mud(grid, shooter.pos)) { 1.6 } else { 1.0 }
     let wet = if soft > 1.0 && grid.rainIntensity > 0.0 { soft * (1.0 + grid.rainIntensity * 0.12) } else { soft }
@@ -300,7 +301,7 @@ priv fn reload_ticks(shooter: Soldier, interval: f64, grid: Grid) -> u32 {
     if ticks < 1 { 1 } else { ticks }
 }
 
-priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, friendly: bool, mut rng: u32, tick: u64, seed: u32) -> u64 {
+priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, friendly: bool, mut rng: u32, tick: u64, seed: u32, mut rounds: Vec<Grenade>) -> u64 {
     if friendly && (shooter.specialty == 2 || shooter.specialty == 11) { return 0 }
     let best = acquire(shooter, targets, grid, tick, friendly)
     if friendly && (shooter.specialty == 4 || shooter.specialty == 15) {
@@ -322,6 +323,12 @@ priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, fr
     }
     let armored = is_vehicle_role(targets[best].role)
     let weapon = shot_weapon(shooter, friendly, armored)
+    if friendly {
+        weapon.accuracy *= (1.0 + 0.06 * shooter.aim_level.to_f64()) * (if shooter.perk == "steadyAim" { 1.12 } else { 1.0 })
+        weapon.damage *= 1.0 + 0.12 * shooter.damage_level.to_f64()
+        if shooter.perk == "suppressor" { weapon.suppression *= 1.5 }
+        if shooter.perk == "tankHunter" && targets[best].role == 8 { weapon.armor *= 1.25 }
+    }
     if friendly && shooter.specialty == 4 && distance2(shooter.pos, targets[best].pos) > weapon.reach * weapon.reach { return 0 }
     shooter.target_id = targets[best].id
     if friendly { apply_friendly_stance(mut shooter, seed) }
@@ -341,12 +348,23 @@ priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, fr
     let limit = distance2(shooter.pos, target)
     shooter.firing_at = .Some(target)
     shooter.revealed_until = tick + 120
+    if !friendly {
+        shooter.heard_until = tick + 360
+        shooter.shot_origin = shooter.pos
+        if targets[best].fire_order == 5 { targets[best].fire_order = 0 }
+    }
     shooter.flash = 4
-    let dark_vehicle = armored && !targets[best].headlights_on && day_night_night(tick, grid.day_night_start)
+    let fire_lit = campfire_lit(grid, targets[best].pos, tick)
+    let dark_vehicle = armored && !targets[best].headlights_on && day_night_night(tick, grid.day_night_start) && !fire_lit
     let braced = friendly && shooter.specialty == 1 && in_work(grid, shooter.pos, 3)
-    let accuracy = weapon.accuracy * (if braced { 1.35 } else { 1.0 }) * (if dark_vehicle { 0.8 } else { 1.0 })
+    let moving = friendly && shooter.specialty == 10 && !shooter.route.is_empty()
+    let sniper: f64 = if friendly && shooter.specialty == 5 {
+        if !targets[best].illuminated && !fire_lit && day_night_night(tick, grid.day_night_start) { 0.65 } else { 1.2 }
+    } else { 1.0 }
+    let accuracy = weapon.accuracy * sniper * (if moving { 0.6 } else { 1.0 }) * (if braced { 1.35 } else { 1.0 }) * (if dark_vehicle { 0.8 } else { 1.0 })
     let distance = std.f64.sqrt(limit)
     let range_factor = 1.0 - 0.65 * std.num.min(1.0, distance / weapon.reach)
+    let arc = friendly && equipped(shooter) == 16
     let cover = shot_cover(grid, shooter.pos, targets[best])
     let stance_factor: f64 = if cover == 0.22 || cover == 0.3 { 1.0 } else if targets[best].stance == 2 { 0.72 } else if targets[best].stance == 1 { 0.88 } else { 1.0 }
     let landscape = landscape_cover(grid, target, shooter.pos)
@@ -357,10 +375,27 @@ priv fn fire(mut shooter: Soldier, mut targets: Vec<Soldier>, mut grid: Grid, fr
     let xp_level = std.num.min(shooter.xp, 5).to_f64()
     let chance = std.num.clamp(accuracy * range_factor * shooter.training.aim * ground_accuracy(grid, shooter.pos)
         * (0.68 + 0.4 * shooter.morale / 100.0) * (1.0 + 0.025 * xp_level) * suppression_factor
-        * cover * stance_factor * foliage_target * foliage_line, 0.03, 0.95)
+        * (if arc { 1.0 } else { cover * stance_factor * foliage_target * foliage_line }), 0.03, 0.95)
+    let flame = friendly && equipped(shooter) == 17
     if friendly && shooter.special_ammo > 0 && (shooter.specialty != 4 || armored) { shooter.special_ammo -= 1 }
     let roll = random(mut rng)
     let hit = roll < chance
+    if flame || arc {
+        shooter.burst_remaining = 0
+        shooter.cooldown = reload_ticks(shooter, weapon.reload, grid)
+        shooter.last_hit = flame || hit
+        if flame { return flame_cone(mut shooter, mut targets, mut grid, tick, target) }
+        let goal = target
+        if !hit {
+            let angle = random(mut rng) * 6.283185307179586
+            let scatter = weapon.splash + enemy_radius(targets[best].role) + 4.0 +
+                random(mut rng) * (18.0 + (1.0 - chance) * 70.0 + distance / weapon.reach * 42.0)
+            goal.x = std.num.clamp(goal.x + std.f64.cos(angle) * scatter, 2.0, width(grid) - 2.0)
+            goal.y = std.num.clamp(goal.y + std.f64.sin(angle) * scatter, 2.0, height(grid) - 2.0)
+        }
+        rounds.push(Grenade { pos: shooter.pos, goal, owner: shooter.id, specialty: 16, damage: weapon.damage })
+        return 0
+    }
     let wall = wall_between(shooter.pos, target, grid, shooter, targets[best])
     if wall != std.u64.MAX {
         // The wall stops the round and takes the structural damage instead of the
@@ -694,15 +729,28 @@ priv fn prepare(mut sector: Sector) {
 
 priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
     if d.integrity == 0 || d.campaign.victory { return }
+    if !sector.grid.smokes.is_empty() {
+        let clouds: Vec<SmokeCloud> = []
+        for cloud in sector.grid.smokes {
+            if cloud.ticks > 1 { clouds.push(SmokeCloud { pos: cloud.pos, ticks: cloud.ticks - 1 }) }
+        }
+        sector.grid.smokes = move clouds
+    }
     if d.support.used { support_tick(mut d, mut sector, mut b) }
+    update_campfires(mut sector.grid, b.tick + 1)
+    let lull = !b.active && !captured(d, sector)
     if !captured(d, sector) {
-        dispatch_team(mut sector.initial.units, sector.grid)
+        for unit in mut sector.initial.units {
+            if !unit.patrol.is_empty() || unit.fire_order == 4 { follow_orders(mut unit, sector.grid, b.attackers, b.tick) }
+        }
+        automatic_calls(mut sector.initial.units, b.tick, d.cleared, lull, weather_from_grid(sector.grid))
+        dispatch_team(mut sector.initial.units, sector.grid, lull)
         jeep_routes(mut sector.initial.units, sector.grid, b.tick)
     }
     psychology_step(mut sector.initial.units, sector.initial.seed, b.tick + 1)
     cohesion(mut sector.initial.units)
     duties(mut sector.initial.units, mut b.attackers, mut sector.grid, mut d, b.tick + 1)
-    support_team(mut sector.initial.units, sector.grid)
+    support_team(mut sector.initial.units, sector.grid, b.tick, lull, mut d)
     update_morale_team(mut sector.initial.units)
     update_friendly_stance(mut sector.initial.units, sector.initial.seed)
     for unit in mut sector.initial.units {
@@ -711,12 +759,15 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
             unit.running = false
             continue
         }
+        if unit.order_delay > 0 { unit.order_delay -= 1; continue }
+        if unit.order is .Some(_) && update_building_order(mut unit, sector.grid, b.tick + 1) { continue }
         if unit.pinned || unit.route.is_empty() {
             unit.running = false
             continue
         }
+        if unit.packing_ticks > 0 { unit.packing_ticks -= 1; continue }
         if unit.crawling || unit.stamina <= 0.0 { unit.running = false }
-        let moved = advance_unit(mut unit, sector.grid, army_role(unit.specialty).speed, b.tick + 1)
+        let moved = advance_unit(mut unit, sector.grid, army_role(unit.specialty).speed * (if unit.perk == "forcedMarch" { 1.2 } else { 1.0 }), b.tick + 1)
         if unit.running && moved {
             unit.stamina = std.num.max(0.0, unit.stamina - 1.0 / (240.0 * unit.training.endurance))
             if unit.stamina == 0.0 { unit.running = false }
@@ -821,7 +872,9 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
             continue
         }
         if sector.initial.units[i].composure_ticks > 0 { sector.initial.units[i].composure_ticks -= 1 }
-        if sector.initial.units[i].pinned || !sector.initial.units[i].route.is_empty() { continue }
+        if sector.initial.units[i].pinned || (!sector.initial.units[i].route.is_empty() && sector.initial.units[i].specialty != 10) { continue }
+        if sector.initial.units[i].order is .Some(_) { continue }
+        if sector.initial.units[i].fire_order == 5 || sector.initial.units[i].upgrade_ticks > 0 { continue }
         if sector.initial.units[i].duty {
             let job = sector.initial.units[i].specialty
             if job == 1 || job == 13 {
@@ -833,11 +886,11 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
         if sector.initial.units[i].specialty == 9 && sector.initial.units[i].special_ammo > 0 {
             let goal = mortar_goal(sector.initial.units[i], sector.initial.units, b.attackers)
             if goal is .Some(at) {
-                d.score += mortar_fire(mut sector.initial.units[i], mut b.attackers, mut sector.grid, b.tick, at, mut b.rng)
+                mortar_fire(mut sector.initial.units[i], mut b, sector.grid, at)
             }
             continue
         }
-        if grenade_target(sector.initial.units[i], sector.initial.units, b.attackers, sector.grid) is .Some(goal) {
+        if sector.initial.units[i].fire_order != 3 && grenade_target(sector.initial.units[i], sector.initial.units, b.attackers, sector.grid) is .Some(goal) {
             let pos = sector.initial.units[i].pos
             b.grenades.push(Grenade { pos, goal, owner: sector.initial.units[i].id })
             sector.initial.units[i].grenades -= 1
@@ -845,7 +898,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
             sector.initial.nextEntityId += 1
             continue
         }
-        let killed_value = fire(mut sector.initial.units[i], mut b.attackers, mut sector.grid, true, mut b.rng, b.tick, sector.initial.seed)
+        let killed_value = fire(mut sector.initial.units[i], mut b.attackers, mut sector.grid, true, mut b.rng, b.tick, sector.initial.seed, mut b.grenades)
         if killed_value > 0 {
             d.score += killed_value
             let pos = sector.initial.units[i].pos
@@ -905,7 +958,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
                     if aim < sector.initial.units.len() {
                         enemy.engaged = true
                         enemy.target_id = sector.initial.units[aim].id
-                        let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0)
+                        let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0, mut b.grenades)
                         if killed > 0 { b.losses += killed }
                     } else {
                         enemy.engaged = false
@@ -940,7 +993,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
             enemy.run_pace = false
             let crew_ready = update_crew(mut enemy, if engaged { .Some(sector.initial.units[target_index].pos) } else { .None }, false)
             if engaged && enemy.pos.y >= 0.0 && crew_ready {
-                let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0)
+                let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0, mut b.grenades)
                 if killed > 0 { b.losses += killed }
             }
             enemy.stamina = std.num.min(1.0, enemy.stamina + enemy.training.strength / 300.0)
@@ -1022,7 +1075,7 @@ priv fn step(mut b: Battle, mut d: Defense, mut sector: Sector) {
             enemy.health = 0.0
             enemy_breaks_through(enemy.id, enemy.role, enemy.pos, mut b.attackers, mut d)
         } else if !advancing && enemy.pos.y >= 0.0 && crew_ready {
-            let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0)
+            let killed = fire(mut enemy, mut sector.initial.units, mut sector.grid, false, mut b.rng, b.tick, 0, mut b.grenades)
             if killed > 0 { b.losses += killed }
         }
         b.attackers[idx] = enemy

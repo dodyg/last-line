@@ -1,0 +1,179 @@
+namespace lastline
+
+test "grouping sorts living soldiers by specialty and keeps matching roles in roster order" {
+    let sector = army_fixture()
+    let jobs: Vec<u64> = [7, 2, 0, 6, 2, 3, 1, 9, 0]
+    for i in 0..jobs.len() {
+        sector.initial.units.push(Soldier { id: i + 1, specialty: jobs[i], pos: Point { x: 90.0, y: 120.0 }, health: 80.0 })
+    }
+    sector.initial.units[2].health = 0.0
+    let order = roster_order(sector, true)
+    assert order.len() == 8 && order[0] == 8 && order[1] == 6
+    assert order[2] == 1 && order[3] == 4 && order[7] == 7
+    assert roster_offset(sector, true, 9, 2) == 0
+    assert roster_offset(sector, true, 8, 0) == 2
+    assert roster_offset(sector, false, 9, 0) == 2
+}
+
+test "selected soldier reports ammunition for the equipped role" {
+    let u = Soldier { id: 1, pos: Point { x: 90.0, y: 120.0 }, health: 80.0, grenades: 2 }
+    assert unit_summary(u) == "Rifleman · 0 XP · Grenades 2/4"
+    u.specialty = 2
+    assert unit_summary(u) == "Medic · 0 XP"
+    u.specialty = 4
+    u.special_ammo = 3
+    assert unit_summary(u) == "Anti-Tank · 0 XP · Rockets 3/4"
+    u.specialty = 17
+    assert unit_summary(u) == "Flamethrower · 0 XP · Fuel 3/12"
+}
+
+test "settings labels and key binding text follow saved preferences" {
+    let keys = PrefKeys {}
+    assert graphics_name("auto") == "Auto" && graphics_name("high") == "High"
+    assert percent_text(0.8) == "80%" && percent_text(0.333) == "33%"
+    assert on_off(true) == "On" && on_off(false) == "Off"
+    assert binding_text(keys, 0, -1) == "Space" && binding_text(keys, 1, -1) == "Tab"
+    assert binding_text(keys, 1, 1) == "Press a key..."
+    keys.pause = "KeyP"
+    set_binding(mut keys, 3, "KeyZ")
+    assert binding_text(keys, 0, -1) == "P" && binding_text(keys, 3, -1) == "Z"
+    let at = Vertex { x: 0.0, y: 0.0, z: 0.0 }
+    let events: Vec<Effect> = [
+        Effect { tick: 9, at, target: at, shooter: 4 },
+        Effect { tick: 5, at, target: at, shooter: 0 },
+        Effect { tick: 7, at, target: at, collapse: true }
+    ]
+    assert latest_blast(events) == 7
+}
+
+test "pov follows the selected soldier and aims at their combat target" {
+    let sector = army_fixture()
+    sector.initial.units.push(Soldier { id: 5, pos: Point { x: 100.0, y: 200.0 }, health: 100.0,
+        firing_at: .Some(Point { x: 180.0, y: 200.0 }) })
+    let enemy: Vec<Soldier> = [Soldier { id: 9, pos: Point { x: 180.0, y: 200.0 }, health: 50.0 }]
+    let battle = Battle { rng: 11, attackers: enemy, active: true }
+    let scene = Scene {}
+    let chosen: Vec<u64> = [5]
+    assert pov_unit_id(sector, chosen.view_of(), true) == 5
+    assert pov_unit_id(sector, chosen.view_of(), false) == 0
+    let view = pov_view(sector, battle, scene, 5)
+    assert view.x == 100.0 && view.y == 200.0 && view.fx > 0.98 && view.fz < 0.0
+    sector.initial.units[0].firing_at = .None
+    sector.initial.units[0].target_id = 9
+    let aimed = pov_view(sector, battle, scene, 5)
+    assert aimed.fx > 0.98 && aimed.fz < 0.0
+    sector.initial.units[0].target_id = 0
+    let idle = pov_view(sector, battle, scene, 5)
+    assert idle.fy < -0.9 && idle.fz < 0.0
+    sector.initial.units[0].health = 0.0
+    assert pov_unit_id(sector, chosen.view_of(), true) == 0
+}
+
+test "briefings never promise chapters outside the run" {
+    for i in 0..campaign_country_count() {
+        let c = Campaign { country: i.to_u8(), run_mode: 1, maps_cleared: 2 }
+        assert chapter_guidance(c) == "Final chapter."
+        c.run_mode = 2
+        assert chapter_guidance(c) == "Final chapter."
+        c.run_mode = 0
+        assert chapter_guidance(c) != "Final chapter."
+        c.maps_cleared = 99
+        assert chapter_guidance(c) == "Final chapter."
+        c.endless = true
+        assert chapter_guidance(c) == "Endless defense"
+    }
+}
+
+priv fn building_entry_fixture() -> Sector {
+    let blocked = Vec.filled<u64>(64, 0)
+    for cell in [9u64, 10, 17, 18] { blocked[cell] = 1 }
+    let grid = Grid { cols: 8, rows: 8, cell: 24, kinds: Vec.filled<u64>(64, 0), blocked,
+        buildings: [Building { id: 1, kind: "house", name: "Maison", pos: Point { x: 24.0, y: 24.0 },
+            cols: 2, rows: 2, floors: 2, rooftopAccess: true, balcony: true, roofStyle: "pitched",
+            health: 300.0, maxHealth: 300.0 }] }
+    Sector { grid, initial: Deployment { units: [
+        Soldier { id: 1, specialty: 0, pos: Point { x: 12.0, y: 12.0 }, health: 100.0 }],
+        points: 0, integrity: 20, nextEntityId: 2, seed: 11 }, waves: [] }
+}
+
+test "building spots expose floors, balcony and rooftop firing positions" {
+    let sector = building_entry_fixture()
+    let site = sector.grid.buildings[0]
+    let spots = building_spots(site)
+    assert spots.len() == 10
+    assert building_label(site) == "Maison"
+    assert building_spot_label(spots[0]) == "Floor 1 · North-facing windows"
+    assert building_spot_label(BuildingSpot { level: 1, facing: 3 }) == "Floor 2 · West-facing windows"
+    assert building_spot_label(BuildingSpot { level: 1, balcony: true, facing: 2 }) == "Balcony · South-facing"
+    assert building_spot_label(BuildingSpot { level: 2, roof: true, facing: 4 }) == "Rooftop · all directions"
+}
+
+test "garrison order chooses the selected building position and enters after climbing" {
+    let sector = building_entry_fixture()
+    let spot = BuildingSpot { level: 1, facing: 3 }
+    let result = garrison_unit(mut sector, 0, 0, spot, [])
+    assert result.ok && result.message == "Moving to Floor 2 · West-facing windows"
+    assert sector.initial.units[0].building_site == 0
+    let .Some(order) = sector.initial.units[0].order else {
+        assert false
+        return
+    }
+    assert order.site == 0 && order.level == 1 && !order.roof && !order.balcony
+    assert order.slot == 6 || order.slot == 7
+    assert order.climb == 54
+    for _ in 0..500 {
+        if sector.initial.units[0].building_site == 1 { break }
+        let _ = update_building_order(mut sector.initial.units[0], sector.grid, 1)
+    }
+    let unit = sector.initial.units[0]
+    assert unit.building_site == 1 && unit.building_level == 1 && unit.building_slot == order.slot
+    assert !unit.building_roof && !unit.building_balcony && unit.order.is_none()
+    assert unit_building_site(unit) is .Some(0)
+    assert unit_building_spot(unit) is .Some(actual) && spot_same(actual, spot)
+    assert unit_building_status(unit) == "Building · Floor 2 · West-facing windows"
+    assert unit_building_offset(sector.grid, unit) == 20.0
+}
+
+test "assault infantry can clear an occupied building at a chosen position" {
+    let sector = building_entry_fixture()
+    let defender: Vec<Soldier> = [Soldier { id: 9, pos: Point { x: 48.0, y: 48.0 }, health: 100.0,
+        building_site: 1, building_slot: 6 }]
+    let spot = BuildingSpot { level: 0, facing: 2 }
+    let refused = garrison_unit(mut sector, 0, 0, spot, defender)
+    assert !refused.ok && refused.message == "Use assault infantry to clear this building"
+    assert sector.initial.units[0].order.is_none()
+    sector.initial.units[0].specialty = 14
+    let cleared = garrison_unit(mut sector, 0, 0, spot, defender)
+    assert cleared.ok && cleared.message == "Clearing building"
+    assert sector.initial.units[0].order is .Some(order) && order.site == 0
+}
+
+test "a second soldier uses a free slot and repositioning keeps the selected floor" {
+    let sector = building_entry_fixture()
+    sector.initial.units[0].building_site = 1
+    sector.initial.units[0].building_slot = 0
+    sector.initial.units[0].pos = Point { x: 36.0, y: 24.0 }
+    sector.initial.units.push(Soldier { id: 2, specialty: 0, pos: Point { x: 12.0, y: 60.0 }, health: 100.0 })
+    let north = BuildingSpot { level: 0, facing: 0 }
+    let result = garrison_unit(mut sector, 1, 0, north, [])
+    assert result.ok
+    assert sector.initial.units[1].order is .Some(order) && order.slot == 1
+    let result = garrison_unit(mut sector, 0, 0, BuildingSpot { level: 1, facing: 1 }, [])
+    assert result.ok && result.message == "Changing to Floor 2 · East-facing windows"
+    assert sector.initial.units[0].order is .Some(order) && order.climb == 30 && order.entrance.x == 36.0 && order.entrance.y == 24.0
+    sector.initial.units[0].building_balcony = true
+    assert leave_building(mut sector.initial.units[0], sector.grid)
+    assert sector.initial.units[0].building_site == 0 && !sector.initial.units[0].building_balcony
+}
+
+test "building picking uses the camera view and recognizes the whole footprint" {
+    let sector = building_entry_fixture()
+    let view = Orbit { lift: 0.0 }
+    let camera = Camera { x: 10.0, y: 5.0, zoom: 2.0, map_width: 192.0, map_height: 192.0 }
+    assert building_at_screen(sector.grid, view, camera, Point { x: 60.0, y: 70.0 }) is .Some(0)
+    assert building_at_screen(sector.grid, view, camera, Point { x: 20.0, y: 20.0 }) is .None
+    let tilted = Orbit {}
+    let projected_corner = projected(sector.grid, Point { x: 60.0, y: 48.0 }, tilted)
+    assert building_at_screen(sector.grid, tilted, Camera { map_width: 192.0, map_height: 192.0 },
+        Point { x: projected_corner.x, y: projected_corner.y }) is .Some(0)
+}

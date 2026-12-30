@@ -1,11 +1,14 @@
 namespace lastline
 
-@derive(Copy, std.Json)
+@derive(std.Json)
 priv struct Grenade {
     pos: Point
     goal: Point
     exploded: bool = false
     owner: u64 = 0
+    specialty: u64 = 0
+    landing: u64 = 0
+    damage: f64 = 0.0
 }
 
 priv fn grenade_target(shooter: Soldier, allies: Vec<Soldier>, enemies: Vec<Soldier>, grid: Grid) -> Option<Point> {
@@ -69,8 +72,41 @@ priv fn projectiles(mut b: Battle, mut d: Defense, mut grid: Grid, mut allies: V
         i -= 1
         let g = b.grenades[i]
         if g.exploded { continue }
-        let speed: f64 = 190.0 / 30.0
+        if g.specialty == 9 && b.tick < g.landing {
+            let remaining = (g.landing - b.tick + 1).to_f64()
+            b.grenades[i].pos.x += (g.goal.x - g.pos.x) / remaining
+            b.grenades[i].pos.y += (g.goal.y - g.pos.y) / remaining
+            continue
+        }
+        let speed: f64 = if g.specialty == 16 { 7.0 } else { 190.0 / 30.0 }
         let distance = std.f64.sqrt(distance2(g.goal, g.pos))
+        if g.specialty != 0 && (g.specialty == 9 || distance <= speed) {
+            b.grenades[i].exploded = true
+            let mortar = g.specialty == 9
+            let weapon = army_weapon(16)
+            let radius = if mortar { 42.0 } else { weapon.splash }
+            let damage = g.damage
+            let owner = Soldier { id: g.owner, pos: g.pos, health: 0.0, specialty: g.specialty }
+            scorch(mut grid, g.goal)
+            let collapsed = blast_buildings(mut grid, g.goal, damage, radius)
+            for index in collapsed {
+                let centre = building_centre(grid, grid.buildings[index])
+                b.losses += collapse_team(mut allies, mut grid, index, centre, true, b.tick, mut b.rng)
+                d.score += collapse_team(mut b.attackers, mut grid, index, centre, false, b.tick, mut b.rng)
+            }
+            blast_trees(mut grid, g.goal, damage, radius)
+            d.score += specialist_blast(mut owner, mut b.attackers, mut grid, b.tick, g.goal, radius, damage,
+                if mortar { 1.0 } else { weapon.armor }, std.u64.MAX)
+            for u in mut allies {
+                if u.health <= 0.0 { continue }
+                if u.id == g.owner { u.xp += owner.xp }
+                if u.aboard != 0 || distance2(u.pos, g.goal) > radius * radius { continue }
+                u.health -= damage * (if !mortar && is_vehicle_role(u.role) { weapon.armor } else { 1.0 })
+                u.suppression = std.num.min(30.0, u.suppression + (if mortar { 28.0 } else { weapon.suppression }))
+                if u.health <= 0.0 { b.losses += 1; record_wreck(mut grid, u, b.tick) }
+            }
+            continue
+        }
         if distance <= speed {
             b.grenades[i].exploded = true
             scorch(mut grid, g.goal)

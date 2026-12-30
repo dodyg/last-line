@@ -2,7 +2,7 @@ import { LULL_BANTER } from '../content/lull-banter';
 import { LULL_MONOLOGUES } from '../content/lull-monologues';
 import { CONFIG } from '../content/config';
 import type { CampaignCountry, SimEvent, Team, Unit, UnitRole, WavePhase, WeatherKind } from '../simulation/types';
-import { CAMPAIGNS } from '../content/campaigns';
+import { CAMPAIGNS, isNorthAfricanCountry } from '../content/campaigns';
 
 export type RadioCue = 'contact' | 'kill' | 'wounded' | 'medic' | 'wave' | 'clear' | 'ambient' | 'breakthrough' | 'artillery' | 'construction' | 'supplies' | 'airSupport' | 'flare';
 
@@ -27,7 +27,7 @@ const WEATHER_CHATTER: Record<WeatherKind, Record<Team, string[]>> = {
     enemy: ['Was für ein Wolkenbruch! Kaum Sicht bis zur nächsten Hecke.', 'Der Boden wird zum Morast. Nicht den Anschluss verlieren!', 'Ich bin bis auf die Haut durchnässt. Weiter in Deckung!', 'Wolkenbruch und kalte Rationen—kaum ein trockener Fetzen am Mann.', 'Der Regen spült uns das Essen aus der Hand.', 'Wenn das so weitergeht, essen wir Suppe direkt aus dem Graben.'],
   },
   lightFog: {
-    friendly: ['A little fog is settling in. Keep your section close.', 'The mist is creeping over the field. Watch for movement.', 'Not much of a view now. Stay where we can see each other.', 'Fog is creeping in, and my tea has gone cold already.', 'Can barely see my own boots. Smells like wet wool and old rations.', 'This mist gets into everything, including the food.'],
+    friendly: ['A little fog is settling in. Keep your squad close.', 'The mist is creeping over the field. Watch for movement.', 'Not much of a view now. Stay where we can see each other.', 'Fog is creeping in, and my tea has gone cold already.', 'Can barely see my own boots. Smells like wet wool and old rations.', 'This mist gets into everything, including the food.'],
     enemy: ['Leichter Nebel zieht auf. Bei der Gruppe bleiben.', 'Die Sicht wird schlechter. Augen offen halten.', 'Nicht zurückfallen—im Nebel verliert man schnell die Orientierung.', 'Nebel zieht auf. Die Suppe ist kalt, bevor man den Löffel findet.', 'Im Nebel schmeckt das Brot genauso grau wie die Sicht.'],
   },
   fog: {
@@ -63,7 +63,7 @@ const ALLIED: RadioTeamLines = {
     'Incoming fire from the north! Get flat!', 'They are trying the road again! Bar the way!', 'Hold your fire until you see a target! Make it count!',
   ],
   kill: [
-    'He is down! Keep firing, there are more!', 'Target down! Scan—quickly, the next one!', 'Good hit! Keep them off us!',
+    'He is down! Keep firing, there are more!', 'Target down! Scan—quickly! Next target!', 'Good hit! Keep them off us!',
     'He is down! Do not let the rest through!', 'Confirmed! Shift fire, right side!', 'Good shot! Hold that position!',
     'That one dropped! Keep your sights up!', 'He went down by the wall! Next target, left!', 'Good hit! Do not let them regroup!',
     'One less coming through! Watch the smoke!', 'Target stopped! Check the far hedge!',
@@ -71,29 +71,29 @@ const ALLIED: RadioTeamLines = {
   wounded: [
     'I am hit! I am hit! Somebody cover me!', 'Taking fire! Get me out of this lane!', 'I have been hit! I can still fight!',
     'Pinned down! I cannot move! Keep firing!', 'That was too close! I am still here!', 'We are taking hits! Do not let them through!',
-    'I am bleeding! I need cover over here!', 'My leg is gone numb—keep them back!', 'I cannot lift my head! They have us fixed!',
+    'I am bleeding! I need cover over here!', 'My leg has gone numb—keep them back!', 'I cannot lift my head! They have us fixed!',
     'Taking rounds from the right! Somebody answer them!', 'I am hit bad! Do not leave me in the open!',
   ],
   medic: [
     'Medic moving up! Keep low, son!', 'Easy now. Let me see that wound.', 'You are going home after this. Hold still!',
-    'Dressing applied. Back behind cover!', 'Medic here! Keep the lane clear!', 'Breathe easy. You are not done yet.',
+    'Dressing applied. Back behind cover!', 'Dressing applied. Keep behind cover.', 'Medic here! Keep the lane clear!', 'Breathe easy. You are not done yet.',
   ],
   wave: [
     'Incoming! Get down and take your positions!', 'Here they come again! Hold the line!', 'Check your sectors! They are coming back!',
     'Steady—steady! Wait for a clear shot!', 'Enemy column approaching! Prepare to fire!', 'They are forming up beyond the fields!',
     'Stay in the trench! Let them come to us!', 'All posts, stand by! Contact any second!',
     'Get your heads down! They are forming beyond the road!', 'Rifles loaded? Check your magazines now!', 'They are coming through the mist—hold until they are close!',
-    'Stay with your section! Nobody breaks cover alone!', 'The next push will be worse. Brace yourselves!',
+    'Stay with your squad! Nobody breaks cover alone!', 'The next push will be worse. Brace yourselves!',
   ],
   clear: [
     'That is the last of them. Check your ammunition!', 'Quiet for now. Keep a lookout!', 'Good work. Catch your breath and watch the north!',
     'The field is clear. Nobody lower your guard!', 'We held. Get the wounded behind cover!', 'Reload and reset the line!',
     'Count heads! Get the wounded under the wall!', 'We bought a minute. Make every round ready!', 'Do not stand up yet—there may be stragglers!',
-    'Check the wire and pass ammunition forward!',
+    'Check the wire and pass ammunition forward!', 'That attack is over. Reload and check the wounded.',
   ],
   ambient: [
-    'This rain makes every hedge look like a German.', 'My hands are frozen. Still, the rifle works.', 'When this is over, I want a warm bed and a proper meal.',
-    'Keep your mate in sight. Nobody gets left behind.', 'The farm looked peaceful before all this started.', 'Save your ammunition. We may need every round.',
+    'This rain makes every shadow look like a German.', 'My hands are frozen. Still, the rifle works.', 'When this is over, I want a warm bed and a real meal.',
+    'Keep your buddy in sight. Nobody gets left behind.', 'This place looked peaceful before all this started.', 'Save your ammunition. We may need every round.',
     'Keep low. A quiet field can turn loud in a second.', 'I can hear the guns over the ridge.',
     'My ears are still ringing from that barrage.', 'I keep thinking I saw movement in that hedge.', 'There is mud in every part of this rifle.',
     'Tell me we are holding. I cannot see through the smoke.', 'Keep talking on the set. Silence makes it worse.', 'My hands will not stop shaking. Pass me a fresh clip.',
@@ -112,10 +112,12 @@ const ALLIED: RadioTeamLines = {
   artillery: [
     'Guns have our mark! Incoming rounds—down, down!', 'Artillery is walking in! Get clear of the open ground!',
     'Shells on the field! Keep your heads below the trench!', 'That barrage is ours! Stay under cover until it lifts!',
+    'Incoming mortars! Spread out!',
   ],
   construction: [
     'Sandbags going up here! Give me a few seconds!', 'Digging in—keep them off my back!',
     'Trench line is ready! Get down in it!', 'Need another man on this shovel! We are exposed!',
+    'Working on my weapon. Cover me.',
   ],
   supplies: [
     'Rations are coming through! Get them under cover!', 'Food crate received—pass it down the line!',
@@ -133,13 +135,13 @@ const ALLIED: RadioTeamLines = {
 
 const AXIS: RadioTeamLines = {
   contact: [
-    'Feind voraus! Gegner im Knick! Deckung!', 'Vorne sitzen sie fest — weiter vor!', 'Feuer aus dem Obstgarten! Erwiderungsfeuer!',
-    'Ein Maschinengewehr links! Runter!', 'Ziele im offenen Gelände! Schießen!', 'Gegner auf dem Höhenrücken! Achtung, Gewehre!',
+    'Feind voraus! Gegner im Knick! Deckung!', 'Vorne sitzen sie fest — wir müssen vor, bevor sie sich sammeln!', 'Feuer aus dem Obstgarten! Erwiderungsfeuer!',
+    'Ein Maschinengewehr links! Runter!', 'Ziele im offenen Gelände! Schießen!', 'Gegner auf dem Höhenrücken! Gewehre bereit!',
     'Sie halten die Kreuzung! Durchstoßen!', 'Bewegung hinter der Hecke! Auseinanderziehen!',
     'Feindscharfschütze! Tief bleiben!', 'Weiter vor! Nicht im Freien stehen bleiben!', 'Feuer aufs Gehöft! Schützen in den Fenstern!',
     'Sie liegen im Graben! Umgehen, bevor wir festliegen!', 'Bewegung links — an der Mauer!', 'Sie haben die Gasse unter Feuer! Stellung suchen!',
     'Abstand halten! Eine Salve erwischt alle!', 'Feuer aus dem Graben! Nebel werfen!',
-    'Ich sehe nichts im Staub! Stellungen durchgeben!', 'Sie weichen zur nächsten Hecke zurück — nachsetzen!',
+    'Ich sehe nichts im Staub! Stellungen melden!', 'Sie weichen zur nächsten Hecke zurück — nachsetzen!',
     'Maschinengewehr im Obstgarten! Runter und vorwärts!', 'Nicht stehen bleiben! Das Feld ist ein Schussfeld!',
   ],
   kill: [
@@ -154,25 +156,17 @@ const AXIS: RadioTeamLines = {
     'Zieht mich hinter den Stein!', 'Meine Hand ist taub! Weiterfeuern!', 'Ich liege! Nicht alle auf einen Haufen!',
     'Sanitäter nach vorn! Ich kann nicht weiter!',
   ],
-  medic: [
-    'Stillhalten. Ich bringe dich wieder auf die Beine.', 'Schnell verbinden. Zurück in Deckung!', 'Du schaffst es. Bleib liegen!',
-    'Sanitäter hier. Wo bist du getroffen?', 'Druck auf die Wunde. Wir müssen weiter!', 'Du bist versorgt. Zurück auf deinen Posten!',
-  ],
+  medic: [],
   wave: [
     'Antreten! Bei Tagesanbruch erwarten sie uns!', 'Zum Vormarsch bereitmachen! Abstand halten!', 'Der Angriff beginnt! Hinter den Panzern bleiben!',
     'Los! Stellung nehmen, bevor sie uns erwischen!', 'Zusammenbleiben! Den Vordermann nicht verlieren!', 'Die Verteidiger warten! Ihre Linie durchbrechen!',
-    'Bei der Gruppe bleiben! Nicht draußen verirren!', 'Auf mein Zeichen über das Feld! Los!',
+    'Bei der Gruppe bleiben! Nicht im Freien auseinanderlaufen!', 'Auf mein Zeichen über das Feld! Los!',
     'Auf den Nebel warten, dann paarweise vor!', 'Zusammen hinüber — niemand bleibt zurück!', 'Sie beobachten die Straße. Durch die Senke!',
     'Nerven behalten! Vor Einbruch der Dunkelheit nehmen wir den Knick!', 'Erste Gruppe vor! Zweite Gruppe, Feuerschutz!',
   ],
-  clear: [
-    'Die Stellung ist unsere. Knick absuchen!', 'Hier halten und Munition zählen!', 'Sie sind zurückgewichen. Gegenstoß erwarten!',
-    'An der Mauer sammeln. Nicht auseinanderziehen!', 'Die Straße ist frei. Nächsten Vorstoß vorbereiten!', 'Männer prüfen und nachladen!',
-    'Die Verteidiger sind still. Graben vorsichtig absuchen!', 'An der Steinmauer sammeln!', 'Nicht nachlassen — der Gegenstoß kann sofort kommen!',
-    'Durchzählen! Fehlende melden!',
-  ],
+  clear: [],
   ambient: [
-    'Die westlichen Straßen sind ein Heckenlabyrinth.', 'Ausrüstung trocken halten, wenn möglich.', 'Die Panzer sehen durch die Obstgärten nichts.',
+    'Die westlichen Straßen sind ein Heckenlabyrinth.', 'Ausrüstung trocken halten, wenn möglich.', 'Die Panzer können durch die Obstgärten nichts sehen.',
     'Bei der Gruppe bleiben. Das Feld ist offen.', 'Ein schneller Marsch nach Westen wurde versprochen.', 'Vor dem Weitermarsch auf das Zeichen warten.',
     'Das Dorf liegt gleich hinter dem Höhenrücken.', 'Kopf unten halten. Ihre Scharfschützen warten nur.',
     'Das Funkgerät fällt bei dem Wetter ständig aus.', 'Seit der Flussüberquerung habe ich nicht geschlafen.', 'Hinter jeder Hecke steckt ein Gewehr.',
@@ -180,7 +174,7 @@ const AXIS: RadioTeamLines = {
     'Nicht umdrehen. Den Mann vor dir im Auge behalten.',
     'Kalte Rationen, schon wieder. Das Brot ist härter als der Helm.', 'Der Regen läuft in den Kragen und in die Suppe.',
     'Dieser Schlamm klebt an den Stiefeln, am Gewehr und im Essen.', 'Ein heißer Kaffee wäre jetzt mehr wert als ein ganzes Magazin.',
-    'Die Küche hat uns vergessen. Das Brot ist vom Regen aufgeweicht.', 'Wetter wechselt jede Stunde, Verpflegung bleibt gleich schlecht.',
+    'Die Küche hat uns vergessen. Das Brot ist vom Regen aufgeweicht.', 'Das Wetter wechselt jede Stunde, die Verpflegung bleibt gleich schlecht.',
     'In dieser Kälte werden die Finger steif und das Brot steinhart.', 'Wenn das Wetter so bleibt, essen wir Suppe direkt aus dem Graben.',
     'Ich habe seit gestern nichts Warmes gegessen und der Regen hört nicht auf.', 'Der Nebel schmeckt nach nasser Wolle und alten Rationen.',
     'Dieser Sturm bläst uns das Essen aus der Hand.', 'Bei dem Matsch schmeckt selbst das Brot nach Erde.',
@@ -193,21 +187,15 @@ const AXIS: RadioTeamLines = {
     'Granaten im Anflug! Auseinander und in Deckung!', 'Artillerie auf unserer Stellung! Straße sofort räumen!',
     'Einschläge! Weiterbewegen — nicht im Graben drängen!', 'In Deckung! Ihre Geschütze haben uns erfasst!',
   ],
-  construction: [
-    'Sie graben sich ein! Stellung weiter unter Druck setzen!', 'Draht und Sandsäcke voraus — anderen Weg suchen!',
-    'Ein neuer Graben! Nicht über freies Feld angreifen!', 'Pioniere an der Linie! Schaufeltrupp unter Feuer nehmen!',
-  ],
-  supplies: [
-    'Verpflegung wird abgeworfen! Kiste sichern!', 'Rationen gesichtet — hin, bevor der Feind sie findet!',
-    'Verpflegung im Anflug! Kiste von der Straße holen!', 'Nachschub für die Verteidiger. Himmel beobachten!',
-  ],
+  construction: [],
+  supplies: [],
   airSupport: [
     'Feindflieger im Anflug! Auseinander und in Deckung!', 'Flugzeuge voraus—runter von der Straße!',
     'Luftangriff! Nicht in der offenen Senke bleiben!',
   ],
   flare: [
     'Leuchtkugel über uns! Deckung suchen!', 'Die Verteidiger sehen uns jetzt—auseinander!',
-    'Flare am Himmel! Weiterbewegen, nicht stehen bleiben!',
+    'Leuchtkugel am Himmel! Weiterbewegen, nicht stehen bleiben!',
   ],
 };
 
@@ -226,7 +214,7 @@ const ROLE_LINES: Record<Team, RoleLines> = {
   enemy: {
     rifle: { contact: ['Schützenzug in Stellung. Sprungweise vor!', 'Zweite Gruppe, linke Flanke sichern!', 'Verteidiger an der Steinmauer!'], wave: ['Abstand halten. Straße nicht verstopfen!', 'Vorrücken, wenn das MG feuert!'], ambient: ['Hecke prüfen, bevor ihr sie überquert.', 'Munition trocken halten.', 'Kalte Rationen und nasser Schlamm. Kein Grund zur Freude.'] },
     assault: { contact: ['Sturmgruppe rückt nah heran!', 'Nebel raus! Wir stürmen den Graben!', 'Feuer aus der Hecke — näher ran!'], wave: ['Handgranaten bereit. Wir nehmen den Graben!', 'Auf mein Zeichen warten, dann vor!'], ambient: ['Tief bleiben bis zur Mauer.', 'Granaten griffbereit halten.', 'Dieser Regen löscht die Zündhölzer und weicht das Brot auf.'] },
-    vehicle: { contact: ['Panzer rückt vor! Infanterie, nachkommen!', 'Fahrer, runter von der Straße! Panzerabwehr voraus!', 'Feindgeschütz links — Turm schwenken!', 'Kette halten! Ich richte den Bug auf die Mauer!', 'Die Verteidiger haben Bazookas—Rauch und weiter!'], kill: ['Ziel ausgeschaltet! Infanterie soll nachrücken!', 'Guter Treffer. Kanone laden, nächstes Ziel!', 'Widerstand gebrochen—weiter auf die Straße!'], wounded: ['Treffer an der Wanne! Fahrer, zurück in Deckung!', 'Rauch! Wir sind getroffen und stehen zu lange!', 'Kette beschädigt! Nicht hier liegen bleiben!'], breakthrough: ['Panzer durch! Straße freimachen!', 'Weiterrollen! Keine Neuformierung zulassen!', 'Die Kette ist durch—Infanterie, in die Lücke!'], ambient: ['Die Ketten rutschen im Schlamm.', 'Durch den Rauch ist kaum etwas zu sehen.', 'Licht aus? In dieser Nacht ist die Straße kaum zu erkennen.', 'Die Besatzung braucht eine Pause, aber die Kolonne wartet nicht.', 'Der Schlamm frisst die Ketten und das Essen schmeckt nach Öl.'] },
+    vehicle: { contact: ['Panzer rückt vor! Infanterie, nachkommen!', 'Fahrer, runter von der Straße! Panzerabwehr voraus!', 'Feindgeschütz links — Turm schwenken!', 'Kette halten! Ich richte den Bug auf die Mauer!', 'Die Verteidiger haben Bazookas—Rauch und weiter!'], kill: ['Ziel ausgeschaltet! Infanterie soll nachrücken!', 'Guter Treffer. Kanone laden, nächstes Ziel!', 'Widerstand gebrochen—weiter auf die Straße!'], wounded: ['Treffer an der Wanne! Fahrer, zurück in Deckung!', 'Rauch! Wir sind getroffen und stehen zu lange!', 'Kette beschädigt! Nicht hier liegen bleiben!'], breakthrough: ['Panzer durch! Straße freimachen!', 'Weiterrollen! Keine Neuformierung zulassen!', 'Die Kette ist durch—Infanterie, in die Lücke!'], ambient: ['Die Ketten rutschen im Schlamm.', 'Durch den Rauch ist kaum etwas zu sehen.', 'Licht aus? Auf der Straße ist kaum etwas zu erkennen.', 'Die Besatzung braucht eine Pause, aber die Kolonne wartet nicht.', 'Der Schlamm frisst die Ketten und das Essen schmeckt nach Öl.'] },
     gun_truck: { contact: ['MG-Gruppe, im Lastwagen vor!', 'Lkw-MG eröffnet das Feuer!', 'Die Infanterie rückt hinter dem Lkw-MG nach!', 'Fahrer, an die Hecke ran—wir decken die Straße!', 'Nicht anhalten! Das MG kann auch während der Fahrt feuern!'], kill: ['Verteidiger am Straßenrand ausgeschaltet!', 'Guter Feuerstoß. Weiterfahren, bevor sie antworten!', 'Einer weniger—Gurt prüfen und nach vorn!'], wounded: ['Treffer im Fahrerhaus! Raus aus dem Schussfeld!', 'Der Schütze ist verwundet—halt den Wagen in Bewegung!', 'Durch die Ladefläche! Wir brauchen Deckung!'], breakthrough: ['Lkw-MG durch! Straße für die Gruppe freihalten!', 'Weiterfahren! Die Verteidiger sammeln sich schon!', 'Die Lücke ist offen—Gruppe nach vorn!'], wave: ['Maschinengewehr auf die Straße richten!', 'Der Lkw muss in Bewegung bleiben!', 'Schnell über die offene Stelle, dann hinter die Mauer!'], ambient: ['Gurt nachladen und den Motor laufen lassen.', 'Auf der Straße bleiben, der Graben ist zu weich.', 'Die Scheinwerfer machen uns sichtbar—aber ohne Licht fahren wir langsamer.', 'Motor läuft heiß. Nicht länger als nötig im Schussfeld bleiben.', 'Kalte Verpflegung auf der Ladefläche und Regen von oben.'] },
   },
 };
@@ -234,8 +222,6 @@ const ROLE_LINES: Record<Team, RoleLines> = {
 export interface ChatterResult {
   team: Team;
   text: string;
-  /** Spoken after the requester's line, as the acknowledgment from radio control. */
-  confirmation?: string;
   delivery: 'shout' | 'tense' | 'panic';
   cue: RadioCue;
   speakerId: number;
@@ -259,7 +245,7 @@ export class RadioDirector {
     const interrupted = this.interruptedBanter; this.interruptedBanter = false; return interrupted;
   }
 
-  consider(events: readonly SimEvent[], units: readonly Unit[], tick: number, weather?: WeatherKind, country?: CampaignCountry, wavePhase?: WavePhase, waveIndex = 0, field: { width: number; height: number } = CONFIG.field): ChatterResult | null {
+  consider(events: readonly SimEvent[], units: readonly Unit[], tick: number, weather?: WeatherKind, country?: CampaignCountry, wavePhase?: WavePhase, waveIndex = 0, field: { width: number; height: number } = CONFIG.field, night = false): ChatterResult | null {
     const combat = events.some((event) => ['shot', 'explosion', 'artilleryImpact', 'enemyBarrageIncoming', 'grenadeThrown', 'scoutContact', 'breakthrough', 'unitDied', 'buildingDestroyed'].includes(event.type)
       || (event.type === 'wavePhase' && event.phase === 'spawning'));
     const quiet = !combat && (wavePhase === undefined || wavePhase === 'prep' || wavePhase === 'advance')
@@ -269,7 +255,7 @@ export class RadioDirector {
       this.quietSinceTick = null;
       if (this.lastWasBanter) { this.interruptedBanter = true; this.lastWasBanter = false; this.lastSpokenAt = -Infinity; }
     }
-    const candidates: Array<{ team: Team; role?: UnitRole; cue: RadioCue; priority: number; speakerId?: number; pos?: { x: number; y: number }; confirmation?: string; ambientLines?: readonly string[]; text?: string; reply?: ChatterResult['reply']; banter?: boolean }> = [];
+    const candidates: Array<{ team: Team; role?: UnitRole; cue: RadioCue; priority: number; speakerId?: number; pos?: { x: number; y: number }; ambientLines?: readonly string[]; text?: string; reply?: ChatterResult['reply']; banter?: boolean }> = [];
     for (const event of events) {
       if (event.type === 'roleAbilityStarted') {
         const messages = { rally: 'Stay together! Hold this position!', observe: 'Observation post ready. Watching the approaches.', supply: 'Forward ammunition point ready. Bring the men here.', repair: 'Repair detail standing by. Cover us while we work.', suppress: 'Covering the marked ground! Keep their heads down!' };
@@ -279,60 +265,71 @@ export class RadioDirector {
         candidates.push({ team: 'friendly', cue: 'contact', priority: event.role === 'vehicle' ? 4 : 2, speakerId: event.unitId, pos: event.pos, text: `${label} observed. ${directionCallout(event.pos, 'friendly', field)}` });
       } else if (event.type === 'grenadesResupplied' || event.type === 'rocketsResupplied' || event.type === 'mortarBombsResupplied') {
         candidates.push({ team: 'friendly', cue: 'supplies', priority: 1, speakerId: event.officerId, text: `${event.type === 'rocketsResupplied' ? 'Rockets' : event.type === 'mortarBombsResupplied' ? 'Mortar bombs' : 'Grenades'} delivered.` });
-      } else if (event.type === 'wavePhase'  && event.phase === 'spawning') {
-        candidates.push({ team: 'enemy', cue: 'wave', priority: 2, text: 'Zum Angriff bereit! Abstand halten!' });
+      } else if (event.type === 'wavePhase' && event.phase === 'spawning') {
+        if (units.some((unit) => unit.team === 'friendly' && unit.health > 0 && !unit.dead && !unit.crossed)) {
+          candidates.push({ team: 'friendly', cue: 'wave', priority: 2 });
+        }
+        if (units.some((unit) => unit.team === 'enemy' && unit.health > 0 && !unit.dead && !unit.crossed)) {
+          candidates.push({ team: 'enemy', cue: 'wave', priority: 2 });
+        }
       } else if (event.type === 'waveCleared') {
-        candidates.push({ team: 'friendly', cue: 'clear', priority: 2, text: 'That attack is over. Reload and check the wounded.' });
+        candidates.push({ team: 'friendly', cue: 'clear', priority: 2 });
       } else if (event.type === 'breakthrough') {
-        candidates.push({ team: 'friendly', cue: 'breakthrough', priority: 5, pos: event.pos, text: `Enemy through the line! Cover the gap! ${directionCallout(event.pos, 'friendly', field)}` });
-        candidates.push({ team: 'enemy', role: event.role, cue: 'breakthrough', priority: 4, speakerId: event.unitId, pos: event.pos, text: `Durchbruch! ${directionCallout(event.pos, 'enemy', field)}` });
+        candidates.push({ team: 'friendly', cue: 'breakthrough', priority: 5, pos: event.pos });
+        candidates.push({ team: 'enemy', role: event.role, cue: 'breakthrough', priority: 4, speakerId: event.unitId, pos: event.pos });
       } else if (event.type === 'unitDied') {
         const speakerTeam: Team = event.team === 'friendly' ? 'enemy' : 'friendly';
-        const speakers = units.filter((unit) => unit.team === speakerTeam && unit.health > 0);
+        const speakers = units.filter((unit) => unit.team === speakerTeam && unit.health > 0 && !unit.dead && !unit.crossed);
         const speaker = speakers.length > 0 ? speakers[Math.floor(Math.random() * speakers.length)] : undefined;
-        candidates.push({ team: speakerTeam, role: speaker?.role, cue: 'kill', priority: 1, speakerId: speaker?.id, pos: event.pos, text: speakerTeam === 'friendly' ? 'Target down. Keep watch.' : 'Ziel ausgeschaltet. Weiter beobachten.' });
+        candidates.push({ team: speakerTeam, role: speaker?.role, cue: 'kill', priority: 1, speakerId: speaker?.id, pos: event.pos });
       } else if (event.type === 'healed') {
-        candidates.push({ team: 'friendly', role: 'medic', cue: 'medic', priority: 2, speakerId: event.medicId, pos: event.pos, text: 'Dressing applied. Keep behind cover.' });
+        candidates.push({ team: 'friendly', role: 'medic', cue: 'medic', priority: 2, speakerId: event.medicId, pos: event.pos });
       } else if (event.type === 'airSupportOrdered') {
-        if (units.some((unit) => unit.team === 'enemy' && unit.health > 0)) {
+        if (units.some((unit) => unit.team === 'friendly' && unit.health > 0 && !unit.dead && !unit.crossed)) {
+          candidates.push({ team: 'friendly', role: 'radio_engineer', cue: 'airSupport', priority: 2, pos: event.pos });
+        }
+        if (units.some((unit) => unit.team === 'enemy' && unit.health > 0 && !unit.dead && !unit.crossed)) {
           candidates.push({ team: 'enemy', cue: 'airSupport', priority: 2, pos: event.pos });
         }
       } else if (event.type === 'flareDeployed') {
         candidates.push({ team: 'friendly', role: 'radio_engineer', cue: 'flare', priority: 2, pos: event.pos });
-        if (units.some((unit) => unit.team === 'enemy' && unit.health > 0)) {
+        if (units.some((unit) => unit.team === 'enemy' && unit.health > 0 && !unit.dead && !unit.crossed)) {
           candidates.push({ team: 'enemy', cue: 'flare', priority: 2, pos: event.pos });
         }
       } else if (event.type === 'mortarFired') {
         const enemy = units.find((unit) => unit.id === event.unitId)?.team === 'enemy';
         candidates.push(enemy
-          ? { team: 'friendly', cue: 'artillery', priority: 4, pos: event.pos, text: 'Incoming mortars! Spread out!' }
-          : { team: 'friendly', role: 'mortarman', cue: 'artillery', priority: 1, speakerId: event.unitId, pos: event.pos, text: 'Mortar round away!' });
+          ? { team: 'friendly', cue: 'artillery', priority: 4, pos: event.pos }
+          : { team: 'friendly', role: 'mortarman', cue: 'artillery', priority: 1, speakerId: event.unitId, pos: event.pos });
       } else if (event.type === 'enemyBarrageIncoming') {
         // Enemy guns ranging the line: the Axis call it to their own troops, and
         // the Allied line shouts the warning back.
-        candidates.push({ team: 'enemy', cue: 'artillery', priority: 4, pos: event.pos, text: `Feuerschlag angefordert! ${directionCallout(event.pos, 'enemy', field)}` });
+        candidates.push({ team: 'enemy', cue: 'artillery', priority: 4, pos: event.pos });
         candidates.push({ team: 'friendly', cue: 'artillery', priority: 5, pos: event.pos, text: `Incoming artillery! Take cover! ${directionCallout(event.pos, 'friendly', field)}` });
       } else if (event.type === 'artilleryImpact') {
-        candidates.push({ team: 'enemy', cue: 'artillery', priority: 3, pos: event.pos, text: `Granateneinschlag! Deckung! ${directionCallout(event.pos, 'enemy', field)}` });
+        candidates.push({ team: 'enemy', cue: 'artillery', priority: 3, pos: event.pos });
       } else if (event.type === 'constructionCompleted') {
-        candidates.push({ team: 'friendly', role: 'engineer', cue: 'construction', priority: 2, pos: event.pos, text: `${event.kind === 'barbedWire' ? 'Barbed wire' : event.kind === 'sandbag' ? 'Sandbags' : event.kind === 'shelter' ? 'Shelter' : event.kind === 'mine' ? 'Mine' : event.kind === 'mortarPit' ? 'Mortar pit' : event.kind === 'bridge' ? 'Bridge' : event.kind === 'bunker' ? 'Bunker' : 'Trench'} ready.` });
+        candidates.push({ team: 'friendly', role: 'engineer', cue: 'construction', priority: 2, pos: event.pos });
       } else if (event.type === 'weaponUpgraded') {
         // The soldier is head-down on his own weapon, so he is the one who says so.
-        candidates.push({ team: 'friendly', cue: 'construction', priority: 1, speakerId: event.unitId, text: 'Working on my weapon. Cover me.' });
+        candidates.push({ team: 'friendly', cue: 'construction', priority: 1, speakerId: event.unitId });
       } else if (event.type === 'weatherChanged') {
         for (const team of ['friendly', 'enemy'] as const) {
-          if (units.some((unit) => unit.team === team && unit.health > 0)) {
-            candidates.push({ team, cue: 'ambient', priority: 1, ambientLines: WEATHER_CHATTER[event.weather][team] });
+          if (units.some((unit) => unit.team === team && unit.health > 0 && !unit.dead && !unit.crossed)) {
+            candidates.push({ team, cue: 'ambient', priority: 1,
+              ambientLines: team === 'enemy' ? [...WEATHER_CHATTER[event.weather].enemy, ...AXIS.ambient] : WEATHER_CHATTER[event.weather].friendly });
           }
         }
       } else if (event.type === 'foodSupplies') {
-        // The explicit request/acknowledgment exchange is handled by the controller.
+        if (units.some((unit) => unit.team === 'friendly' && unit.health > 0 && !unit.dead && !unit.crossed)) {
+          candidates.push({ team: 'friendly', role: 'radio_engineer', cue: 'supplies', priority: 1 });
+        }
       } else if (event.type === 'shot' && event.hit && event.targetId !== null && Math.random() < 0.09) {
         const target = units.find((unit) => unit.id === event.targetId && unit.health > 0);
-        if (target !== undefined) candidates.push({ team: target.team, role: target.role, cue: 'wounded', priority: 3, speakerId: target.id, pos: event.to, text: target.team === 'friendly' ? 'I’m hit! Need cover!' : 'Getroffen! Ich brauche Deckung!' });
+        if (target !== undefined) candidates.push({ team: target.team, role: target.role, cue: 'wounded', priority: 3, speakerId: target.id, pos: event.to });
       } else if (event.type === 'shot' && Math.random() < 0.012) {
         const shooter = units.find((unit) => unit.id === event.shooterId);
-        if (shooter) candidates.push({ team: event.shooterTeam, role: shooter.role, cue: 'contact', priority: 1, speakerId: shooter.id, pos: event.to, text: event.shooterTeam === 'friendly' ? `Contact! ${directionCallout(event.to, 'friendly', field)}` : `Feindkontakt! ${directionCallout(event.to, 'enemy', field)}` });
+        if (shooter) candidates.push({ team: event.shooterTeam, role: shooter.role, cue: 'contact', priority: 1, speakerId: shooter.id, pos: event.to });
       }
     }
 
@@ -368,12 +365,10 @@ export class RadioDirector {
       }
     }
     if (candidates.length === 0) return null;
-    const requests = candidates.filter((candidate) => candidate.confirmation !== undefined);
     const priority = Math.max(...candidates.map((candidate) => candidate.priority));
-    if (requests.length === 0 && tick - this.lastSpokenAt < (priority >= 4 && priority > this.lastPriority ? 1 : 7.5) * CONFIG.tickRate) return null;
-    const selectable = requests.length > 0 ? requests : candidates;
-    selectable.sort((a, b) => b.priority - a.priority);
-    const highest = selectable.filter((candidate) => candidate.priority === selectable[0]?.priority);
+    if (tick - this.lastSpokenAt < (priority >= 4 && priority > this.lastPriority ? 1 : 7.5) * CONFIG.tickRate) return null;
+    candidates.sort((a, b) => b.priority - a.priority);
+    const highest = candidates.filter((candidate) => candidate.priority === candidates[0]?.priority);
     const chosen = highest[Math.floor(Math.random() * highest.length)];
     if (chosen === undefined) return null;
     const common = chosen.team === 'friendly' ? ALLIED : AXIS;
@@ -383,14 +378,18 @@ export class RadioDirector {
       ?? (roleSpeakers.length > 0 ? roleSpeakers[Math.floor(Math.random() * roleSpeakers.length)] : undefined)
       ?? speakers[Math.floor(Math.random() * speakers.length)];
     if (!speaker) return null;
-    const speakerId = speaker?.id ?? (chosen.team === 'friendly' ? -1 : -2);
-    const roleSpecific = speaker === undefined ? [] : ROLE_LINES[chosen.team][speaker.role]?.[chosen.cue] ?? [];
-    const ambientFallback = [...roleSpecific, ...common.ambient, 'Keep your eyes open.', 'Check your gear while it’s quiet.', 'Stay close. Watch your sector.'];
-    const lines = chosen.ambientLines ?? (chosen.cue === 'ambient' ? ambientFallback : [...roleSpecific, ...common[chosen.cue]]);
-    const options = lines.filter((line) => !this.recentLines.includes(line));
-    const line = options[Math.floor(Math.random() * options.length)] ?? lines[0] ?? 'Stay alert. Keep your position.';
+    const speakerId = speaker.id;
+    const roleSpecific = ROLE_LINES[chosen.team][speaker.role]?.[chosen.cue] ?? [];
+    const ambientFallback = chosen.ambientLines
+      ? [...roleSpecific, ...chosen.ambientLines]
+      : [...roleSpecific, ...common.ambient, 'Keep your eyes open.', 'Check your gear while it’s quiet.', 'Stay close. Watch your sector.'];
+    const lines = chosen.cue === 'ambient' ? ambientFallback : [...roleSpecific, ...common[chosen.cue]];
+    const contextLines = lines.filter((line) => lineFitsContext(line, weather, night, wavePhase, waveIndex, country));
+    const usable = contextLines.length > 0 ? contextLines : lines;
+    const options = usable.filter((line) => !this.recentLines.includes(line));
+    const line = options[Math.floor(Math.random() * options.length)] ?? usable[0] ?? 'Stay alert. Keep your position.';
     let text = chosen.text ?? line;
-    if (!chosen.text && chosen.pos !== undefined && ['contact', 'artillery', 'breakthrough', 'airSupport', 'flare'].includes(chosen.cue) && Math.random() < 0.72) {
+    if (!chosen.text && chosen.pos !== undefined && ['contact', 'artillery', 'breakthrough', 'airSupport', 'flare'].includes(chosen.cue)) {
       text = `${text} ${directionCallout(chosen.pos, chosen.team, field)}`;
     }
     this.recentLines.push(chosen.text ?? line);
@@ -401,8 +400,25 @@ export class RadioDirector {
     const partner = chosen.team === 'friendly' && (chosen.text === 'Stay together! Hold this position!' || chosen.text === 'Covering the marked ground! Keep their heads down!' || chosen.cue === 'medic')
       ? units.find((unit) => unit.id !== speakerId && unit.team === 'friendly' && unit.health > 0 && !unit.dead && !unit.crossed && !unit.pinned && Math.hypot(unit.pos.x - speaker.pos.x, unit.pos.y - speaker.pos.y) <= 160) : undefined;
     const reply = chosen.reply ?? (partner ? { text: chosen.cue === 'medic' ? 'Thanks, doc.' : 'Understood! Keeping low!', speakerId: partner.id } : undefined);
-    return { team: chosen.team, text, reply, confirmation: chosen.confirmation, delivery, cue: chosen.cue, speakerId, channel: ['wave', 'airSupport', 'flare'].includes(chosen.cue) ? 'radio' : 'field' };
+    return { team: chosen.team, text, reply, delivery, cue: chosen.cue, speakerId, channel: ['wave', 'airSupport', 'flare'].includes(chosen.cue) ? 'radio' : 'field' };
   }
+}
+
+function lineFitsContext(line: string, weather: WeatherKind | undefined, night: boolean,
+  wavePhase: WavePhase | undefined, waveIndex: number, country?: CampaignCountry): boolean {
+  const text = line.toLowerCase();
+  if (isNorthAfricanCountry(country) && /\b(?:hedge|hedgerow|orchard)\b|\bhecke|\bobstgarten/i.test(text)) return false;
+  const rain = weather === 'lightRain' || weather === 'rain' || weather === 'heavyRain';
+  const fog = weather === 'lightFog' || weather === 'fog' || weather === 'heavyFog';
+  const snow = weather === 'lightSnow' || weather === 'snow' || weather === 'heavySnow';
+  if (!rain && /\b(?:rain|rains|rainy|rainwater|rainstorm|drizzle|mud|muddy)\b|\bregen\b|\bniesel|\bschlamm\b|\bmatsch\b/i.test(text)) return false;
+  if (!fog && /\b(?:fog|foggy|mist|misty)\b|\bnebel/i.test(text)) return false;
+  if (!snow && /\b(?:snow|snowy|snowfall|snowstorm|flurry|flurries|blizzard|frozen|ice)\b|\b(?:schnee|schneesturm|gefroren|eisig)\b/i.test(text)) return false;
+  if (weather !== 'heavyRain' && weather !== 'heavySnow' && /\b(?:storm|sturm)\b/i.test(text)) return false;
+  if (night && /\b(?:sun|sunshine|sunny|daylight)\b|\b(?:sonne|sonnig)\b|beautiful day|good light/i.test(text)) return false;
+  if (!night && /\b(?:night|tonight)\b|\bnacht\b/i.test(text)) return false;
+  if (wavePhase === 'prep' && waveIndex === 0 && /\b(?:barrage|smoke)\b|ears are still ringing|hands will not stop shaking/i.test(text)) return false;
+  return true;
 }
 
 function directionCallout(pos: { x: number; y: number }, team: Team, field: { width: number; height: number } = CONFIG.field): string {
